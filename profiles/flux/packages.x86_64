@@ -93,7 +93,6 @@ libglvnd
 xournalpp
 python
 wvkbd
-libwacom-surface
 onedrive-abraunegg
 flux-browser
 flux-office
@@ -129,3 +128,5 @@ swayidle
 pacman-contrib
 cryptsetup
 iproute2
+keyd
+wev

@@ -18,6 +18,8 @@ Flux is a daily Linux system for one person and one tablet: Matt's **Surface Pro
 | AI | Shared C++/Qt6 helper, Rime Shell side panel, keyring key; Freebuff CLI per user | One on-demand helper exits after 5 minutes idle. The OpenRouter key is in the system keyring, never in a plain file or the image. Existing AI Start, AI Chat and Freebuff entries stay. |
 | Flux Red | C++/Qt6 Widgets console, PTY runner, SQLite run log, bubblewrap sandbox, Podman lab, fake netns, keylogger test | All listed white-hat tools are preinstalled. Every launch goes through Red. Risky tools need a fresh switch, root tools use polkit, and reports are previewed before export. |
 | Flux Files | C++/Qt6 Widgets file manager | Flux had no file manager. Folder view, open, new folder, rename and trash; no web view. |
+| Theme | One shared `~/.config/flux/theme.toml`, `flux-theme`, Appearance page in Flux Settings | Flux keeps Rime's spirit with its own cozy, eccentric, futuristic identity. One file repaints the shell, apps, niri and terminal. Details are in `docs/theme.md`. |
+| Theme | One shared `~/.config/flux/theme.toml`, `flux-theme`, Appearance page in Flux Settings | Flux keeps Rime's spirit with its own cozy, eccentric, futuristic identity. One file repaints the shell, apps, niri and terminal. Details are in `docs/theme.md`. |
 | Security | nftables default deny, optional LUKS2, signed packages, keyring vault, DoT, random Wi-Fi MAC, auto lock, sysctl and tmpfs hardening | `flux security` and Flux Settings report plain state. SSH is absent. Secure Boot stays off in version 1. |
 | Boot | systemd-boot | Small, UEFI-only, and easy to edit. Entries are text files on the EFI partition. systemd-boot detects Windows Boot Manager on the same EFI partition. `flux boot` wraps the common changes. |
 | Installer | Calamares on an X11 live desktop, with a Flux safety patch | Calamares is mature. X11 on the live USB lets Onboard, Blueman for pairing, the Flux Wi-Fi menu (`flux-wifi-menu`, iwd), and Xournal++ work together with touch. The build applies `installer/calamares/flux-calamares-safety.py` to Calamares: Replace and Alongside are removed, manual mode cannot make a new partition table over Windows, and delete/format/resize jobs refuse Windows, EFI, exFAT and unknown existing partitions. If Windows is not found, the partition page says so. The installed system is Wayland only. |
@@ -67,6 +69,8 @@ Default packages are split between `packages/base.list` and `packages/default.li
 - Flux Browser from `browser/` on Qt WebEngine (`qt6-webengine`), with Flatpak only for optional swapped browsers
 - Flux Office from `office/` on Qt6 Widgets, `libzip` and `libxml2` (started inside `flux-office-sandbox`)
 - Flux Files (`files/`), Flux AI helper/panel/control/settings (`ai/`) and Flux Red (`red/`)
+- Theme tools and keyd (`flux-theme`, `flux-mode`, `flux-focus`, `flux-wallpaper`, `keyd`, `wev`, `wtype`), plus the shared theme file
+- Theme tools and keyd (`flux-theme`, `flux-mode`, `flux-focus`, `flux-wallpaper`, `keyd`, `wev`, `wtype`), plus the shared theme file
 - All Flux Red testing tools preinstalled, plus bubblewrap, nftables, gnome-keyring/libsecret, swayidle, pacman-contrib, cryptsetup and iproute2
 - Security config: nftables, daily update timer, optional LUKS2, sysctl, hardened `/tmp` and `/dev/shm`, DoT, random Wi-Fi MAC, auto lock, no root login
 - `earlyoom`, iwd + systemd-networkd, the VM tuning and the filter-list timer from `docs/optimisation.md`
@@ -96,8 +100,8 @@ Rime Shell runs from `/usr/share/rime-shell` under niri. The image keeps Rime's 
    - tap the bottom-left corner, or swipe in from the left edge, for the power menu;
    - tap the right edge, or swipe in from the right edge, for network, Bluetooth, audio, and notifications;
    - tap the bottom centre for wallpaper; swipe up from the bottom centre for the on-screen keyboard.
-3. **Surface extras.** `flux-autostart` starts `flux-rotate daemon` (iio-sensor-proxy to niri output transform, with `flux rotate lock` and SUPER + SHIFT + R). niri binds brightness keys and volume keys to `brightnessctl` and `wpctl`. `flux brightness` is a CLI for the slider. logind sleeps on lid close and power key. `iio-sensor-proxy`, `brightnessctl`, `libwacom-surface`, `xf86-input-libinput` (live), and `xournalpp` (live and schoolwork) provide the rest. Details are in `docs/surface-pro-9.md`.
-4. **AI hotkey and one button.** SUPER + A, the **AI Start** desktop entry, and `flux ai start` all run `flux-ai-start`, which opens OpenRouter chat and Freebuff together.
+3. **Surface extras.** `flux-autostart` starts `flux-rotate daemon` (iio-sensor-proxy to niri output transform, with `flux rotate lock` and SUPER + SHIFT + R). niri binds brightness keys and volume keys to `brightnessctl` and `wpctl`. `flux brightness` is a CLI for the slider. logind sleeps on lid close and power key. `iio-sensor-proxy`, `brightnessctl`, `xf86-input-libinput` (live), and `xournalpp` (live and schoolwork) provide the rest. The Surface pen is not supported; touch stays. Details are in `docs/surface-pro-9.md`.
+4. **AI hotkey, AI wheel and one button.** SUPER + A (the AI key) and the emoji button on Matt's keyboard (keyd maps it to F20) open the Flux AI wheel (Explain, Fix, Summarise, Rewrite, Screenshot to AI). **SUPER + Alt + A**, the **AI Start** desktop entry, and `flux ai start` open OpenRouter chat and Freebuff together. **SUPER + Space** opens the command palette; the emoji picker is on **SUPER + E**.
 5. **On-screen keyboard.**
    - Normal apps use `wvkbd` (Wayland on-screen keyboard) as a bottom layer. `flux keyboard` toggles it.
    - The greeter runs ReGreet with `wvkbd` in a Sway kiosk, so login works without a physical keyboard.
@@ -122,7 +126,8 @@ Flux Browser is built from `browser/` by `tools/build-aur.sh` as the local packa
 - The Flux AI side panel is a QML overlay in patched Rime Shell, loaded only while open (**SUPER+SHIFT+A**, launcher, `flux ai panel`). **Read window** is opt-in per use: niri IPC, app context, terminal output tail and `grim` screenshot are previewed before **Send**. Target app is fixed when the panel opens; sources are Browser, Office, Red, Files and terminal. Private browser windows never share context.
 - **AI Start** (SUPER + A, launcher, `flux ai start`) opens OpenRouter chat and Freebuff together. **AI Chat** opens OpenRouter chat in Flux Browser. **Freebuff** installs per user and runs `freebuff login` in `~/Projects`.
 - `flux-ai-inputd` provides AI mouse/keyboard control only while on: two named uinput mice and two named keyboards, off by default and each login, Matt-only `ENABLE` confirmation, kill switch **SUPER+SHIFT+X** (`flux-ai-panic`), auto-off on lock/suspend/logout, audit log, password typing refused and payment clicks gated by one-time approval. niri has one cursor and one keyboard focus.
-- `flux-settings` gives Firewall, Connections, Vault, Updates, Audit and AI tabs.
+- `flux-settings` gives Appearance, Firewall, Connections, Vault, Updates, Audit and AI tabs. Appearance has a live preview and the bar layout editor.
+- The Flux AI side panel, palette, bar clock and AI button use the shared theme. The AI context tells the model that the UI is Rime-inspired with its own Flux identity and can be restyled on request.
 
 Details are in `docs/ai.md` and `docs/security.md`.
 
@@ -149,7 +154,7 @@ i915.enable_psr=0 pci=hpiosize=0
 
 ## Surface Pro 9 support
 
-The build adds the official linux-surface Arch repository. It installs `linux-surface`, `linux-surface-headers`, `iptsd`, and `libwacom-surface`. It adds the Surface Pro 9 touch calibration from the linux-surface wiki and leaves a backup comment. `docs/surface-pro-9.md` has the details and limits.
+The build adds the official linux-surface Arch repository. It installs `linux-surface`, `linux-surface-headers` and `iptsd`. The Surface pen is not supported; touch stays. It adds the Surface Pro 9 touch calibration from the linux-surface wiki and leaves a backup comment. `docs/surface-pro-9.md` has the details and limits.
 
 ## Resource targets
 

@@ -13,7 +13,7 @@ mkdir -p /etc/iptsd.d
 
 # Services needed on first boot: iwd + systemd-networkd for Wi-Fi/Ethernet,
 # systemd-resolved for DNS.
-for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
+for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer keyd.service flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
   if systemctl list-unit-files "$unit" >/dev/null 2>&1; then
     systemctl enable "$unit" >/dev/null 2>&1 || log "could not enable $unit"
   fi
@@ -25,7 +25,7 @@ passwd -l root >/dev/null 2>&1 || true
 usermod -s /usr/bin/nologin root >/dev/null 2>&1 || true
 # Keyring package for the AI key and vault. Optional LUKS2 is set by Calamares.
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl preset flux-firewall.service >/dev/null 2>&1 || true
+  systemctl preset keyd.service flux-firewall.service >/dev/null 2>&1 || true
 fi
 ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 

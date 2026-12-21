@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Command Palette
+Comment=Search apps, files, settings, modes and AI actions
+Exec=/usr/local/bin/flux-palette
+Icon=system-search
+Terminal=false
+Categories=Utility;

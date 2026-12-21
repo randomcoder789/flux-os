@@ -14,7 +14,6 @@ Do this before installing. In the live "try it" session, the USB does not write 
 - [ ] **Touchscreen and Onboard:** tap buttons and text fields. Onboard types into the field it is focused on. If Onboard is hidden, run `onboard` in a terminal or use its panel icon.
 - [ ] **Bluetooth:** Blueman (bottom panel) powers on the adapter and pairs a device (mouse, keyboard or headset). Blueman is for pairing only.
 - [ ] **Wi-Fi:** right-click the desktop and choose **Wi-Fi networks** (`flux-wifi-menu`). It scans and joins a network through iwd. No NetworkManager or nm-applet is present.
-- [ ] **Surface pen:** open Xournal++ (`xournalpp`) and draw. Check position, pressure, eraser and side buttons.
 - [ ] **Type Cover:** type, tap to click, two-finger scroll, right-click and drag on the trackpad.
 - [ ] **Installer starts:** open Calamares, move through Welcome, Language, Keyboard and Partitions, then close it without clicking Install. On a disk with Windows, Replace and Alongside must not be shown.
 - [ ] Shut down (`sudo poweroff`), remove the USB, and start Windows normally.
@@ -57,7 +56,7 @@ python tests/check-packages.py --json build/package-check.json
 
 The three names not checked online are `linux-surface`, `linux-surface-headers`, and `iptsd`; they come from `https://pkg.surfacelinux.com/arch/` and are resolved by pacman inside the build container.
 
-The AUR names checked are `calamares 3.4.2-2`, `wvkbd 0.21-1`, `libwacom-surface 2.18.0-1`, and `onedrive-abraunegg 2.5.12-1`. Their PKGBUILDs were read: `calamares` depends only on official packages; `libwacom-surface` conflicts with and provides `libwacom`, so stock `libwacom` is not in the lists; `onedrive-abraunegg` needs `d-runtime` (provided by official `liblphobos`) and `d-compiler` (provided by official `ldc`). `tools/build-aur.sh` installs `ldc` and `liblphobos` before building.
+The AUR names checked are `calamares 3.4.2-2`, `wvkbd 0.21-1`, and `onedrive-abraunegg 2.5.12-1`. Their PKGBUILDs were read: `calamares` depends only on official packages; `onedrive-abraunegg` needs `d-runtime` (provided by official `liblphobos`) and `d-compiler` (provided by official `ldc`). `tools/build-aur.sh` installs `ldc` and `liblphobos` before building.
 
 `flux-browser` is **local source** in `browser/`, not on the AUR. `tools/build-aur.sh` copies `browser/` and runs `makepkg` with `browser/PKGBUILD`; it is reported as `local source` by `tests/check-packages.py`. Vivaldi is gone from every package list, the default apps, the desktop entries and `docs/browser.md`. `qt6-webengine 6.140.1-1`, `iwd 3.12-2` and `earlyoom 1.9.0-1` are in `extra`. Base fonts are only `ttf-jetbrains-mono-nerd` and `ttf-dejavu`. Flux Office is local source in `office/`, built by `tools/build-aur.sh` as `flux-office` and reported as `local source` by `tests/check-packages.py`. It is in the base image through `packages/aur.list` and `profiles/flux/packages.x86_64`; ONLYOFFICE and LibreOffice are absent from every package list and control script. `flux-office.desktop` is named **Flux Office**, and `.docx`, `.xlsx` and `.pptx` default to it. The `schoolwork` group does not install or remove Flux Office.
 
@@ -118,10 +117,10 @@ Run one of:
 The build must produce `out/flux-os-0.1.0-x86_64.iso` and `out/flux-os-0.1.0-x86_64.iso.sha256`. A failed build is a failed test. The build is where these unverified risks are exercised:
 
 - **Flux Browser compile and link** with Qt6 WebEngine from `browser/CMakeLists.txt` (first real C++/Qt build). This is the largest untested risk.
-- AUR builds of Calamares (with the Flux safety patch), wvkbd, libwacom-surface, and onedrive-abraunegg (D build with `ldc` + `liblphobos`).
+- AUR builds of Calamares (with the Flux safety patch), wvkbd, and onedrive-abraunegg (D build with `ldc` + `liblphobos`).
 - `flux-browser` makepkg from local `browser/` source.
 - `linux-surface`, `linux-surface-headers`, and `iptsd` from the Surface repository (stock kernel, not trimmed).
-- `pacstrap` resolving `libwacom-surface` as the provider of `libwacom`, and `iwd` + `qt6-webengine` + `ttf-dejavu` + `ttf-jetbrains-mono-nerd` only (no Vivaldi/NetworkManager).
+- `pacstrap` resolving `iwd` + `qt6-webengine` + `ttf-dejavu` + `ttf-jetbrains-mono-nerd` only (no Vivaldi/NetworkManager).
 - `earlyoom.service`, `iwd.service`, `systemd-networkd.service`, `systemd-resolved.service`, `flux-browser-filters.timer` enabled; docs/man/locales trimmed in built rootfs and live image.
 - `mkinitcpio -P` in the installed rootfs and live archiso image.
 - `mkarchiso` with our EFI systemd-boot entry and linux-surface kernel name.
@@ -226,11 +225,10 @@ Only Matt can run this. First do the **Try it from the USB first** checks above,
 
 ### Surface extras
 
-- [ ] **Auto-rotate:** rotate the tablet through all four orientations. The screen turns the right way and touch/pen land in the right place (`flux rotate status`). `flux rotate lock` and **SUPER + SHIFT + R** freeze rotation; `flux rotate unlock` allows it again. `flux rotate set 90` turns it by hand.
+- [ ] **Auto-rotate:** rotate the tablet through all four orientations. The screen turns the right way and touch lands in the right place (`flux rotate status`). `flux rotate lock` and **SUPER + SHIFT + R** freeze rotation; `flux rotate unlock` allows it again. `flux rotate set 90` turns it by hand.
 - [ ] **Brightness:** brightness keys change the screen; `flux brightness up|down|50%` works; the Rime quick-settings slider works; brightness survives a suspend/resume.
 - [ ] **Volume buttons:** the physical volume up/down and mute buttons work after a cold boot (`pinctrl_tigerlake` in the initramfs).
-- [ ] **Sleep:** power key and closing the Type Cover suspend the tablet; power or opening the Type Cover wakes it. Check Wi-Fi, touch, pen and keyboard after resume, and battery drain after one hour asleep.
-- [ ] **Pen:** draw in Xournal++ after installing the `schoolwork` group. Check pressure, erase button, side buttons and palm rejection.
+- [ ] **Sleep:** power key and closing the Type Cover suspend the tablet; power or opening the Type Cover wakes it. Check Wi-Fi, touch and keyboard after resume, and battery drain after one hour asleep.
 - [ ] **Type Cover:** keyboard, tap to click, two-finger scroll, right-click and drag all work; detach and reattach works; trackpad works after suspend.
 - [ ] **AI Start:** **SUPER + A**, the **AI Start** launcher, and `flux ai start` each open OpenRouter chat and Freebuff together.
 - [ ] **Setup checklist:** `flux setup` shows the four groups with short descriptions; tapping two and pressing Install installs exactly those two, each after a snapshot.
@@ -255,7 +253,7 @@ Only Matt can run this. First do the **Try it from the USB first** checks above,
 ## Known untested items
 
 - **Flux Browser compile with Qt6 WebEngine, first launch, all UI features, ad block against real pages, tab sleep, print to PDF, downloads and private window.** No C++ compiler or Qt is on this host.
-- `flux-browser` local package build in `tools/build-aur.sh`; AUR builds (Calamares safety patch, wvkbd, libwacom-surface, onedrive-abraunegg with ldc/liblphobos); checksum.
+- `flux-browser` local package build in `tools/build-aur.sh`; AUR builds (Calamares safety patch, wvkbd, onedrive-abraunegg with ldc/liblphobos); checksum.
 - QEMU UEFI boot, offline install, first boot (`tests/smoke-qemu.sh` has not been run).
 - QEMU/CI idle RAM and per-app RAM measurement (`tests/qemu-idle.sh` has not been run here; no number recorded yet).
 - Booting a real btrfs snapshot from systemd-boot and using `flux rollback` after a real kernel update.
@@ -272,7 +270,7 @@ Only Matt can run this. First do the **Try it from the USB first** checks above,
 - Stock linux-surface kernel was kept; trimmed-kernel risk and savings were not tested (not built by choice).
 - Real `efibootmgr` firmware entry creation (only `--no-nvram` and stub bootctl were tested).
 - Calamares interactive pages, the Windows-protection refusal in a real install, and the no-Windows warning on a real disk.
-- Auto-rotate mapping, brightness slider, hardware volume buttons, lid/power suspend, pen pressure, Type Cover trackpad: configured but not tested on the Surface.
+- Auto-rotate mapping, brightness slider, hardware volume buttons, lid/power suspend, Type Cover trackpad: configured but not tested on the Surface.
 - Touch, Wi-Fi, Bluetooth, audio, cameras on the Surface.
 - Dual boot with Windows and BitLocker.
 - Secure Boot. It is intentionally off in version 1.
@@ -306,7 +304,7 @@ Run on a Linux build host, in QEMU, then on the Surface. None of the C++/Qt buil
 - [ ] DoT resolves through Cloudflare/Quad9; random Wi-Fi MAC; signed `pacman -Syu`; daily timer and badge; one-tap update.
 
 ### Surface tests to do
-- [ ] Touch, keyboard, pen, Bluetooth, Wi-Fi, rotation, suspend, lid close lock, dual boot and Secure Boot off.
+- [ ] Touch, keyboard, Bluetooth, Wi-Fi, rotation, suspend, lid close lock, dual boot and Secure Boot off.
 - [ ] Surface Wi-Fi monitor mode (may drop Wi-Fi; untested adapter support).
 - [ ] Real LUKS2 install and unlock with the on-screen keyboard.
 
@@ -314,3 +312,22 @@ Run on a Linux build host, in QEMU, then on the Surface. None of the C++/Qt buil
 - Office parsing runs inside the network-isolated Office sandbox, not a separate no-home worker.
 - Delete and send actions are not detected automatically; password and payment context gates are best effort.
 - Greenbone/OpenVAS is intentionally left out as too heavy for 8 GB RAM.
+
+## Theme, appearance and bar (new)
+
+### Windows checks that passed
+- `tests/static-checks.sh` (theme TOML, helper scripts, shell overlays, QML braces, niri keys, no pen package).
+- `tests/test-theme.sh` (theme JSON and colours output, bar order validation, Study mode, focus timer, gradient wallpaper, palette search).
+
+### Linux build and Surface checks to do
+- [ ] `flux-theme set` and Flux Settings -> Appearance repaint the shell bar, AI panel, Browser, Office, Red, Files, Settings, niri focus ring and foot terminal without logout.
+- [ ] Light, dark and system modes; accent and panel colour; blur, radius, bar height, font scale, wallpaper, animation, touch mode and widgets save to `~/.config/flux/theme.toml`.
+- [ ] Bar layout editor shows/hides and reorders AI button, security dot, clock, battery and network; the clock face ticks and the digits update.
+- [ ] AI button glow: idle violet, thinking teal, AI control red.
+- [ ] SUPER+Space command palette finds apps, files, settings, modes and AI actions; Up/Down/Enter work.
+- [ ] AI wheel opens from SUPER+A and from the emoji button (keyd -> F20); each action answers on screen. `flux keycode` prints the real emoji key name/code.
+- [ ] Emoji picker opens on SUPER+E.
+- [ ] Study, Build, Red and Focus modes set accent, bar items, wallpaper and shortcuts; Focus turns DND on and widgets off.
+- [ ] Gradient wallpaper button and `flux wallpaper set` change the desktop wallpaper.
+- [ ] Notification panel shows DND and focus timer; lock screen big clock and blur only when blur > 0; desktop widget follows the widgets switch.
+- [ ] Pen is absent (no libwacom-surface, no pen button, no pen test); touch still works.

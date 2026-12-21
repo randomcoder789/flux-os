@@ -2,7 +2,6 @@
 # They are served to pacstrap/mkarchiso from a signed local repository.
 calamares
 wvkbd
-libwacom-surface
 onedrive-abraunegg
 # Flux Browser, Flux Office, Flux Files, Flux AI and Flux Red are local source
 # in browser/, office/, files/, ai/ and red/.

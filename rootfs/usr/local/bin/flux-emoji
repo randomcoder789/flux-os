@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# flux-emoji - tiny emoji picker (SUPER+Period). Picks one and types it if wtype
+# is available, otherwise copies it to the clipboard.
+set -euo pipefail
+
+if ! command -v zenity >/dev/null 2>&1; then
+  echo "flux-emoji: zenity is needed for the picker" >&2
+  exit 1
+fi
+
+pick="$(zenity --list --title="Flux Emoji" --text="Pick an emoji" \
+  --column="Emoji" --column="Name" \
+  "😀" "grin" "😂" "laugh" "🥹" "cozy" "😎" "cool" "🤖" "robot" \
+  "🌙" "moon" "✨" "sparkles" "🔥" "fire" "💜" "violet heart" \
+  "✅" "check" "❌" "cross" "⚠️" "warning" "👍" "thumbs up" \
+  "🎉" "party" "🐧" "penguin" "☕" "coffee" "🍀" "luck" \
+  --width=360 --height=460 2>/dev/null || true)"
+[ -n "$pick" ] || exit 0
+if command -v wtype >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  wtype -- "$pick"
+elif command -v wl-copy >/dev/null 2>&1; then
+  printf '%s' "$pick" | wl-copy
+fi

@@ -23,6 +23,8 @@ output "eDP-1" {
 }
 
 layout {
+    // Colours follow ~/.config/flux/theme.toml through flux-theme.
+    include "flux-theme.kdl"
     gaps 8
     center-focused-column "never"
     focus-ring {
@@ -51,10 +53,21 @@ spawn-at-startup "/usr/local/bin/flux-firstlogin"
 
 // Alt+Tab is handled by niri; Rime Shell covers the rest.
 binds {
+    // Mode shortcuts (Study, Build, Red, Focus) are written by flux-mode.
+    include "flux-mode.kdl"
     Mod+Return repeat=false { spawn "foot"; }
     Mod+Q repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-launcher" "toggle"; }
     // Super+A: one hotkey opens OpenRouter chat and Freebuff together.
-    Mod+A repeat=false { spawn "/usr/local/bin/flux-ai-start"; }
+    // Super+A (AI key): open the Flux AI wheel. Hold is a short press here.
+    Mod+A repeat=false { spawn "/usr/local/bin/flux-ai-wheel"; }
+    // Super+Alt+A: open OpenRouter chat and Freebuff together (AI Start).
+    Mod+Alt+A repeat=false { spawn "/usr/local/bin/flux-ai-start"; }
+    // Super+Space: Flux command palette (apps, files, settings, modes, AI).
+    Mod+Space repeat=false { spawn "/usr/local/bin/flux-palette"; }
+    // Emoji key on Matt's Microsoft keyboard (keyd maps compose to F20).
+    F20 repeat=false { spawn "/usr/local/bin/flux-ai-wheel"; }
+    // Emoji picker moved to Super+E (Super+Period still expels a column).
+    Mod+E repeat=false { spawn "/usr/local/bin/flux-emoji"; }
     // Super+Shift+A: open or close the Flux AI side panel.
     Mod+Shift+A repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "ai-panel" "toggle"; }
     // Super+Shift+X: emergency stop for AI control and screen reading.

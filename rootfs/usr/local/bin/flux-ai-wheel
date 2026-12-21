@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# flux-ai-wheel - open the AI wheel on screen (also called by the emoji key).
+set -euo pipefail
+if command -v quickshell >/dev/null 2>&1; then
+  quickshell -c "${FLUX_SHELL_DIR:-/usr/share/rime-shell}" ipc call ai-wheel open >/dev/null 2>&1
+else
+  echo "flux-ai-wheel: quickshell is not running" >&2
+  exit 1
+fi

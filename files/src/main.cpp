@@ -1,4 +1,5 @@
 #include "filewindow.h"
+#include "flux_theme.h"
 
 #include <QApplication>
 #include <QDir>
@@ -12,6 +13,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral("flux-files"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     app.setDesktopFileName(QStringLiteral("flux-files"));
+    flux::theme::apply(app, QStringLiteral("files"));
 
     QString start = QDir::homePath();
     const QStringList args = QCoreApplication::arguments();

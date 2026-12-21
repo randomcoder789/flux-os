@@ -105,3 +105,8 @@ swayidle
 pacman-contrib
 cryptsetup
 iproute2
+
+# Appearance, theme tools and key remap for the emoji button.
+python
+keyd
+wev

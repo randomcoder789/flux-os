@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# flux-palette - open the Flux command palette (SUPER+Space).
+set -euo pipefail
+if command -v quickshell >/dev/null 2>&1; then
+  quickshell -c "${FLUX_SHELL_DIR:-/usr/share/rime-shell}" ipc call command-palette toggle >/dev/null 2>&1
+else
+  echo "flux-palette: the Flux shell is not running" >&2
+  exit 1
+fi

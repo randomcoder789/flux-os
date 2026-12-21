@@ -1,5 +1,6 @@
 #include "adblock.h"
 #include "browserwindow.h"
+#include "flux_theme.h"
 
 #include <QApplication>
 #include <QFileInfo>
@@ -23,13 +24,7 @@ int main(int argc, char *argv[])
     QCoreApplication::setApplicationName(QStringLiteral("flux-browser"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
-    app.setStyleSheet(QStringLiteral(
-        "QToolButton { min-height: 44px; padding: 8px 12px; font-size: 14px; border-radius: 8px; }"
-        "QLineEdit { min-height: 42px; padding: 4px 10px; font-size: 16px; border-radius: 8px; }"
-        "QTabBar::tab { height: 40px; padding: 0 16px; font-size: 14px; }"
-        "QMenu::item { padding: 10px 24px; font-size: 14px; }"
-        "QStatusBar { font-size: 12px; }"
-    ));
+    flux::theme::apply(app, QStringLiteral("browser"));
 
     AdBlock adblock;
     adblock.load();

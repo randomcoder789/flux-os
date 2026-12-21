@@ -58,8 +58,16 @@ AI
   ai setup              Store an OpenRouter API key in the system keyring
   ai status             Show key, helper and Freebuff status without printing the key
   ai freebuff           Install Freebuff for this user and run login
-  ai start              Open OpenRouter chat and Freebuff together (Super+A)
+  ai start              Open OpenRouter chat and Freebuff together (Super+Alt+A)
   ai panel              Open the Flux AI side panel (Super+Shift+A)
+  ai wheel              Open the Flux AI wheel (Super+A or emoji key)
+  palette               Open the command palette (Super+Space)
+  theme get|set|apply   Read or change the shared Flux theme
+  mode study|build|red|focus  One-tap look, bar, wallpaper and shortcuts
+  wallpaper [make|set]  Make a gradient wallpaper from the accent colours
+  focus start|stop|status  Focus timer and Do Not Disturb
+  emoji                 Emoji picker (Super+E)
+  keycode               Show the key code the emoji button sends
   ai control on|off|status  AI mouse and keyboard control (off by default)
   vault list|set|get|delete  Small password vault in the system keyring
   firewall status|on|off  Show or change the nftables firewall
@@ -944,8 +952,9 @@ case "$cmd" in
       freebuff) ai_freebuff ;;
       start) ai_start ;;
       panel) ai_panel ;;
+      wheel) exec /usr/local/bin/flux-ai-wheel ;;
       control) ai_control "${1:-status}" "${@:2}" ;;
-      *) die "unknown ai command '$sub'. Try: flux ai setup|status|freebuff|start|panel|control" ;;
+      *) die "unknown ai command '$sub'. Try: flux ai setup|status|freebuff|start|panel|wheel|control" ;;
     esac ;;
   vault) vault_cmd "${1:-list}" "${@:2}" ;;
   firewall)
@@ -956,6 +965,13 @@ case "$cmd" in
   red) exec /usr/bin/flux-red "$@" ;;
   files) exec /usr/bin/flux-files "$@" ;;
   settings) exec /usr/bin/flux-settings "$@" ;;
+  theme) exec /usr/local/bin/flux-theme "$@" ;;
+  mode) exec /usr/local/bin/flux-mode "$@" ;;
+  wallpaper) exec /usr/local/bin/flux-wallpaper "$@" ;;
+  focus) exec /usr/local/bin/flux-focus "$@" ;;
+  palette) exec /usr/local/bin/flux-palette "$@" ;;
+  emoji) exec /usr/local/bin/flux-emoji "$@" ;;
+  keycode) exec /usr/local/bin/flux-keycode "$@" ;;
   groups) groups_list ;;
   install-group) install_group "${1:-}" ;;
   remove-group) remove_group "${1:-}" ;;

@@ -50,16 +50,8 @@ RedWindow::RedWindow(QWidget *parent) : QMainWindow(parent)
 {
     setWindowTitle(QStringLiteral("Flux Red - authorised testing only"));
     resize(1360, 860);
-    setStyleSheet(QStringLiteral(
-        "QMainWindow, QWidget { background:#0f1419; color:#d8e0e6; }"
-        "QGroupBox { border:1px solid #2a3742; border-radius:8px; margin-top:10px; padding-top:10px; font-weight:600; color:#f2b8b5; }"
-        "QGroupBox::title { subcontrol-origin: margin; left:10px; padding:0 6px; }"
-        "QLineEdit, QPlainTextEdit, QListWidget, QComboBox, QTextBrowser { background:#141b22; color:#e7edf3; border:1px solid #2a3742; border-radius:6px; padding:6px; font-size:14px; }"
-        "QListWidget::item { padding:7px 5px; } QListWidget::item:selected { background:#4a2026; color:#fff; }"
-        "QPushButton { background:#26171a; color:#ffd9d6; border:1px solid #7a3138; border-radius:8px; padding:9px 12px; min-height:38px; font-size:14px; }"
-        "QPushButton:hover { background:#3a1d22; } QPushButton:disabled { color:#6f777d; background:#181d22; border-color:#2a3238; }"
-        "QTabWidget::pane { border:1px solid #26323c; } QTabBar::tab { background:#171f26; color:#b9c6d0; padding:8px 12px; } QTabBar::tab:selected { background:#3b1c21; color:#fff; }"
-        "QCheckBox { color:#f1c6c3; } QLabel { color:#b8c4ce; }"));
+    // Colours come from the shared Flux theme (flux::theme::apply).
+
 
     m_store = new Store();
     m_runner = new PtyRunner(this);

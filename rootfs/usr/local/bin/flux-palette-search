@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""flux-palette-search - one search for Flux command palette (apps, files,
+settings pages, modes and AI actions). Prints one JSON object per line."""
+from __future__ import annotations
+
+import configparser
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME", str(Path.home())))
+QUERY = " ".join(sys.argv[1:]).strip().lower()
+
+
+def match(text: str) -> bool:
+    return QUERY == "" or QUERY in text.lower()
+
+
+def emit(kind, title, detail, run):
+    print(json.dumps({"kind": kind, "title": title, "detail": detail, "run": run}, ensure_ascii=False))
+
+
+def apps():
+    dirs = [HOME / ".local/share/applications", Path("/usr/share/flux/applications")]
+    # When run from the Flux source tree or its tests, include the repo apps.
+    repo_apps = Path(__file__).resolve().parents[3] / "usr" / "share" / "flux" / "applications"
+    if repo_apps.is_dir():
+        dirs.append(repo_apps)
+    dirs.append(Path("/usr/share/applications"))
+    seen = set()
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.desktop")):
+            if p.name in seen:
+                continue
+            seen.add(p.name)
+            try:
+                cp = configparser.ConfigParser(interpolation=None, strict=False)
+                cp.read(p, encoding="utf-8")
+                de = cp["Desktop Entry"]
+                if de.get("Type") != "Application" or de.get("NoDisplay", "false").lower() == "true":
+                    continue
+                name = de.get("Name", p.stem)
+                if not match(name + " " + p.name):
+                    continue
+                exec_line = de.get("Exec", "")
+                cmd = []
+                for tok in shlex.split(exec_line):
+                    if tok.startswith("%"):
+                        continue
+                    cmd.append(tok)
+                if not cmd:
+                    continue
+                try:
+                    if not (Path(cmd[0]).is_absolute() or os.access(cmd[0], os.X_OK)):
+                        found = None
+                        for base in os.environ.get("PATH", "").split(":"):
+                            cand = Path(base) / cmd[0]
+                            if cand.is_file() and os.access(cand, os.X_OK):
+                                found = str(cand)
+                                break
+                        if found:
+                            cmd[0] = found
+                except Exception:
+                    pass
+                emit("app", name, de.get("Comment", "Application"), cmd)
+            except Exception:
+                continue
+
+
+def settings():
+    pages = [
+        ("Appearance", "Theme, accent, bar layout, wallpaper, touch mode", ["/usr/bin/flux-settings", "appearance"]),
+        ("Bar layout", "Choose bar items and their order", ["/usr/bin/flux-settings", "appearance"]),
+        ("Firewall", "nftables status and on/off", ["/usr/bin/flux-settings", "firewall"]),
+        ("Vault", "Passwords in the system keyring", ["/usr/bin/flux-settings", "vault"]),
+        ("Updates", "Check or install signed updates", ["/usr/bin/flux-settings", "updates"]),
+        ("AI control", "Turn AI mouse and keyboard control on or off", ["/usr/bin/flux-settings", "ai"]),
+        ("Modes", "Study, Build, Red and Focus", ["/usr/bin/flux-settings", "appearance"]),
+    ]
+    for title, detail, cmd in pages:
+        if match(title + " " + detail + " settings"):
+            emit("settings", title, "Flux Settings - " + detail, cmd)
+
+
+def modes():
+    for name, detail in [
+        ("Study", "Warm amber, clock and network, gradient wallpaper"),
+        ("Build", "Violet to teal, all bar items, default wallpaper"),
+        ("Red", "Red accent, security first, Flux Red shortcut"),
+        ("Focus", "Soft green, clock only, DND on, focus timer"),
+    ]:
+        if match(name + " mode " + detail):
+            emit("mode", name + " mode", detail, ["/usr/local/bin/flux-mode", name.lower()])
+
+
+def ai_actions():
+    acts = [
+        ("Explain", "Explain what is on screen", "explain"),
+        ("Fix", "Find the likely problem and suggest a fix", "fix"),
+        ("Summarise", "Summarise the open window or file", "summarise"),
+        ("Rewrite", "Rewrite the selected text", "rewrite"),
+        ("Screenshot to AI", "Attach a screenshot and ask the AI", "screenshot"),
+        ("Open AI panel", "Read window and chat", "panel"),
+    ]
+    for label, detail, action in acts:
+        if match(label + " ai " + detail):
+            if action == "panel":
+                run = ["quickshell", "-c", os.environ.get("FLUX_SHELL_DIR", "/usr/share/rime-shell"), "ipc", "call", "ai-panel", "toggle"]
+            else:
+                run = ["quickshell", "-c", os.environ.get("FLUX_SHELL_DIR", "/usr/share/rime-shell"), "ipc", "call", "ai-wheel", "run", action]
+            emit("ai", label, detail, run)
+
+
+def files():
+    if QUERY == "":
+        return
+    count = 0
+    roots = [HOME]
+    skip = {".cache", ".git", "node_modules", ".local", ".config", "build", "out"}
+    for base in roots:
+        for dirpath, dirnames, filenames in os.walk(base):
+            depth = len(Path(dirpath).relative_to(base).parts)
+            dirnames[:] = [d for d in dirnames if d not in skip and not d.startswith(".") and depth < 3]
+            for name in filenames + dirnames:
+                if name.startswith("."):
+                    continue
+                full = Path(dirpath) / name
+                if not match(name):
+                    continue
+                if len(full.parts) > 8:
+                    continue
+                emit("file", name, str(full), ["xdg-open", str(full)])
+                count += 1
+                if count >= 8:
+                    return
+
+
+apps()
+settings()
+modes()
+ai_actions()
+files()

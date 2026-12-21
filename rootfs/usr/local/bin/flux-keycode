@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# flux-keycode - show which key code a keyboard button sends.
+# Press Matt's emoji button (or any key) while this runs. It prints the
+# key name and number so /etc/keyd/default.conf can match the right key.
+set -euo pipefail
+
+SECONDS_TO_WATCH="${1:-10}"
+cat <<'EOF'
+Flux key code finder
+Press the emoji button (or any key) now. Press one key at a time.
+Default guess in /etc/keyd/default.conf: compose = f20
+EOF
+
+if command -v wev >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+  if timeout "$SECONDS_TO_WATCH" wev 2>/dev/null | grep -E 'sym:|key code|keycode|state:' | awk '
+    /sym:/ { sym=$0 }
+    /key code|keycode/ { print sym; print $0; fflush() }'; then
+    exit 0
+  fi
+fi
+
+if [ -r /dev/input/event0 ] || id -nG | grep -q '\binput\b'; then
+  echo "No Wayland session or wev failed. Trying showkey in the console..."
+  timeout "$SECONDS_TO_WATCH" showkey 2>/dev/null | head -5 || true
+  exit 0
+fi
+
+echo "Could not read keys. Run this inside the Flux desktop session, or run:" >&2
+echo "  sudo libinput debug-events --show-keycodes" >&2
+exit 1

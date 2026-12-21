@@ -51,6 +51,9 @@ files = [
     "rootfs/etc/flux/boot.toml",
     "rootfs/etc/greetd/config.toml",
     "rootfs/etc/greetd/regreet.toml",
+    "theme/theme.toml",
+    "rootfs/etc/skel/.config/flux/theme.toml",
+    "rootfs/usr/share/flux/theme.toml",
 ]
 bad = False
 for rel in files:
@@ -110,7 +113,7 @@ for i, line in enumerate(text.splitlines(), 1):
         print(f"FAIL  KDL: {p}: extra }} at line {i}", file=sys.stderr); bad = True; break
 if depth != 0:
     print(f"FAIL  KDL: {p}: unbalanced braces (depth {depth})", file=sys.stderr); bad = True
-for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate']:
+for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate', 'include "flux-theme.kdl"', 'include "flux-mode.kdl"', 'Mod+Space', 'F20', 'Mod+E', '/usr/local/bin/flux-ai-wheel', '/usr/local/bin/flux-palette']:
     if key not in text:
         print(f"FAIL  KDL: missing {key}", file=sys.stderr); bad = True
 if not bad:
@@ -141,6 +144,17 @@ files = [
     "src/services/ReleaseService.qml",
     "src/services/UpdateStateService.qml",
     "src/popups/WifiTab.qml",
+    "src/theme/FluxTheme.qml",
+    "src/modules/Right/Clock.qml",
+    "src/modules/Right/RightContent.qml",
+    "src/components/FluxAiButton.qml",
+    "src/components/FluxSecurityDot.qml",
+    "src/components/FluxFocusBar.qml",
+    "src/windows/FluxPalette.qml",
+    "src/windows/FluxAiWheel.qml",
+    "src/windows/FluxWidgets.qml",
+    "src/popups/NotificationsPane.qml",
+    "src/theme/ThemeSet.qml",
 ]
 for rel in files:
     p = root / rel
@@ -181,12 +195,23 @@ for rel in files:
         print(f"FAIL  QML: {rel}: no Flux marker", file=sys.stderr); bad = True
     # Basic required construct checks.
 checks = {
-    "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()"],
+    "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()", "FluxTheme.blur"],
     "src/windows/Border.qml": ["fluxRightSwipe", "fluxLeftSwipe", "fluxBottomSwipe", "keyboard-toggle"],
-    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen'],
-    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false"],
-    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }"],
-    "src/modules/Right/RightContent.qml": ["FluxAiBadge {}"],
+    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"'],
+    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction"],
+    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}"],
+    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "Clock { screenName: root.screenName }", "Battery", "Network"],
+    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation"],
+    "src/modules/Right/Clock.qml": ["Timer {", "clock face", "FluxTheme.animation", "openCalendar"],
+    "src/components/FluxAiButton.qml": ["thinking", "control", "FluxTheme.accentColor", "FluxTheme.accent2Color"],
+    "src/components/FluxSecurityDot.qml": ["updates-available", "control.state", "flux-settings"],
+    "src/components/FluxFocusBar.qml": ["flux-focus", "flux-dnd", "Focus 25", "DND"],
+    "src/windows/FluxPalette.qml": ["command-palette", "flux-palette-search", "apps, files, settings", "Popups.commandPaletteOpen"],
+    "src/windows/FluxAiWheel.qml": ["ai-wheel", "flux-ai-client", "flux-ai-context", "Screenshot", "Explain", "Fix", "Summarise", "Rewrite"],
+    "src/windows/FluxWidgets.qml": ["FluxTheme.widgets", "focus.json", "FluxTheme.modeName"],
+    "src/popups/NotificationsPane.qml": ["FluxFocusBar", "NotificationList"],
+    "src/theme/ThemeSet.qml": ["FluxTheme.radius", "FluxTheme.barHeight", "FluxTheme.fontScale", "FluxTheme.touchMode", "FluxTheme.animation"],
+    "src/qmldir": ["singleton FluxTheme"],
     "src/windows/FluxAiPanel.qml": ["Read window", "SCREEN READING ON", "Send to OpenRouter only when you press Send", "flux-ai-client", "flux-ai-context"],
     "src/components/FluxAiBadge.qml": ["AI CTRL", "control.state", "ai-panel"],
     "src/modules/Center/CenterContent.qml": ["fluxNotchSwipe", "dashboard-home"],
@@ -256,7 +281,16 @@ PY
 # ── 8. Required files and permissions in the source tree ───────────────────
 required=(
   README.md LICENSE THIRD_PARTY_NOTICES.md
-  docs/design.md docs/surface-pro-9.md docs/browser.md docs/ai.md docs/security.md docs/test-plan.md docs/onedrive.md docs/optimisation.md docs/office.md
+  docs/design.md docs/surface-pro-9.md docs/browser.md docs/ai.md docs/security.md docs/test-plan.md docs/onedrive.md docs/optimisation.md docs/office.md docs/theme.md
+  theme/theme.toml theme/flux_theme.h browser/src/flux_theme.h office/src/flux_theme.h files/src/flux_theme.h red/src/flux_theme.h ai/src/flux_theme.h
+  rootfs/etc/skel/.config/flux/theme.toml rootfs/usr/share/flux/theme.toml
+  rootfs/usr/local/bin/flux-theme rootfs/usr/local/bin/flux-mode rootfs/usr/local/bin/flux-focus rootfs/usr/local/bin/flux-wallpaper
+  rootfs/usr/local/bin/flux-keycode rootfs/usr/local/bin/flux-emoji rootfs/usr/local/bin/flux-palette rootfs/usr/local/bin/flux-palette-search rootfs/usr/local/bin/flux-ai-wheel
+  rootfs/etc/keyd/default.conf rootfs/etc/skel/.config/foot/foot.ini
+  shell/patches/overlays/FluxTheme.qml shell/patches/overlays/FluxClock.qml shell/patches/overlays/FluxRightContent.qml
+  shell/patches/overlays/FluxAiButton.qml shell/patches/overlays/FluxSecurityDot.qml shell/patches/overlays/FluxFocusBar.qml
+  shell/patches/overlays/FluxPalette.qml shell/patches/overlays/FluxAiWheel.qml shell/patches/overlays/FluxWidgets.qml shell/patches/overlays/FluxNotificationsPane.qml
+  tests/test-theme.sh
   packages/base.list packages/default.list packages/live.list packages/aur.list packages/pacman-build.conf
   packages/groups/coding.list packages/groups/engineering.list packages/groups/schoolwork.list packages/groups/hacking.list
   rootfs/etc/pacman.conf rootfs/etc/flux/boot.toml rootfs/etc/greetd/config.toml rootfs/etc/greetd/sway.conf
@@ -654,17 +688,58 @@ if bash tests/test-security.sh >"$TMP/security.log" 2>&1; then
 else
   bad "Flux security tests:"; cat "$TMP/security.log" >&2
 fi
+if bash tests/test-theme.sh >"$TMP/theme.log" 2>&1; then
+  pass "Flux theme tests (theme outputs, bar order, modes, focus timer, gradient wallpaper, palette search)"
+else
+  bad "Flux theme tests:"; cat "$TMP/theme.log" >&2
+fi
 if python tests/check-ooxml.py "$TMP/ooxml-fixtures" >"$TMP/ooxml.log" 2>&1; then
   pass "OOXML fixture validator (docx, xlsx, pptx structure and corrupt file refusal)"
 else
   bad "OOXML fixture validator:"; cat "$TMP/ooxml.log" >&2
 fi
 
+# Theme and pen-removal consistency
+if grep -q 'libwacom-surface' packages/aur.list profiles/flux/packages.x86_64; then
+  bad "Surface pen package libwacom-surface must not be listed"
+else
+  pass "no Surface pen package"
+fi
+if grep -rnE 'theme|mode|palette|focus' rootfs/local/bin/flux 2>/dev/null | grep -q .; then :; fi
+for needle in 'theme)' 'mode)' 'palette)' 'focus)' 'keycode)'; do
+  if ! grep -qF "$needle" rootfs/usr/local/bin/flux; then bad "flux CLI missing $needle"; fi
+done
+if grep -q 'Appearance' ai/src/settings.cpp && grep -q 'bar.items' ai/src/settings.cpp && grep -q 'touch_mode' ai/src/settings.cpp; then
+  pass "Flux Settings Appearance page and bar layout editor present"
+else
+  bad "Flux Settings Appearance page missing controls"
+fi
+if grep -q 'Rime-inspired' ai/src/context.cpp && grep -q 'user-customisable' ai/src/context.cpp; then
+  pass "AI context carries the Rime-inspired, customisable Flux UI note"
+else
+  bad "AI UI context note missing"
+fi
+if grep -q 'setAiState' ai/src/client.cpp && grep -q 'thinking' ai/src/client.cpp; then
+  pass "AI client writes thinking/idle state for the bar glow"
+else
+  bad "AI state file writer missing"
+fi
+if grep -q 'singleton FluxTheme' "$TMP/rime-shell/src/qmldir" 2>/dev/null && grep -q 'FluxTheme' "$TMP/rime-shell/src/theme/ThemeSet.qml" 2>/dev/null; then
+  pass "FluxTheme singleton registered and used by shell theme tokens"
+else
+  bad "FluxTheme singleton wiring missing after shell patches"
+fi
+if grep -q 'flux-theme.ini' rootfs/etc/skel/.config/foot/foot.ini && grep -q 'keyd.service' tools/build-rootfs.sh rootfs/usr/local/bin/flux-install-finalize; then
+  pass "foot theme include and keyd service wiring"
+else
+  bad "foot theme include or keyd service missing"
+fi
+
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────
 crlf=()
 while IFS= read -r -d '' f; do
   if grep -q $'\r' "$f" 2>/dev/null; then crlf+=("$f"); fi
-done < <(find rootfs profiles installer tools tests shell/patches browser office ai red files \
+done < <(find rootfs profiles installer tools tests shell/patches browser office ai red files theme docs \
   -type f \( -name '*.sh' -o -name '*.conf' -o -name '*.desktop' -o -name '*.hook' -o -name '*.service' -o -name '*.timer' -o -name '*.network' -o -name '*.toml' -o -name '*.kdl' -o -name '*.qml' -o -name '*.md' -o -name '*.list' -o -name '*.cpp' -o -name '*.h' -o -name '*.mount' -o -name '*.link' -o -name '*.asc' -o -path './rootfs/usr/local/bin/*' -o -name 'CMakeLists.txt' -o -name 'PKGBUILD' \) -not -path 'shell/upstream/*' -not -path 'browser/filters/*' -print0)
 if [ "${#crlf[@]}" -eq 0 ]; then
   pass "no CRLF line endings in Linux config files"

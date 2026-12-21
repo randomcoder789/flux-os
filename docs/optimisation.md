@@ -14,7 +14,7 @@ Flux enables only these system services in the installed image:
 | `systemd-networkd.service` | DHCP and routing for Wi-Fi and Ethernet |
 | `systemd-resolved.service` | DNS from networkd |
 | `bluetooth.service` | Bluetooth |
-| `iptsd.service` | Surface touch and pen daemon |
+| `iptsd.service` | Surface touch digitiser daemon |
 | `greetd.service` | Login screen |
 | `systemd-timesyncd.service` | Clock sync |
 | `earlyoom.service` | Out-of-memory protection (section 4) |

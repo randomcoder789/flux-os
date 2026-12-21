@@ -16,6 +16,17 @@
 
 using namespace flux::ai;
 
+static void setAiState(const QString &state)
+{
+    const QString dir = QDir(runtimeDir()).filePath(QStringLiteral("flux/ai"));
+    QDir().mkpath(dir);
+    QFile f(QDir(dir).filePath(QStringLiteral("state")));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(state.toUtf8());
+        f.close();
+    }
+}
+
 static QString helperPath()
 {
     QString p = QStandardPaths::findExecutable(QStringLiteral("flux-ai-helper"));
@@ -131,6 +142,7 @@ int main(int argc, char *argv[])
 
     QString err;
     if (!ensureHelper(&err)) { QTextStream(stderr) << "flux-ai-client: " << err << "\n"; return 1; }
+    setAiState(QStringLiteral("thinking"));
 
     QLocalSocket sock;
     sock.connectToServer(socketPath());
@@ -145,6 +157,7 @@ int main(int argc, char *argv[])
     while (sock.state() == QLocalSocket::ConnectedState || sock.bytesAvailable() > 0) {
         if (!sock.waitForReadyRead(120000) && sock.bytesAvailable() == 0) {
             if (sock.state() != QLocalSocket::ConnectedState) break;
+            setAiState(QStringLiteral("idle"));
             QTextStream(stderr) << "flux-ai-client: timed out waiting for the answer\n";
             return 1;
         }
@@ -155,12 +168,13 @@ int main(int argc, char *argv[])
             const QJsonObject ev = parseObject(pending.left(nl).trimmed());
             pending.remove(0, nl + 1);
             if (ev.contains(QStringLiteral("delta"))) { out << ev.value(QStringLiteral("delta")).toString(); out.flush(); gotAny = true; }
-            else if (ev.contains(QStringLiteral("error"))) { out.flush(); QTextStream(stderr) << "flux-ai-client: " << ev.value(QStringLiteral("error")).toString() << "\n"; return 1; }
+            else if (ev.contains(QStringLiteral("error"))) { out.flush(); setAiState(QStringLiteral("idle")); QTextStream(stderr) << "flux-ai-client: " << ev.value(QStringLiteral("error")).toString() << "\n"; return 1; }
             else if (ev.value(QStringLiteral("done")).toBool()) { finishedOk = true; }
         }
         if (finishedOk) break;
     }
     out << "\n";
     out.flush();
+    setAiState(QStringLiteral("idle"));
     return finishedOk || gotAny ? 0 : 1;
 }

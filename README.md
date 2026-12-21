@@ -46,7 +46,7 @@ On Linux, from the repo root:
 ./tools/build-iso.sh
 ```
 
-The script starts an `archlinux:base-devel` container. It builds the AUR packages (Calamares, wvkbd, libwacom-surface, onedrive-abraunegg, and the tool packages that exist only on the AUR), the local packages Flux Browser (`browser/`), Flux Office (`office/`), Flux Files (`files/`), Flux AI (`ai/`) and Flux Red (`red/`), the installed root filesystem, and the live ISO. Local packages and the local repository are signed by a Flux build key. The finished files are in `out/`:
+The script starts an `archlinux:base-devel` container. It builds the AUR packages (Calamares, wvkbd, onedrive-abraunegg, and the tool packages that exist only on the AUR), the local packages Flux Browser (`browser/`), Flux Office (`office/`), Flux Files (`files/`), Flux AI (`ai/`) and Flux Red (`red/`), the installed root filesystem, and the live ISO. Local packages and the local repository are signed by a Flux build key. The finished files are in `out/`:
 
 ```text
 out/flux-os-0.1.0-x86_64.iso
@@ -98,12 +98,11 @@ You can test Flux on the Surface before you install anything. **The live USB doe
    - **Touchscreen and on-screen keyboard:** tap buttons and text fields. The **Onboard** keyboard types into text fields. If it is hidden, run `onboard` in a terminal or use its panel icon.
    - **Bluetooth:** click the Bluetooth icon in the bottom panel (Blueman), power on the adapter, and pair a device. Blueman is for pairing only.
    - **Wi-Fi:** right-click the desktop and choose **Wi-Fi networks** (`flux-wifi-menu`). Wi-Fi uses iwd + systemd-networkd, not NetworkManager.
-   - **Surface pen:** open **Xournal++** from the desktop menu or run `xournalpp` in a terminal. Draw in a new page. Pen pressure and tilt can be checked there.
-   - **Type Cover keyboard and trackpad:** type in a terminal, move the pointer, tap to click, two-finger scroll and right-click.
+      - **Type Cover keyboard and trackpad:** type in a terminal, move the pointer, tap to click, two-finger scroll and right-click.
    - **The installer starts:** open Calamares again (or leave it open at boot), move through the Welcome, Language, Keyboard and Partitions pages, then close it without clicking Install.
 4. When you finish, shut down from the desktop menu or run `sudo poweroff`, then remove the USB stick. Windows starts normally.
 
-If something fails in the live session, note it in `docs/test-plan.md` before you install. The live USB has the same `linux-surface` kernel, `iptsd` touch daemon, firmware, calibration, and libinput pen and touchpad support as the installed system, so this is the best low-risk test.
+If something fails in the live session, note it in `docs/test-plan.md` before you install. The live USB has the same `linux-surface` kernel, `iptsd` touch daemon, firmware, calibration, and libinput touch and touchpad support as the installed system, so this is the best low-risk test.
 
 ## Install Flux beside Windows
 
@@ -322,7 +321,7 @@ To remove Flux, boot Windows, open Disk Management, delete the Flux root partiti
 
 ## What is not tested
 
-The repository was written on a Windows machine with no Linux container or QEMU. Static checks, the local boot-entry, rollback, OneDrive/perf, Wi-Fi helper, Flux Office CLI, OOXML fixture, AI/control source tests, security-helper tests and package-name checks were run here. The ISO build, the **Flux Browser, Flux Office, Flux Files, Flux AI, Flux Red and Flux Settings C++/Qt builds and first launches** (there is no C++/Qt toolchain here), AUR builds (including OneDrive and AUR-only tools), QEMU boot, installer including LUKS2, keyring unlock, nftables, DoT, random MAC, IWD/systemd-networkd in a real boot, real idle-RAM and per-app RAM measurement (the QEMU tests are wired into CI but were not run here), OneDrive sign-in, opening real Office files in Flux Office or Microsoft Office, Flux Red tools/lab/fake network/keylogger, AI control with uinput, and all Surface hardware tests (touch, keyboard, pen, Bluetooth, Wi-Fi, rotation, sleep, dual boot) were **not** run here. See `docs/test-plan.md` for the exact test list and results.
+The repository was written on a Windows machine with no Linux container or QEMU. Static checks, the local boot-entry, rollback, OneDrive/perf, Wi-Fi helper, Flux Office CLI, OOXML fixture, AI/control source tests, security-helper tests, theme helper tests and package-name checks were run here. The ISO build, the **Flux Browser, Flux Office, Flux Files, Flux AI, Flux Red and Flux Settings C++/Qt builds and first launches** (there is no C++/Qt toolchain here), AUR builds (including OneDrive and AUR-only tools), QEMU boot, installer including LUKS2, keyring unlock, nftables, DoT, random MAC, IWD/systemd-networkd in a real boot, real idle-RAM and per-app RAM measurement (the QEMU tests are wired into CI but were not run here), OneDrive sign-in, opening real Office files in Flux Office or Microsoft Office, Flux Red tools/lab/fake network/keylogger, AI control with uinput, and all Surface hardware tests (touch, keyboard, Bluetooth, Wi-Fi, rotation, sleep, dual boot) were **not** run here. See `docs/test-plan.md` for the exact test list and results.
 
 ## Licences
 

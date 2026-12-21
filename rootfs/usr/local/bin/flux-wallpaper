@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""flux-wallpaper - make a small warm gradient wallpaper from the accent colours.
+
+Usage: flux-wallpaper [make [out.png] | set | show]
+Small and pure Python (zlib + struct), so it stays light on 8 GB RAM.
+"""
+from __future__ import annotations
+
+import json
+import os
+import struct
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+
+def home() -> Path:
+    return Path(os.environ.get("HOME", str(Path.home())))
+
+
+def theme() -> dict:
+    cfg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(cfg) if cfg else home() / ".config"
+    p = base / "flux" / "theme.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return {"accent": "#8b7cf6", "accent2": "#2dd4bf", "panel": "#141821", "mode": "dark"}
+
+
+def rgb(h: str) -> tuple[int, int, int]:
+    h = h.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def chunk(tag: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+
+
+def make_png(path: Path, t: dict, width: int = 320, height: int = 512) -> None:
+    panel = rgb(t.get("panel", "#141821"))
+    a1 = rgb(t.get("accent", "#8b7cf6"))
+    a2 = rgb(t.get("accent2", "#2dd4bf"))
+    light = t.get("mode") == "light"
+    base = (244, 237, 226) if light else panel
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        fy = y / (height - 1)
+        for x in range(width):
+            fx = x / (width - 1)
+            # Diagonal warm wash from bottom-left, plus two soft glows.
+            wash = max(0.0, min(1.0, 0.55 * fy + 0.35 * (1.0 - fx)))
+            glow1 = max(0.0, 1.0 - (((fx - 0.18) ** 2 + (fy - 0.24) ** 2) ** 0.5) / 0.55)
+            glow2 = max(0.0, 1.0 - (((fx - 0.86) ** 2 + (fy - 0.78) ** 2) ** 0.5) / 0.62)
+            r = base[0] * (1 - 0.22 * wash) + a1[0] * 0.22 * wash + a1[0] * 0.20 * glow1 * glow1 + a2[0] * 0.24 * glow2 * glow2
+            g = base[1] * (1 - 0.22 * wash) + a1[1] * 0.22 * wash + a1[1] * 0.20 * glow1 * glow1 + a2[1] * 0.24 * glow2 * glow2
+            b = base[2] * (1 - 0.22 * wash) + a1[2] * 0.22 * wash + a1[2] * 0.20 * glow1 * glow1 + a2[2] * 0.24 * glow2 * glow2
+            # One eccentric detail: a tiny pale "moon" near the top right.
+            moon = ((fx - 0.78) ** 2 + (fy - 0.16) ** 2) ** 0.5
+            if moon < 0.045:
+                r, g, b = 245, 232, 205
+            rows.extend((min(255, int(r)), min(255, int(g)), min(255, int(b))))
+    png = b"\x89PNG\r\n\x1a\n"
+    png += chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    png += chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+    png += chunk(b"IEND", b"")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".png.tmp")
+    tmp.write_bytes(png)
+    tmp.replace(path)
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "make"
+    t = theme()
+    base = Path(os.environ.get("XDG_DATA_HOME")) if os.environ.get("XDG_DATA_HOME") else home() / ".local" / "share"
+    default_out = base / "flux" / "wallpapers" / "gradient.png"
+    if cmd in ("make", "set"):
+        out = Path(argv[2]).expanduser() if len(argv) > 2 and cmd == "make" else default_out
+        make_png(out, t)
+        if cmd == "set":
+            tool = Path("/usr/local/bin/flux-theme")
+            if tool.is_file():
+                subprocess.run([str(tool), "set", "wallpaper", str(out)], check=False)
+            else:
+                print(f"flux-wallpaper: made {out}")
+            print(out)
+        else:
+            print(out)
+        return 0
+    if cmd == "show":
+        print(default_out)
+        return 0
+    if cmd in ("help", "--help"):
+        print("usage: flux-wallpaper [make [out.png] | set | show]")
+        return 0
+    print(f"flux-wallpaper: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

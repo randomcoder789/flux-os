@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""flux-theme - read, edit and apply the shared Flux theme.
+
+One file (~/.config/flux/theme.toml) drives the shell bar, niri colours,
+Flux Browser, Flux Office, Flux Red, Flux Files, Flux AI, Flux Settings
+and foot terminal colours. A change is written to disk and applied to every
+running app without logout.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+DEFAULT_ITEMS = ["security", "ai", "clock", "battery", "network"]
+VALID_ITEMS = set(DEFAULT_ITEMS)
+DEFAULT_TOML = Path("/usr/share/flux/theme.toml")
+DEFAULTS = {
+    "appearance": {
+        "mode": "dark",
+        "accent": "#8b7cf6",
+        "accent2": "#2dd4bf",
+        "panel": "#141821",
+        "panel_opacity": 0.94,
+        "blur": 0,
+        "radius": 14,
+        "bar_height": 44,
+        "font_scale": 1.0,
+        "wallpaper": "/usr/share/flux/wallpapers/flux-default.png",
+        "animation": False,
+        "touch_mode": False,
+        "widgets": True,
+    },
+    "bar": {"items": DEFAULT_ITEMS.copy()},
+    "mode": {"name": "default"},
+    "ai": {"wheel_actions": ["explain", "fix", "summarise", "rewrite", "screenshot"]},
+}
+ALIASES = {
+    "mode": "appearance.mode", "accent": "appearance.accent",
+    "accent2": "appearance.accent2", "panel": "appearance.panel",
+    "panel_opacity": "appearance.panel_opacity", "blur": "appearance.blur",
+    "blur_strength": "appearance.blur", "radius": "appearance.radius",
+    "corner_radius": "appearance.radius", "bar_height": "appearance.bar_height",
+    "font_scale": "appearance.font_scale", "wallpaper": "appearance.wallpaper",
+    "animation": "appearance.animation", "touch_mode": "appearance.touch_mode",
+    "widgets": "appearance.widgets", "items": "bar.items",
+    "bar_items": "bar.items", "name": "mode.name",
+}
+
+
+def home() -> Path:
+    return Path(os.environ.get("HOME", str(Path.home())))
+
+
+def config_path() -> Path:
+    if os.environ.get("FLUX_THEME_CONFIG"):
+        return Path(os.environ["FLUX_THEME_CONFIG"])
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base) if base else home() / ".config") / "flux" / "theme.toml"
+
+
+def json_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(base) if base else home() / ".config") / "flux" / "theme.json"
+
+
+def load() -> dict:
+    data = {k: (v.copy() if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
+    candidates = [config_path()]
+    if os.environ.get("FLUX_THEME_DEFAULTS"):
+        candidates.append(Path(os.environ["FLUX_THEME_DEFAULTS"]))
+    elif DEFAULT_TOML.is_file():
+        candidates.append(DEFAULT_TOML)
+    path = next((p for p in candidates if p.is_file()), None)
+    if path is not None:
+        try:
+            with path.open("rb") as f:
+                loaded = tomllib.load(f)
+        except Exception as exc:
+            print(f"flux-theme: could not read {path}: {exc}", file=sys.stderr)
+            loaded = {}
+        for sec, vals in loaded.items():
+            if sec not in data:
+                continue
+            if isinstance(vals, dict) and isinstance(data[sec], dict):
+                data[sec].update(vals)
+            else:
+                data[sec] = vals
+    return data
+
+
+def toml_value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(toml_value(x) for x in v) + "]"
+    return json.dumps(str(v))
+
+
+def write_toml(data: dict) -> None:
+    lines = ["# Flux theme file. Edited by Flux Settings and flux-theme.", ""]
+    for sec in ("appearance", "bar", "mode", "ai"):
+        lines.append(f"[{sec}]")
+        for key, val in data.get(sec, {}).items():
+            lines.append(f"{key} = {toml_value(val)}")
+        lines.append("")
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".toml.tmp")
+    tmp.write_text("\n".join(lines), encoding="utf-8", newline="\n")
+    tmp.replace(p)
+
+
+def hex_to_rgb(c: str) -> tuple[int, int, int]:
+    c = str(c).strip().lstrip("#")
+    if len(c) == 3:
+        c = "".join(ch * 2 for ch in c)
+    if len(c) != 6:
+        return (139, 124, 246)
+    try:
+        return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+    except ValueError:
+        return (139, 124, 246)
+
+
+def rgb_to_hex(rgb) -> str:
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(round(x)))) for x in rgb)
+
+
+def mix(a: str, b: str, t: float) -> str:
+    ra, rb = hex_to_rgb(a), hex_to_rgb(b)
+    return rgb_to_hex(tuple(ra[i] + (rb[i] - ra[i]) * t for i in range(3)))
+
+
+def darken(c: str, f: float) -> str:
+    return mix(c, "#000000", f)
+
+
+def lightness(c: str) -> float:
+    r, g, b = hex_to_rgb(c)
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
+
+
+def resolve_system() -> str:
+    for cmd in (["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=2).stdout.lower()
+        except Exception:
+            continue
+        if "prefer-light" in out:
+            return "light"
+        if "prefer-dark" in out:
+            return "dark"
+    return "dark"
+
+
+def resolved(data: dict) -> dict:
+    a = data["appearance"]
+    choice = str(a.get("mode", "dark")).lower()
+    if choice not in ("dark", "light", "system"):
+        choice = "dark"
+    actual = resolve_system() if choice == "system" else choice
+    accent = a.get("accent", "#8b7cf6")
+    accent2 = a.get("accent2", "#2dd4bf")
+    panel = a.get("panel", "#141821")
+    default_panel = DEFAULTS["appearance"]["panel"]
+    if actual == "light" and panel.lower() == default_panel.lower():
+        panel = "#f4ede2"
+    if actual == "light":
+        colors = {
+            "background": panel, "panel": panel,
+            "surface": mix(panel, "#ffffff", 0.45),
+            "surface_high": mix(panel, "#5a4a3a", 0.12),
+            "border": mix(panel, "#5a4a3a", 0.25),
+            "text": "#2a231c", "subtext": "#665b50", "muted": "#8b7f73",
+            "accent": accent, "accent2": accent2,
+            "on_accent": "#ffffff" if lightness(accent) < 0.6 else "#1b1520",
+            "terminal_bg": mix(panel, "#fff8ee", 0.35),
+            "terminal_fg": "#2a231c",
+            "selection_bg": mix(panel, accent, 0.35),
+            "selection_fg": "#2a231c",
+        }
+    else:
+        colors = {
+            "background": panel, "panel": panel,
+            "surface": mix(panel, "#fff4e4", 0.07),
+            "surface_high": mix(panel, "#fff4e4", 0.12),
+            "border": mix(panel, "#fff4e4", 0.22),
+            "text": "#f0e9dd", "subtext": "#b9b1a5", "muted": "#8d877f",
+            "accent": accent, "accent2": accent2,
+            "on_accent": "#ffffff" if lightness(accent) < 0.62 else "#17131f",
+            "terminal_bg": darken(panel, 0.15),
+            "terminal_fg": "#efe8dc",
+            "selection_bg": mix(panel, accent, 0.45),
+            "selection_fg": "#ffffff",
+        }
+    items = [str(x) for x in data["bar"].get("items", DEFAULT_ITEMS) if str(x) in VALID_ITEMS]
+    seen = []
+    for item in items:
+        if item not in seen:
+            seen.append(item)
+    out = {
+        "mode_choice": choice,
+        "mode": actual,
+        "accent": accent,
+        "accent2": accent2,
+        "panel": panel,
+        "panel_opacity": float(a.get("panel_opacity", 0.94)),
+        "blur": int(a.get("blur", 0)),
+        "radius": int(a.get("radius", 14)),
+        "bar_height": int(a.get("bar_height", 44)),
+        "font_scale": float(a.get("font_scale", 1.0)),
+        "wallpaper": str(a.get("wallpaper", DEFAULTS["appearance"]["wallpaper"])),
+        "animation": bool(a.get("animation", False)),
+        "touch_mode": bool(a.get("touch_mode", False)),
+        "widgets": bool(a.get("widgets", True)),
+        "bar_items": seen,
+        "mode_name": str(data["mode"].get("name", "default")),
+        "wheel_actions": list(data["ai"].get("wheel_actions", DEFAULTS["ai"]["wheel_actions"])),
+        "colors": colors,
+    }
+    return out
+
+
+def write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(path)
+
+
+def run_quiet(cmd: list[str]) -> None:
+    if os.environ.get("FLUX_THEME_NO_APPLY") == "1":
+        return
+    if not shutil.which(cmd[0]):
+        return
+    try:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=8, check=False)
+    except Exception:
+        pass
+
+
+def apply(data: dict, quiet: bool = False) -> dict:
+    r = resolved(data)
+    base_cfg = Path(os.environ["XDG_CONFIG_HOME"]) if os.environ.get("XDG_CONFIG_HOME") else home() / ".config"
+    base_cache = Path(os.environ["XDG_CACHE_HOME"]) if os.environ.get("XDG_CACHE_HOME") else home() / ".cache"
+
+    # Apps read this JSON. A watcher in each app repaints on change.
+    write_atomic(json_path(), json.dumps(r, indent=2) + "\n")
+
+    # Rime Shell watches ~/.cache/rime-shell/colors.json live.
+    c = r["colors"]
+    colors = {
+        "background": c["background"], "active": c["accent"],
+        "text": c["text"], "subtext": c["subtext"],
+        "border": c["border"], "iconFont": c["accent2"],
+    }
+    write_atomic(base_cache / "rime-shell" / "colors.json", json.dumps(colors, indent=2) + "\n")
+
+    # niri reads this include from the layout block.
+    niri = (
+        "// Generated by flux-theme. Do not edit; edit ~/.config/flux/theme.toml.\n"
+        "focus-ring {\n"
+        f'    width {2 if not r["touch_mode"] else 3}\n'
+        f'    active-color "{c["accent"]}"\n'
+        f'    inactive-color "{c["surface_high"]}"\n'
+        "}\n"
+        "border {\n"
+        f'    width {2 if not r["touch_mode"] else 3}\n'
+        f'    active-color "{c["accent"]}"\n'
+        f'    inactive-color "{c["background"]}"\n'
+        "}\n"
+    )
+    write_atomic(base_cfg / "niri" / "flux-theme.kdl", niri)
+
+    # foot terminal colours.
+    foot = (
+        "# Generated by flux-theme.\n"
+        "[colors]\n"
+        f'background={c["terminal_bg"]}\n'
+        f'foreground={c["terminal_fg"]}\n'
+        f'selection-background={c["selection_bg"]}\n'
+        f'selection-foreground={c["selection_fg"]}\n'
+        f'cursor={c["accent"]}\n'
+        f'regular0={c["terminal_bg"]}\n'
+        f'regular1=#e06c75\nregular2=#98c379\nregular3=#e5c07b\n'
+        f'regular4={c["accent"]}\nregular5=#c678dd\nregular6={c["accent2"]}\nregular7={c["terminal_fg"]}\n'
+        'bright0=#5c6370\nbright1=#ff7b86\nbright2=#b5e890\nbright3=#f5d48f\n'
+        f'bright4={mix(c["accent"], "#ffffff", 0.2)}\nbright5=#d99bec\n'
+        f'bright6={mix(c["accent2"], "#ffffff", 0.2)}\nbright7=#ffffff\n'
+    )
+    write_atomic(base_cfg / "foot" / "flux-theme.ini", foot)
+    run_quiet(["pkill", "-USR1", "-x", "foot"])
+
+    # Desktop wallpaper: apply now, no logout.
+    wall = Path(r["wallpaper"]).expanduser()
+    if wall.is_file():
+        for cmd in (["awww", "img", "--transition-type", "none", str(wall)],
+                    ["swaybg", "-i", str(wall), "-m", "fill"]):
+            if shutil.which(cmd[0]):
+                if cmd[0] == "swaybg":
+                    if os.environ.get("FLUX_THEME_NO_APPLY") == "1":
+                        break
+                    try:
+                        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    except Exception:
+                        pass
+                else:
+                    run_quiet(cmd)
+                break
+    if not quiet:
+        print(f"Flux theme: {r['mode']} mode, accent {r['accent']}, mode {r['mode_name']}")
+    return r
+
+
+def normalize_key(key: str) -> str:
+    key = key.strip().replace("-", "_")
+    if key in ALIASES:
+        key = ALIASES[key]
+    if "." not in key:
+        for sec in ("appearance", "bar", "mode", "ai"):
+            if key in DEFAULTS[sec]:
+                key = f"{sec}.{key}"
+                break
+    return key
+
+
+def parse_value(key: str, raw: str):
+    short = key.split(".")[-1]
+    if key == "bar.items" or key == "ai.wheel_actions":
+        if raw.strip().startswith("["):
+            try:
+                items = json.loads(raw)
+            except Exception:
+                items = [x.strip() for x in raw.strip("[]").split(",")]
+        else:
+            items = [x.strip() for x in raw.split(",")]
+        items = [str(x) for x in items if str(x)]
+        if key == "bar.items":
+            bad = [x for x in items if x not in VALID_ITEMS]
+            if bad:
+                raise ValueError(f"unknown bar item(s): {', '.join(bad)}. Valid: {', '.join(sorted(VALID_ITEMS))}")
+            if not items:
+                raise ValueError("bar.items cannot be empty")
+        return items
+    if isinstance(DEFAULTS.get(key.split(".")[0], {}).get(short), bool):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(DEFAULTS.get(key.split(".")[0], {}).get(short), int):
+        return int(float(raw))
+    if isinstance(DEFAULTS.get(key.split(".")[0], {}).get(short), float):
+        return float(raw)
+    val = raw.strip()
+    if short in ("accent", "accent2", "panel") and not val.startswith("#"):
+        val = "#" + val
+    return val
+
+
+def clamp(data: dict) -> None:
+    a = data["appearance"]
+    a["accent"] = str(a.get("accent", "#8b7cf6"))
+    a["accent2"] = str(a.get("accent2", "#2dd4bf"))
+    a["panel"] = str(a.get("panel", "#141821"))
+    try:
+        a["accent"] = rgb_to_hex(hex_to_rgb(a["accent"]))
+        a["accent2"] = rgb_to_hex(hex_to_rgb(a["accent2"]))
+        a["panel"] = rgb_to_hex(hex_to_rgb(a["panel"]))
+    except Exception:
+        pass
+    if str(a.get("mode", "dark")).lower() not in ("dark", "light", "system"):
+        a["mode"] = "dark"
+    a["panel_opacity"] = max(0.4, min(1.0, float(a.get("panel_opacity", 0.94))))
+    a["blur"] = max(0, min(100, int(a.get("blur", 0))))
+    a["radius"] = max(0, min(40, int(a.get("radius", 14))))
+    a["bar_height"] = max(28, min(80, int(a.get("bar_height", 44))))
+    a["font_scale"] = max(0.8, min(1.5, float(a.get("font_scale", 1.0))))
+    items = [str(x) for x in data["bar"].get("items", DEFAULT_ITEMS) if str(x) in VALID_ITEMS]
+    data["bar"]["items"] = list(dict.fromkeys(items)) or DEFAULT_ITEMS.copy()
+
+
+def emit_json(r: dict) -> None:
+    print(json.dumps(r, indent=2))
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "get"
+    rest = argv[2:]
+    data = load()
+    if cmd in ("get", "show", "json"):
+        if rest:
+            key = normalize_key(rest[0])
+            sec, _, name = key.partition(".")
+            if sec not in data or name not in data[sec]:
+                print(f"flux-theme: unknown key {rest[0]}", file=sys.stderr)
+                return 2
+            val = data[sec][name]
+            if isinstance(val, bool):
+                print("true" if val else "false")
+            elif isinstance(val, list):
+                print(",".join(str(x) for x in val))
+            else:
+                print(val)
+        else:
+            emit_json(resolved(data))
+        return 0
+    if cmd == "path":
+        print(config_path())
+        return 0
+    if cmd == "apply":
+        apply(data)
+        return 0
+    if cmd == "reset":
+        data = {k: (v.copy() if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
+        clamp(data)
+        write_toml(data)
+        apply(data)
+        return 0
+    if cmd == "set":
+        if len(rest) < 2:
+            print("usage: flux-theme set <key> <value>", file=sys.stderr)
+            return 2
+        key = normalize_key(rest[0])
+        sec, _, name = key.partition(".")
+        if sec not in DEFAULTS or name not in DEFAULTS[sec]:
+            print(f"flux-theme: unknown key {rest[0]}", file=sys.stderr)
+            return 2
+        try:
+            data[sec][name] = parse_value(key, " ".join(rest[1:]))
+        except ValueError as exc:
+            print(f"flux-theme: {exc}", file=sys.stderr)
+            return 2
+        clamp(data)
+        write_toml(data)
+        apply(data, quiet=True)
+        return 0
+    if cmd == "bar":
+        if not rest:
+            print(",".join(data["bar"]["items"]))
+            return 0
+        try:
+            data["bar"]["items"] = parse_value("bar.items", " ".join(rest))
+        except ValueError as exc:
+            print(f"flux-theme: {exc}", file=sys.stderr)
+            return 2
+        clamp(data)
+        write_toml(data)
+        apply(data, quiet=True)
+        return 0
+    if cmd == "help" or cmd == "--help":
+        print("usage: flux-theme [get [key] | set <key> <value> | bar [items] | apply | reset | path]")
+        return 0
+    print(f"flux-theme: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

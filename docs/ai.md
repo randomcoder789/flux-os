@@ -91,3 +91,7 @@ flux-ai-control screenshot
 - C++/Qt code and QML here have not been compiled or run on Windows. Keyring unlock through greetd, uinput control and the panel need Linux and Surface tests.
 - Password/payment detection is best effort and depends on the browser reporting focus.
 - The helper talks only to OpenRouter; model behaviour and data handling are governed by OpenRouter and the model provider's terms.
+
+## UI context and theme
+
+The Flux AI context helper tells the model that the UI is Rime-inspired (github.com/AndreNijman/rime-os) with its own cozy, eccentric, futuristic Flux identity. It also says the look is user-customisable through `~/.config/flux/theme.toml` and Flux Settings -> Appearance, so the AI can suggest restyles when asked. The AI wheel (SUPER+A or the emoji key) runs Explain, Fix, Summarise, Rewrite or Screenshot to AI on what is on screen. `docs/theme.md` has the full theme details.

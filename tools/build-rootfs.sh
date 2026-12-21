@@ -18,7 +18,7 @@ rm -rf "$ROOTFS"
 mkdir -p "$ROOTFS" "$BUILD_DIR"
 
 # calamares is needed only on the live USB. The installed OS gets wvkbd and
-# libwacom-surface from the AUR list.
+# keyd remaps the emoji key for the AI wheel.
 mapfile -t ROOTFS_PKGS < <(
   list_packages "$FLUX_ROOT/packages/base.list" \
                 "$FLUX_ROOT/packages/default.list" \
@@ -88,7 +88,7 @@ fi
 usermod -aG video,render,input greeter
 
 log "enabling the minimal service set"
-for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
+for unit in keyd.service iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
   if systemctl list-unit-files "$unit" 2>/dev/null | grep -q "^$unit"; then
     systemctl enable "$unit"
   else

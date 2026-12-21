@@ -32,15 +32,8 @@ FileWindow::FileWindow(const QString &startPath, QWidget *parent)
 {
     setWindowTitle(QStringLiteral("Flux Files"));
     resize(900, 620);
-    setStyleSheet(QStringLiteral(
-        "QMainWindow, QWidget { background:#11161b; color:#d8e0e6; }"
-        "QLineEdit { background:#1b232b; color:#eef3f7; border:1px solid #2d3a45; border-radius:8px; padding:8px; font-size:15px; }"
-        "QListWidget { background:#10151a; border:1px solid #27323b; border-radius:8px; font-size:15px; }"
-        "QListWidget::item { padding:9px 8px; }"
-        "QListWidget::item:selected { background:#27404a; color:#ffffff; }"
-        "QPushButton { background:#1d2a33; color:#e6edf3; border:1px solid #33434f; border-radius:8px; padding:10px 14px; font-size:14px; min-height:42px; }"
-        "QPushButton:hover { background:#263844; }"
-        "QLabel { color:#9fb0bd; }"));
+    // Colours come from the shared Flux theme (flux::theme::apply).
+
 
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);

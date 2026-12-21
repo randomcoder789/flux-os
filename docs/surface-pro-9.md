@@ -9,7 +9,6 @@ From the official linux-surface Arch repository (`https://pkg.surfacelinux.com/a
 - `linux-surface` — patched kernel with Surface drivers
 - `linux-surface-headers` — headers for kernel modules
 - `iptsd` — userspace touch processor for Intel touch controllers
-- `libwacom-surface` — Surface pen and tablet descriptions (AUR package, built by the build script). It provides `libwacom` and conflicts with the stock `libwacom` package, so only `libwacom-surface` is installed.
 
 From Arch:
 
@@ -58,24 +57,23 @@ sudo dmesg | grep -iE 'ithc|ipts|surface' | head
 
 If the touchscreen is dead, check that the system booted `linux-surface`, not a stock kernel. `sudo flux boot apply` reinstalls the entry.
 
-## Surface extras: rotation, brightness, volume, sleep, pen and Type Cover
+## Surface extras: rotation, brightness, volume, sleep and Type Cover
 
 Each row says what Flux sets up, what it needs, and what still needs a real test on the tablet.
 
 | Feature | What Flux configures | Packages or kernel settings | Still needs a real Surface test |
 |---|---|---|---|
-| **Auto-rotate and rotation lock** | `iio-sensor-proxy` reads the accelerometer. `flux-rotate daemon` (started by `flux-autostart`) turns the sensor orientation into a niri output transform: `normal`, `90`, `180`, `270`. `flux rotate lock` / `unlock` / `toggle` (also **SUPER + SHIFT + R**) freezes or allows rotation by creating `~/.config/flux/rotation-lock`. `flux rotate set 90` rotates by hand. `flux rotate status` prints the state. | `iio-sensor-proxy` (base), niri IPC (`niri msg output eDP-1 transform ...`). | Rotate the tablet in all four directions. Check the screen turns the right way, the lock holds, touch and pen still land in the right place, and auto-rotate stays off while typing. |
+| **Auto-rotate and rotation lock** | `iio-sensor-proxy` reads the accelerometer. `flux-rotate daemon` (started by `flux-autostart`) turns the sensor orientation into a niri output transform: `normal`, `90`, `180`, `270`. `flux rotate lock` / `unlock` / `toggle` (also **SUPER + SHIFT + R**) freezes or allows rotation by creating `~/.config/flux/rotation-lock`. `flux rotate set 90` rotates by hand. `flux rotate status` prints the state. | `iio-sensor-proxy` (base), niri IPC (`niri msg output eDP-1 transform ...`). | Rotate the tablet in all four directions. Check the screen turns the right way, the lock holds, touch still lands in the right place, and auto-rotate stays off while typing. |
 | **Brightness keys and slider** | niri binds **XF86MonBrightnessUp/Down** to `brightnessctl set 5%+` / `5%-`. `flux brightness up`, `down`, `status`, or `50%` works from a terminal or shortcut. Rime Shell's quick settings has the brightness slider. | `brightnessctl` (base). The user must be in the `video` group; Calamares adds `matt` to `video`. | Both brightness keys, the shell slider, minimum and maximum brightness, and that brightness does not get stuck after resume. |
 | **Volume buttons** | niri binds **XF86AudioRaiseVolume**, **XF86AudioLowerVolume** and **XF86AudioMute** to `wpctl`. `playerctl` is installed for media keys. The physical volume buttons come from the Surface button array. | `linux-surface` kernel, `pinctrl_tigerlake` in `MODULES` (so the buttons work after a cold boot), `wireplumber`, PipeWire, `wpctl`, `playerctl`. | The two hardware volume buttons and mute after a cold boot, and volume changes while the screen is locked. |
 | **Sleep and lid** | `/etc/systemd/logind.conf.d/flux.conf`: closing the Type Cover or lid suspends; power key suspends; idle action off. `/etc/systemd/sleep.conf.d/flux.conf`: `AllowSuspend=yes`, `SuspendState=mem`, hibernation off. The kernel uses `mem_sleep_default=s2idle`. | `systemd-logind`, `linux-surface`, `mem_sleep_default=s2idle` kernel option. | Suspend with the power key and by closing the Type Cover. Resume with power or the keyboard. Check Wi-Fi reconnect, touch and keyboard after resume, and battery drain after one hour asleep. Hibernation is not enabled. |
-| **Surface Pen** | `libwacom-surface` supplies the Surface pen and tablet descriptions (it replaces `libwacom`). niri and libinput handle pen position, pressure and buttons in Wayland apps. XWayland apps see the pen as a pointer. The live USB and the `schoolwork` group include **Xournal++** for drawing. | `linux-surface`, `libwacom-surface` (AUR, built by `tools/build-aur.sh`), `iptsd` for the shared touch digitiser, niri/libinput, `xournalpp` on the live USB and in `schoolwork`. | Draw in Xournal++ on the live USB and after install. Check pressure, erase button, side buttons, palm rejection and that touch still works after using the pen. |
-| **Type Cover keyboard and trackpad** | niri's `input` block enables touchpad `tap`, `natural-scroll`, `dwt` (disable while typing) and mouse natural scroll. libinput handles the Type Cover keyboard and touchpad. | `linux-surface` kernel, `libinput` through niri, `xf86-input-libinput` on the live USB, `libwacom-surface`. | Type, tap, two-finger scroll, right-click and drag. Detach and reattach the Type Cover. Check the trackpad after suspend and after reattaching. |
+| **Type Cover keyboard and trackpad** | niri's `input` block enables touchpad `tap`, `natural-scroll`, `dwt` (disable while typing) and mouse natural scroll. libinput handles the Type Cover keyboard and touchpad. | `linux-surface` kernel, `libinput` through niri, `xf86-input-libinput` on the live USB. | Type, tap, two-finger scroll, right-click and drag. Detach and reattach the Type Cover. Check the trackpad after suspend and after reattaching. |
 
 If auto-rotate turns the wrong way, report the direction. Change the mapping in `/usr/local/bin/flux-rotate` (`right-up`, `left-up`, `bottom-up`). To start without rotation lock, delete `~/.config/flux/rotation-lock`.
 
 ## Pen and Type Cover
 
-The Type Cover keyboard and touchpad need the linux-surface kernel. The Surface Pen works through the same touch stack. Flux does not install a separate note-taking app by default; `xournalpp` is on the live USB for the pen test and in the `schoolwork` group.
+Flux does not support the Surface pen: Matt's pen does not work, so there is no pen button, pen configuration or pen package. Touch stays fully supported. The Type Cover keyboard and trackpad need the linux-surface kernel. Flux does not install a separate note-taking app by default; `xournalpp` is on the live USB and in the `schoolwork` group.
 
 ## Bluetooth, Wi-Fi, audio
 

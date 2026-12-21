@@ -32,6 +32,18 @@ cp -f "$SELF_DIR/overlays/FluxOnScreenKeyboard.qml" "$DEST/src/components/FluxOn
 # Flux AI side panel and control badge.
 cp -f "$SELF_DIR/overlays/FluxAiPanel.qml" "$DEST/src/windows/FluxAiPanel.qml"
 cp -f "$SELF_DIR/overlays/FluxAiBadge.qml" "$DEST/src/components/FluxAiBadge.qml"
+# Flux shared theme, cozy clock, AI button, security dot, focus bar, palette,
+# AI wheel, desktop widget and themed right bar cluster.
+cp -f "$SELF_DIR/overlays/FluxTheme.qml" "$DEST/src/theme/FluxTheme.qml"
+cp -f "$SELF_DIR/overlays/FluxClock.qml" "$DEST/src/modules/Right/Clock.qml"
+cp -f "$SELF_DIR/overlays/FluxRightContent.qml" "$DEST/src/modules/Right/RightContent.qml"
+cp -f "$SELF_DIR/overlays/FluxAiButton.qml" "$DEST/src/components/FluxAiButton.qml"
+cp -f "$SELF_DIR/overlays/FluxSecurityDot.qml" "$DEST/src/components/FluxSecurityDot.qml"
+cp -f "$SELF_DIR/overlays/FluxFocusBar.qml" "$DEST/src/components/FluxFocusBar.qml"
+cp -f "$SELF_DIR/overlays/FluxPalette.qml" "$DEST/src/windows/FluxPalette.qml"
+cp -f "$SELF_DIR/overlays/FluxAiWheel.qml" "$DEST/src/windows/FluxAiWheel.qml"
+cp -f "$SELF_DIR/overlays/FluxWidgets.qml" "$DEST/src/windows/FluxWidgets.qml"
+cp -f "$SELF_DIR/overlays/FluxNotificationsPane.qml" "$DEST/src/popups/NotificationsPane.qml"
 
 python - "$DEST" <<'PY'
 from pathlib import Path
@@ -436,18 +448,24 @@ patch("src/popups/WifiTab.qml", [
     ),
 ])
 
-# ── Flux AI panel: state flag, IPC, loader, bar badge ───────────────────────
+# ── Flux AI panel, command palette, AI wheel: state and IPC ─────────────────
 patch("src/state/Popups.qml", [
     (
         '    property bool cheatSheetOpen:    false\n',
-        '    // Flux: AI side panel. Built only while open.\n'
+        '    // Flux: AI panel, command palette and AI wheel state.\n'
         '    property bool aiPanelOpen:       false\n'
+        '    property bool commandPaletteOpen: false\n'
+        '    property bool aiWheelOpen:       false\n'
+        '    property string aiWheelAction:   ""\n'
         '    property bool cheatSheetOpen:    false\n',
     ),
     (
         '        cheatSheetOpen    = false\n'
         '        notificationReplyId = null\n',
         '        aiPanelOpen       = false\n'
+        '        commandPaletteOpen = false\n'
+        '        aiWheelOpen       = false\n'
+        '        aiWheelAction     = ""\n'
         '        cheatSheetOpen    = false\n'
         '        notificationReplyId = null\n',
     ),
@@ -478,6 +496,55 @@ patch("src/state/IpcManager.qml", [
         '\n'
         '    property var dashboardHome: IpcHandler {\n',
     ),
+    (
+        '    property var dashboardHome: IpcHandler {\n',
+        '    // Flux: command palette (SUPER+Space).\n'
+        '    property var commandPalette: IpcHandler {\n'
+        '        target: "command-palette"\n'
+        '        function toggle(): string {\n'
+        '            const next = !Popups.commandPaletteOpen\n'
+        '            Popups.closeAll()\n'
+        '            Popups.commandPaletteOpen = next\n'
+        '            return next ? "palette open" : "palette closed"\n'
+        '        }\n'
+        '    }\n'
+        '    // Flux: AI wheel. open() shows the ring; run(action) runs one action.\n'
+        '    property var aiWheel: IpcHandler {\n'
+        '        target: "ai-wheel"\n'
+        '        function open(): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.aiWheelOpen = true\n'
+        '            Popups.aiWheelAction = ""\n'
+        '            return "ai wheel open"\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.aiWheelOpen = false\n'
+        '            return "ai wheel closed"\n'
+        '        }\n'
+        '        function run(action: string): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.aiWheelOpen = true\n'
+        '            Popups.aiWheelAction = action\n'
+        '            return "ai wheel " + action\n'
+        '        }\n'
+        '    }\n'
+        '    // Flux: Do Not Disturb toggle shared with the notification panel.\n'
+        '    property var fluxDnd: IpcHandler {\n'
+        '        target: "flux-dnd"\n'
+        '        function toggle(): string {\n'
+        '            ShellState.dnd = !ShellState.dnd\n'
+        '            Quickshell.execDetached(["/usr/local/bin/flux-focus", "dnd", ShellState.dnd ? "on" : "off"])\n'
+        '            return ShellState.dnd ? "dnd on" : "dnd off"\n'
+        '        }\n'
+        '        function set(on: bool): string {\n'
+        '            ShellState.dnd = on\n'
+        '            Quickshell.execDetached(["/usr/local/bin/flux-focus", "dnd", on ? "on" : "off"])\n'
+        '            return on ? "dnd on" : "dnd off"\n'
+        '        }\n'
+        '    }\n'
+        '\n'
+        '    property var dashboardHome: IpcHandler {\n',
+    ),
 ])
 
 patch("shell.qml", [
@@ -487,25 +554,71 @@ patch("shell.qml", [
         '                            CheatSheet { screen: modelData }\n'
         '                        }\n'
         '\n'
-        '                        // Flux: AI side panel. Built while open only.\n'
+        '                        // Flux: AI side panel, palette and AI wheel. Built while open only.\n'
         '                        LazyLoader {\n'
         '                            active: Popups.aiPanelOpen\n'
         '                            FluxAiPanel { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.commandPaletteOpen\n'
+        '                            FluxPalette { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.aiWheelOpen\n'
+        '                            FluxAiWheel { screen: modelData }\n'
+        '                        }\n'
+        '                        // Flux desktop widget, only while widgets are on.\n'
+        '                        LazyLoader {\n'
+        '                            active: FluxTheme.widgets\n'
+        '                            FluxWidgets {}\n'
         '                        }\n',
     ),
 ])
 
-patch("src/modules/Right/RightContent.qml", [
+# ── Flux theme tokens: geometry and type follow the shared theme ────────────
+patch("src/qmldir", [
     (
-        '        Updates { screenName: root.screenName }\n'
-        '\n'
-        '        KeyboardLayout{}\n',
-        '        Updates { screenName: root.screenName }\n'
-        '\n'
-        '        // Flux: red badge while AI control or screen reading is active.\n'
-        '        FluxAiBadge {}\n'
-        '\n'
-        '        KeyboardLayout{}\n',
+        'singleton Theme      theme/Theme.qml\n',
+        'singleton Theme      theme/Theme.qml\nsingleton FluxTheme  theme/FluxTheme.qml\n',
+    ),
+])
+
+patch("src/theme/ThemeSet.qml", [
+    (
+        'import QtQuick\nimport "../services"\n',
+        'import QtQuick\nimport ".."\nimport "../services"\n',
+    ),
+    (
+        '    function fs(v) {\n        return Math.max(7, Math.round(v * set.scale))\n    }\n',
+        '    function fs(v) {\n        return Math.max(7, Math.round(v * set.scale * FluxTheme.fontScale * (FluxTheme.touchMode ? 1.08 : 1)))\n    }\n',
+    ),
+    (
+        '    property int cornerRadius:  px(SettingsService.cornerRadius)\n    property int notchRadius:   px(SettingsService.notchRadius)\n    property int notchHeight:   px(SettingsService.notchHeight)\n',
+        '    property int cornerRadius:  px(FluxTheme.radius)\n    property int notchRadius:   px(Math.min(FluxTheme.radius, 30))\n    property int notchHeight:   px(FluxTheme.barHeight)\n',
+    ),
+    (
+        '    property int controlStandard:    px(32)   // buttons, inputs, row actions\n    property int controlComfortable: px(36)   // Nexus controls, toggle rows\n    property int controlProminent:   px(40)   // primary action, search field, tab bar\n',
+        '    property int controlStandard:    px(FluxTheme.touchMode ? 42 : 32)   // buttons, inputs, row actions\n    property int controlComfortable: px(FluxTheme.touchMode ? 46 : 36)   // Nexus controls, toggle rows\n    property int controlProminent:   px(FluxTheme.touchMode ? 50 : 40)   // primary action, search field, tab bar\n',
+    ),
+    (
+        '    property int hitMin:             px(32)   // the smallest target outside the bar\n',
+        '    property int hitMin:             px(FluxTheme.touchMode ? 44 : 32)   // the smallest target outside the bar\n',
+    ),
+    (
+        '    property int animDuration: SettingsService.effectiveAnim\n',
+        '    property int animDuration: FluxTheme.animation ? SettingsService.effectiveAnim : 0\n',
+    ),
+])
+
+# ── Lock screen: soft wallpaper blur only when blur is on in the theme ───────
+patch("src/windows/Lockscreen.qml", [
+    (
+        '                    blurEnabled:  true\n'
+        '                    blur:         1.0\n'
+        '                    blurMax:      48\n',
+        '                    blurEnabled:  FluxTheme.blur > 0\n'
+        '                    blur:         Math.min(1.0, FluxTheme.blur / 100)\n'
+        '                    blurMax:      48\n',
     ),
 ])
 

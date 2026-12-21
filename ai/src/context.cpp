@@ -120,6 +120,14 @@ int main(int argc, char *argv[])
 
     if (source == QStringLiteral("none")) source = QStringLiteral("window-only");
     out.insert(QStringLiteral("source"), source);
+    const QString uiContext = QStringLiteral(
+        "[Flux UI context: Flux is Rime-inspired (github.com/AndreNijman/rime-os) with its own Flux identity: "
+        "cozy, eccentric and futuristic, warm dark tones, soft glow, clean JetBrains Mono Nerd and DejaVu fonts. "
+        "The look is user-customisable through ~/.config/flux/theme.toml and Flux Settings -> Appearance. "
+        "If the user asks to restyle Flux, suggest concrete theme values or theme-file changes; do not claim you changed them.]\n");
+    if (!text.isEmpty()) text = uiContext + QStringLiteral("\n") + text;
+    else text = uiContext;
+    out.insert(QStringLiteral("ui"), QStringLiteral("Rime-inspired, own Flux identity, user-customisable theme"));
     out.insert(QStringLiteral("text"), text);
 
     if (includeScreenshot) {

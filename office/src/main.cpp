@@ -1,4 +1,5 @@
 #include "app.h"
+#include "flux_theme.h"
 #include <QApplication>
 #include <QStringList>
 
@@ -9,6 +10,7 @@ int main(int argc, char **argv)
     QApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     QApplication::setOrganizationName(QStringLiteral("Flux"));
 
+    flux::theme::apply(app, QStringLiteral("office"));
     flux::AppWindow window;
     window.show();
     QStringList args = QApplication::arguments();
