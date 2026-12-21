@@ -7,7 +7,13 @@ cd "$ROOT"
 
 PY="${PYTHON:-}"
 if [ -z "$PY" ]; then
-  if python3 -c 'import sys; sys.exit(0)' >/dev/null 2>&1; then PY=python3; else PY=python; fi
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; sys.exit(0)' >/dev/null 2>&1; then
+    PY="$(command -v python3)"
+  else
+    PY="$(command -v python)"
+  fi
+else
+  PY="$(command -v "$PY")"
 fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
