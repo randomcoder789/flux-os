@@ -154,11 +154,11 @@ inline void apply(QApplication &app, const QString &appName)
             if (w) { w->update(); w->repaint(); }
         }
     };
-    QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &app, [watcher, path, refresh]() {
+    QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &app, [watcher, path, refresh, &app]() {
         if (!watcher->files().contains(path) && QFileInfo::exists(path)) watcher->addPath(path);
         QTimer::singleShot(120, &app, refresh);
     });
-    QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, &app, [watcher, path, refresh]() {
+    QObject::connect(watcher, &QFileSystemWatcher::directoryChanged, &app, [watcher, path, refresh, &app]() {
         if (QFileInfo::exists(path) && !watcher->files().contains(path)) watcher->addPath(path);
         QTimer::singleShot(120, &app, refresh);
     });
