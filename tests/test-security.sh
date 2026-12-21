@@ -137,6 +137,7 @@ cat > "$BIN/checkupdates" <<'EOF'
 if [ -f "$CHECKUPDATES_FILE" ]; then cat "$CHECKUPDATES_FILE"; exit 0; fi
 exit 2
 EOF
+chmod +x "$BIN/checkupdates"
 printf 'linux 6.12-1 -> 6.12-2\nfirefox 1 -> 2\n' > "$TMP/updates"
 CHECKUPDATES_FILE="$TMP/updates" XDG_CACHE_HOME="$TMP/cache" PATH="$BIN:$PATH" bash "$ROOT/rootfs/usr/local/bin/flux-update-check" > "$TMP/upd1.log" 2>&1 || { cat "$TMP/upd1.log" >&2; fail "update check with updates"; }
 grep -q 'Updates waiting: 2' "$TMP/upd1.log" || fail "update check count"
