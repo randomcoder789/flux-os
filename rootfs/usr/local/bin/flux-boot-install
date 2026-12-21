@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# flux-boot-install — install/update systemd-boot and Flux boot entries.
+#
+#   flux-boot-install                 update ESP files and firmware boot entry
+#   flux-boot-install --sync-only     copy kernel/initramfs and rewrite entries only
+#   flux-boot-install --root /mnt     operate on an installed target mounted at /mnt
+#   flux-boot-install --no-nvram      skip efibootmgr (for image builds/tests)
+set -euo pipefail
+
+ROOT_PREFIX=""
+SYNC_ONLY=0
+NO_NVRAM=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) ROOT_PREFIX="${2:?--root needs a path}"; shift 2 ;;
+    --sync-only) SYNC_ONLY=1; shift ;;
+    --no-nvram) NO_NVRAM=1; shift ;;
+    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    *) printf 'flux-boot-install: unknown argument %s\n' "$1" >&2; exit 2 ;;
+  esac
+done
+
+ROOT_PREFIX="${ROOT_PREFIX%/}"
+ESP="${ROOT_PREFIX}/boot/efi"
+CFG="${ROOT_PREFIX}/etc/flux/boot.toml"
+BOOTDIR="${ROOT_PREFIX}/boot"
+
+info() { printf 'flux-boot: %s\n' "$*"; }
+warn() { printf 'flux-boot: warning: %s\n' "$*" >&2; }
+die()  { printf 'flux-boot: error: %s\n' "$*" >&2; exit 1; }
+
+[ -d "$ESP" ] || die "EFI partition is not mounted at ${ESP:-/boot/efi}"
+[ -d "$ESP/EFI" ] || die "${ESP}/EFI does not exist; mount the existing EFI System Partition at /boot/efi"
+[ -r "$CFG" ] || die "missing $CFG"
+
+cfg() {
+  awk -v k="$1" '
+    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+      sub("^[^=]*=[[:space:]]*", ""); gsub(/^"|"[[:space:]]*$/, ""); print; exit
+    }' "$CFG"
+}
+
+KERNEL="$(cfg KERNEL)"; KERNEL="${KERNEL:-vmlinuz-linux-surface}"
+INITRD="$(cfg INITRD)"; INITRD="${INITRD:-initramfs-linux-surface.img}"
+CMDLINE="$(cfg CMDLINE)"
+[ -r "$BOOTDIR/$KERNEL" ] || die "kernel not found: ${BOOTDIR}/${KERNEL}. Run mkinitcpio -P or reinstall linux-surface."
+[ -r "$BOOTDIR/$INITRD" ] || die "initramfs not found: ${BOOTDIR}/${INITRD}. Run mkinitcpio -P."
+
+if [ -z "$ROOT_PREFIX" ]; then
+  ROOT_TARGET="/"
+else
+  ROOT_TARGET="$ROOT_PREFIX"
+fi
+ROOT_UUID="$(findmnt -no UUID --target "$ROOT_TARGET" 2>/dev/null || true)"
+[ -n "$ROOT_UUID" ] || die "cannot read the UUID of the root filesystem at $ROOT_TARGET"
+ROOT_FSTYPE="$(findmnt -no FSTYPE --target "$ROOT_TARGET" 2>/dev/null || true)"
+ROOT_OPTS="rw"
+if [ "$ROOT_FSTYPE" = "btrfs" ]; then
+  SUBVOL="$(findmnt -no OPTIONS --target "$ROOT_TARGET" 2>/dev/null | tr ',' '\n' | sed -n 's/^subvol=//p' | head -1)"
+  [ -n "$SUBVOL" ] && ROOT_OPTS="rw rootflags=subvol=$SUBVOL"
+fi
+ROOT_LINE="root=UUID=$ROOT_UUID $ROOT_OPTS"
+
+# ── Free-space check ────────────────────────────────────────────────────────
+if [ "$SYNC_ONLY" -eq 0 ]; then
+  avail_kb="$(df -Pk "$ESP" | awk 'NR==2 {print $4}')"
+  need_kb="$(du -k "$BOOTDIR/$KERNEL" "$BOOTDIR/$INITRD" | awk '{s+=$1} END {print s + 8192}')"
+  # Keep at least 100 MiB free on the ESP after Flux files.
+  if [ "$avail_kb" -lt $(( need_kb + 102400 )) ]; then
+    die "not enough free space on the EFI partition: ${avail_kb} KiB free, need about $(( need_kb + 102400 )) KiB. Free space in Windows or use a larger EFI partition. Nothing was changed."
+  fi
+fi
+
+# ── Backup existing ESP files before the first write ───────────────────────
+if [ "$SYNC_ONLY" -eq 0 ]; then
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  backup_dir="${ROOT_PREFIX}/var/backups/flux-esp"
+  mkdir -p "$backup_dir"
+  tar -C "$ESP" -cf "$backup_dir/esp-$stamp.tar" . 2>/dev/null || warn "could not back up the ESP"
+  [ -f "$backup_dir/esp-$stamp.tar" ] && info "EFI backup: $backup_dir/esp-$stamp.tar"
+fi
+
+# ── Install systemd-boot files (no NVRAM change) ───────────────────────────
+if [ ! -f "$ESP/EFI/systemd/systemd-bootx64.efi" ] && [ ! -f "$ESP/usr/lib/systemd/boot/efi/systemd-bootx64.efi" ]; then
+  command -v bootctl >/dev/null 2>&1 || die "bootctl is missing"
+  info "installing systemd-boot to $ESP"
+  bootctl --esp-path="$ESP" --no-variables install
+fi
+
+# ── Copy kernel and initramfs onto the ESP ─────────────────────────────────
+mkdir -p "$ESP/EFI/flux" "$ESP/loader/entries"
+install -m 0644 "$BOOTDIR/$KERNEL" "$ESP/EFI/flux/$KERNEL"
+install -m 0644 "$BOOTDIR/$INITRD" "$ESP/EFI/flux/$INITRD"
+
+# ── Loader configuration ───────────────────────────────────────────────────
+cat > "$ESP/loader/loader.conf" <<'EOF'
+default flux.conf
+timeout 3
+console-mode keep
+editor no
+EOF
+
+cat > "$ESP/loader/entries/flux.conf" <<EOF
+title   Flux OS
+linux   /EFI/flux/$KERNEL
+initrd  /EFI/flux/$INITRD
+options $ROOT_LINE $CMDLINE
+EOF
+
+have_windows=0
+if [ -f "$ESP/EFI/Microsoft/Boot/bootmgfw.efi" ]; then
+  have_windows=1
+  cat > "$ESP/loader/entries/windows.conf" <<'EOF'
+title   Windows Boot Manager
+loader  /EFI/Microsoft/Boot/bootmgfw.efi
+EOF
+  info "Windows Boot Manager found; windows.conf written"
+else
+  rm -f "$ESP/loader/entries/windows.conf"
+  info "no Windows Boot Manager on this ESP; windows.conf not written"
+fi
+
+# ── Firmware boot entry ────────────────────────────────────────────────────
+if [ "$SYNC_ONLY" -eq 0 ] && [ "$NO_NVRAM" -eq 0 ]; then
+  if ! command -v efibootmgr >/dev/null 2>&1; then
+    die "efibootmgr is missing; cannot add the firmware boot entry"
+  fi
+  if efibootmgr 2>/dev/null | grep -q 'Flux OS'; then
+    info "firmware boot entry 'Flux OS' already exists"
+  else
+    src="$(findmnt -no SOURCE --target "$ESP" 2>/dev/null || true)"
+    disk="$(lsblk -no PKNAME "$src" 2>/dev/null | head -1 || true)"
+    part="$(lsblk -no PARTN "$src" 2>/dev/null | head -1 || true)"
+    [ -n "$src" ] && [ -n "$disk" ] && [ -n "$part" ] || die "cannot find the disk and partition number for $ESP"
+    efibootmgr --create --disk "/dev/$disk" --part "$part" \
+      --label "Flux OS" --loader '\EFI\systemd\systemd-bootx64.efi' >/dev/null
+    info "firmware boot entry 'Flux OS' added on /dev/$disk partition $part"
+  fi
+fi
+
+info "Flux entry ready. $( [ "$have_windows" -eq 1 ] && echo 'Windows entry ready.' || echo 'No Windows entry.')"
+info "Default: $(awk '$1=="default"{print $2; exit}' "$ESP/loader/loader.conf"). Change with: sudo flux boot default <flux|windows>"

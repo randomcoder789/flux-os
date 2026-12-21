@@ -1,0 +1,18 @@
+# Optional group: coding. Install with: sudo flux install-group coding
+git
+neovim
+base-devel
+clang
+cmake
+ninja
+gdb
+python
+python-pip
+python-pytest
+ripgrep
+fd
+fzf
+tmux
+jq
+github-cli
+shellcheck

@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+# flux-wifi — small Wi-Fi helper for iwd. Used by flux setup, the shell Wi-Fi
+# tab, the live USB menu and scripts. No NetworkManager, no wpa_supplicant.
+set -euo pipefail
+
+die() { printf 'flux-wifi: %s\n' "$*" >&2; exit 1; }
+
+need_iwctl() {
+  command -v iwctl >/dev/null 2>&1 || die "iwctl is missing. It comes from the iwd package."
+}
+
+wifi_dev() {
+  local d
+  for d in /sys/class/net/wl*; do
+    [ -e "$d" ] || continue
+    basename "$d"
+    return 0
+  done
+  if command -v iwctl >/dev/null 2>&1; then
+    iwctl device list 2>/dev/null | awk 'NR > 1 && $NF == "station" { print $1; exit }'
+  fi
+}
+
+wifi_powered() {
+  local dev="$1" val
+  val="$(iwctl device "$dev" show 2>/dev/null | awk 'tolower($1) == "powered" { print $2; exit }')"
+  if [ -n "$val" ]; then printf '%s\n' "$val"; return; fi
+  val="$(iwctl device list 2>/dev/null | awk -v d="$dev" '$1 == d { print $3; exit }')"
+  printf '%s\n' "${val:-off}"
+}
+
+connected_ssid() {
+  local dev="$1"
+  iwctl station "$dev" show 2>/dev/null | awk '
+    /^[ \t]*Connected network[ \t]/ {
+      sub(/^[ \t]*Connected network[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit
+    }'
+}
+
+# Raw rows: in-use<TAB>ssid<TAB>signal<TAB>security
+wifi_networks_raw() {
+  local dev="$1" conn="$2"
+  iwctl station "$dev" get-networks 2>/dev/null | awk -v conn="$conn" '
+    /^Network name/ || /^---/ || NF == 0 { next }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      inuse = 0
+      if (substr(line, 1, 1) == ">") { inuse = 1; sub(/^>[ \t]*/, "", line) }
+      n = split(line, a, /[ \t]+/)
+      if (n < 3) next
+      sigtxt = a[n]
+      sec = tolower(a[n-1])
+      ssid = a[1]
+      for (i = 2; i <= n - 2; i++) ssid = ssid " " a[i]
+      if (ssid == "") next
+      if (conn != "" && ssid == conn) inuse = 1
+      sig = 0
+      for (i = 1; i <= length(sigtxt); i++) if (substr(sigtxt, i, 1) == "*") sig += 25
+      if (sig > 100) sig = 100
+      if (sig == 0) sig = 50
+      if (sec == "open") sec = "--"
+      else if (sec == "psk") sec = "WPA2"
+      else if (sec == "sae") sec = "WPA3"
+      else if (sec == "psk+sae") sec = "WPA2/WPA3"
+      else if (sec == "owe") sec = "OWE"
+      else if (index(sec, "8021x") > 0) sec = "WPA2 802.1X"
+      printf "%s\t%s\t%d\t%s\n", (inuse ? "*" : " "), ssid, sig, sec
+    }'
+}
+
+network_security() {
+  local dev="$1" conn="$2" want="$3"
+  wifi_networks_raw "$dev" "$conn" | awk -F'\t' -v w="$want" '$2 == w { print $4; exit }'
+}
+
+list_networks() {
+  need_iwctl
+  local rescan="${1:-}" dev powered conn
+  dev="$(wifi_dev)"
+  [ -n "$dev" ] || return 0
+  powered="$(wifi_powered "$dev")"
+  [ "$powered" = "on" ] || return 0
+  conn="$(connected_ssid "$dev")"
+  if [ "$rescan" = "scan" ]; then
+    iwctl station "$dev" scan >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  wifi_networks_raw "$dev" "$conn" | awk -F'\t' '
+    {
+      ssid = $2; gsub(/:/, "\\:", ssid)
+      printf "%s:%s:%s:%s\n", $1, ssid, $3, $4
+    }'
+}
+
+cmd_status() {
+  need_iwctl
+  local dev powered conn
+  dev="$(wifi_dev)"
+  if [ -z "$dev" ]; then
+    echo "Wi-Fi: no wireless device found"
+    return 0
+  fi
+  powered="$(wifi_powered "$dev")"
+  if [ "$powered" != "on" ]; then
+    echo "Wi-Fi: off ($dev)"
+    return 0
+  fi
+  conn="$(connected_ssid "$dev")"
+  if [ -n "$conn" ]; then
+    echo "Wi-Fi: on ($dev), connected to $conn"
+  else
+    echo "Wi-Fi: on ($dev), not connected"
+  fi
+}
+
+cmd_radio() {
+  need_iwctl
+  local action="${1:-status}" dev
+  dev="$(wifi_dev)"
+  [ -n "$dev" ] || die "no wireless device found"
+  case "$action" in
+    status|"")
+      if [ "$(wifi_powered "$dev")" = "on" ]; then echo enabled; else echo disabled; fi
+      ;;
+    on|off)
+      iwctl device "$dev" set-property Powered "$action" >/dev/null 2>&1 || die "could not turn Wi-Fi $action"
+      echo "$action"
+      ;;
+    *) die "usage: flux-wifi radio [status|on|off]" ;;
+  esac
+}
+
+cmd_connect() {
+  need_iwctl
+  local ssid="${1:-}" pass="${2:-}" dev sec known
+  [ -n "$ssid" ] || die "usage: flux-wifi connect <ssid> [password]"
+  dev="$(wifi_dev)"
+  [ -n "$dev" ] || die "no wireless device found"
+  [ "$(wifi_powered "$dev")" = "on" ] || iwctl device "$dev" set-property Powered on >/dev/null 2>&1 || die "Wi-Fi is off"
+  sec="$(network_security "$dev" "$(connected_ssid "$dev")" "$ssid")"
+
+  known=0
+  for ext in psk open 8021x; do
+    [ -f "/var/lib/iwd/$ssid.$ext" ] && known=1
+  done
+
+  if [ -z "$pass" ] && [ "$known" -eq 0 ] && [ "$sec" != "--" ] && [ -n "$sec" ]; then
+    printf 'Password required for %s\n' "$ssid" >&2
+    exit 1
+  fi
+
+  local out rc=0
+  if [ -n "$pass" ]; then
+    out="$(iwctl --passphrase "$pass" station "$dev" connect "$ssid" 2>&1)" || rc=$?
+  else
+    out="$(iwctl station "$dev" connect "$ssid" 2>&1)" || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    printf '%s\n' "${out:-Could not connect to $ssid}" >&2
+    exit 1
+  fi
+  # Wait briefly for the association. systemd-networkd gets the address after this.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if [ "$(connected_ssid "$dev")" = "$ssid" ]; then break; fi
+    sleep 0.5
+  done
+  printf 'Connected to %s\n' "$ssid"
+}
+
+cmd_disconnect() {
+  need_iwctl
+  local dev
+  dev="$(wifi_dev)"
+  [ -n "$dev" ] || die "no wireless device found"
+  iwctl station "$dev" disconnect >/dev/null 2>&1 || die "could not disconnect"
+  echo "Disconnected"
+}
+
+cmd_forget() {
+  need_iwctl
+  local ssid="${1:-}"
+  [ -n "$ssid" ] || die "usage: flux-wifi forget <ssid>"
+  iwctl known-networks "$ssid" forget >/dev/null 2>&1 || {
+    rm -f "/var/lib/iwd/$ssid.psk" "/var/lib/iwd/$ssid.open" "/var/lib/iwd/$ssid.8021x" 2>/dev/null || true
+  }
+  echo "Forgot $ssid"
+}
+
+# Zenity menu used on the live USB and from flux-wifi-menu.
+cmd_menu() {
+  need_iwctl
+  command -v zenity >/dev/null 2>&1 || { echo "zenity is not installed"; exit 1; }
+  local dev powered conn rows line choice ssid sig sec pass
+  dev="$(wifi_dev)"
+  [ -n "$dev" ] || { zenity --error --text="No Wi-Fi device found." --width=420; exit 1; }
+  powered="$(wifi_powered "$dev")"
+  if [ "$powered" != "on" ]; then
+    if zenity --question --title="Flux Wi-Fi" --text="Wi-Fi is off. Turn it on?" --width=420; then
+      flux-wifi radio on >/dev/null || { zenity --error --text="Could not turn Wi-Fi on." --width=420; exit 1; }
+    else
+      exit 0
+    fi
+  fi
+  rows="$(list_networks scan)"
+  if [ -z "$rows" ]; then
+    zenity --info --title="Flux Wi-Fi" --text="No Wi-Fi networks found. Move closer to a router and try again." --width=420
+    exit 0
+  fi
+  local args=(--list --title="Flux Wi-Fi" --text="Pick a network. Wi-Fi is managed by iwd." --width=560 --height=420 --ok-label="Connect" --column="Network" --column="Signal" --column="Security")
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    sig="${line##*:}"; local before="${line%:*}"
+    sig="${before##*:}"; before="${before%:*}"
+    ssid="${before#*:}"; ssid="${ssid//\\:/:}"
+    sec="${line##*:}"
+    args+=("$ssid" "$sig%" "$sec")
+  done <<< "$rows"
+  choice="$(zenity "${args[@]}" 2>/dev/null)" || exit 0
+  [ -n "$choice" ] || exit 0
+  ssid="$choice"
+  conn="$(connected_ssid "$dev")"
+  sec="$(network_security "$dev" "$conn" "$ssid")"
+  if [ "$sec" != "--" ] && [ -n "$sec" ]; then
+    pass="$(zenity --password --title="Wi-Fi password" --text="Password for $ssid" 2>/dev/null)" || exit 0
+    if flux-wifi connect "$ssid" "$pass" >/dev/null 2>&1; then
+      zenity --info --title="Flux Wi-Fi" --text="Connected to $ssid." --width=360
+    else
+      zenity --error --title="Flux Wi-Fi" --text="Could not connect to $ssid. Check the password and try again." --width=420
+    fi
+  else
+    if flux-wifi connect "$ssid" >/dev/null 2>&1; then
+      zenity --info --title="Flux Wi-Fi" --text="Connected to $ssid." --width=360
+    else
+      zenity --error --title="Flux Wi-Fi" --text="Could not connect to $ssid." --width=420
+    fi
+  fi
+}
+
+case "${1:-status}" in
+  status) cmd_status ;;
+  list) shift || true; list_networks "${1:-}" ;;
+  scan) list_networks scan ;;
+  radio) shift || true; cmd_radio "${1:-status}" ;;
+  connect) shift || true; cmd_connect "${1:-}" "${2:-}" ;;
+  disconnect) cmd_disconnect ;;
+  forget) shift || true; cmd_forget "${1:-}" ;;
+  enterprise) printf 'Enterprise Wi-Fi (802.1X) is not supported by this panel yet. Use iwctl to manage the profile.\n' >&2; exit 1 ;;
+  menu) cmd_menu ;;
+  help|-h|--help)
+    cat <<'EOF'
+Usage: flux-wifi <command>
+  status              Show Wi-Fi device and connection state
+  list [scan]         List networks as IN-USE:SSID:SIGNAL:SECURITY
+  radio [on|off|status] Turn Wi-Fi on or off
+  connect <ssid> [password]  Join a network
+  disconnect          Leave the current network
+  forget <ssid>       Remove a saved network
+  menu                Open the Zenity Wi-Fi menu
+EOF
+    ;;
+  *) die "unknown command '${1}'. Try: flux-wifi help" ;;
+esac

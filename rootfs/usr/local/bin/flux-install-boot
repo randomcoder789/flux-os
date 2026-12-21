@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# flux-install-boot — run on the live system during install.
+# Usage: flux-install-boot /path/to/target-root
+set -euo pipefail
+ROOT="${1:?usage: flux-install-boot <target-root>}"
+ROOT="${ROOT%/}"
+[ -d "$ROOT/boot/efi/EFI" ] || { printf 'flux-install-boot: %s/boot/efi is not the mounted EFI partition\n' "$ROOT" >&2; exit 1; }
+[ -x "$ROOT/usr/local/bin/flux-boot-install" ] || { printf 'flux-install-boot: target is missing flux-boot-install\n' >&2; exit 1; }
+exec "$ROOT/usr/local/bin/flux-boot-install" --root "$ROOT"

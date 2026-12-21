@@ -1,0 +1,9 @@
+# Optional group: engineering. Install with: sudo flux install-group engineering
+kicad
+kicad-library
+freecad
+openscad
+arduino-cli
+prusa-slicer
+python
+python-pip

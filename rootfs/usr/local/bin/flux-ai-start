@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# flux-ai-start — one button: open OpenRouter chat and Freebuff together.
+set -euo pipefail
+setsid /usr/local/bin/flux-browser-ai >/dev/null 2>&1 &
+setsid /usr/local/bin/flux-ai-freebuff >/dev/null 2>&1 &

@@ -1,0 +1,4 @@
+RimePressable    RimePressable.qml
+RimeIconButton   RimeIconButton.qml
+RimeFocusRing    RimeFocusRing.qml
+singleton InputModality InputModality.qml

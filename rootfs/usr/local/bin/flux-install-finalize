@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# flux-install-finalize — run inside the installed target by Calamares (chroot).
+# Sets services, rebuilds the initramfs, and cleans build-only files.
+set -euo pipefail
+
+[ -d /etc ] && [ -d /usr/lib/modules ] || { echo "flux-install-finalize: not inside a mounted target" >&2; exit 1; }
+
+log() { printf 'flux-install-finalize: %s\n' "$*"; }
+
+# Ensure the base config exists even if an overlay step was skipped.
+[ -f /etc/flux/boot.toml ] || cp /usr/share/flux/boot.toml /etc/flux/boot.toml 2>/dev/null || true
+mkdir -p /etc/iptsd.d
+
+# Services needed on first boot: iwd + systemd-networkd for Wi-Fi/Ethernet,
+# systemd-resolved for DNS.
+for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
+  if systemctl list-unit-files "$unit" >/dev/null 2>&1; then
+    systemctl enable "$unit" >/dev/null 2>&1 || log "could not enable $unit"
+  fi
+done
+
+# No root login. Matt is in wheel and sudo needs his password.
+chmod 0440 /etc/sudoers.d/99-flux-policy 2>/dev/null || true
+passwd -l root >/dev/null 2>&1 || true
+usermod -s /usr/bin/nologin root >/dev/null 2>&1 || true
+# Keyring package for the AI key and vault. Optional LUKS2 is set by Calamares.
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl preset flux-firewall.service >/dev/null 2>&1 || true
+fi
+ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+
+# zram swap helps an 8 GB tablet. zram-generator reads this at boot.
+if [ -x /usr/lib/systemd/system-generators/zram-generator ]; then
+  systemctl enable systemd-zram-setup@zram0.service >/dev/null 2>&1 || true
+fi
+
+# No printing, file indexer, update checker, second OOM daemon, ModemManager
+# or legacy network daemons by default.
+for unit in NetworkManager.service ModemManager.service wpa_supplicant.service \
+            cups.service cups.socket cups-browsed.service avahi-daemon.service packagekit.service \
+            systemd-oomd.service tracker-miner-fs.service baloo_file.service plocate-updatedb.timer; do
+  systemctl disable "$unit" >/dev/null 2>&1 || true
+done
+
+# Ensure btrfs / and /home are compressed with zstd and mounted noatime even
+# if the mount module options were not applied. flux-snapshot keeps these
+# options when it rewrites the root line for rollback.
+if [ -f /etc/fstab ]; then
+  tmp_fstab="$(mktemp /etc/.fstab.flux.XXXXXX)"
+  awk 'BEGIN { OFS=" " }
+    /^[[:space:]]*#/ || NF < 4 { print; next }
+    {
+      if (($2 == "/" || $2 == "/home") && $3 == "btrfs") {
+        n = split($4, a, ","); has_c = 0; has_n = 0; out = ""
+        for (i = 1; i <= n; i++) {
+          if (a[i] ~ /^compress=/) has_c = 1
+          if (a[i] == "noatime" || a[i] == "relatime") has_n = 1
+          out = out (i > 1 ? "," : "") a[i]
+        }
+        if (!has_c) out = out ",compress=zstd:3"
+        if (!has_n) out = out ",noatime"
+        $4 = out
+      }
+      print
+    }' /etc/fstab > "$tmp_fstab" && mv -f "$tmp_fstab" /etc/fstab || rm -f "$tmp_fstab"
+fi
+
+# Sydney/Perth default if the installer did not set a zone.
+if [ ! -L /etc/localtime ]; then
+  ln -sf /usr/share/zoneinfo/Australia/Perth /etc/localtime
+fi
+
+# Rebuild the initramfs with pinctrl_tigerlake and i915 from mkinitcpio.conf.d.
+log "rebuilding initramfs"
+mkinitcpio -P
+
+# A fresh machine id on first boot.
+: > /etc/machine-id
+rm -f /etc/flux/setup-done
+
+# Build-only files that must not ship as active state.
+rm -f /etc/pacman.d/flux-aur.conf
+rm -rf /var/cache/pacman/pkg/* /var/lib/flux/aur-repo 2>/dev/null || true
+rm -f /var/lib/flux/updates-available 2>/dev/null || true
+rm -f /root/flux-build.log
+
+log "done"

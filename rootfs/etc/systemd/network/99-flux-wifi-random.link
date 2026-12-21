@@ -1,0 +1,6 @@
+# Flux: use a random Wi-Fi MAC address on each connection.
+[Match]
+OriginalName=wl*
+
+[Link]
+MACAddressPolicy=random

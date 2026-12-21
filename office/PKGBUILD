@@ -1,0 +1,28 @@
+# Maintainer: Flux contributors
+pkgname=flux-office
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Small native office app for Flux OS: documents, sheets and slides"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'libzip' 'libxml2')
+makedepends=('cmake' 'ninja' 'pkgconf')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build
+}
+
+check() {
+  cd "$startdir/build"
+  ctest --output-on-failure
+}
+
+package() {
+  cd "$startdir/build"
+  install -Dm755 "$startdir/build/flux-office" "$pkgdir/usr/bin/flux-office"
+  install -Dm755 "$startdir/flux-office-sandbox" "$pkgdir/usr/local/bin/flux-office-sandbox"
+}

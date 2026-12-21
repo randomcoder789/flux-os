@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# flux-update-check — check for signed updates and write a small status file.
+# Run by flux-update-check.timer as root, or by hand from Flux Settings.
+set -euo pipefail
+
+if [ "$(id -u)" -eq 0 ]; then
+  state_dir="/var/lib/flux"
+else
+  state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/flux"
+fi
+mkdir -p "$state_dir" 2>/dev/null || true
+state="$state_dir/updates-available"
+
+command -v checkupdates >/dev/null 2>&1 || { echo "Updates check needs pacman-contrib (checkupdates)." ; exit 1; }
+
+set +e
+out="$(checkupdates 2>/dev/null)"
+rc=$?
+set -e
+if [ "$rc" -eq 0 ] && [ -n "$out" ]; then
+  printf '%s\n' "$out" > "$state"
+  chmod 644 "$state" 2>/dev/null || true
+  count="$(printf '%s\n' "$out" | grep -c . || true)"
+  echo "Updates waiting: $count"
+  printf '%s\n' "$out" | sed 's/^/  /'
+elif [ "$rc" -eq 2 ] || [ -z "$out" ]; then
+  rm -f "$state"
+  echo "No updates waiting."
+else
+  echo "Could not check for updates. Check the network and mirrors."
+  exit 1
+fi

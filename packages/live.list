@@ -1,0 +1,35 @@
+# Packages that exist only on the live USB. The installed system does not get these.
+# Kernel, firmware and Surface packages come from packages/base.list at build time.
+arch-install-scripts
+archiso
+calamares
+onboard
+blueman
+openbox
+tint2
+xorg-server
+xorg-xinit
+xorg-xset
+xorg-xrandr
+xf86-input-libinput
+xorg-xinput
+xorg-xsetroot
+xterm
+rsync
+squashfs-tools
+parted
+gptfdisk
+libarchive
+mtools
+pv
+wget
+curl
+git
+which
+polkit
+udisks2
+dbus
+mesa
+libglvnd
+xournalpp
+python

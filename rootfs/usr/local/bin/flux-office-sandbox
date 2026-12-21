@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# flux-office-sandbox — run Flux Office inside bubblewrap.
+# No network, private /tmp, read-only system files. Your home stays writable
+# so Flux Office can open and save your documents.
+set -euo pipefail
+
+if ! command -v bwrap >/dev/null 2>&1; then
+  exec /usr/bin/flux-office "$@"
+fi
+
+runtime="${XDG_RUNTIME_DIR:-}"
+args=(
+  --die-with-parent
+  --new-session
+  --unshare-net
+  --ro-bind /usr /usr
+  --ro-bind /etc /etc
+  --ro-bind /opt /opt
+  --proc /proc
+  --dev /dev
+  --tmpfs /tmp
+  --bind "$HOME" "$HOME"
+)
+for p in /bin /sbin /lib /lib64; do
+  [ -e "$p" ] && args+=(--ro-bind "$p" "$p")
+done
+if [ -n "$runtime" ] && [ -d "$runtime" ]; then
+  args+=(--bind "$runtime" "$runtime")
+fi
+exec bwrap "${args[@]}" /usr/bin/flux-office "$@"

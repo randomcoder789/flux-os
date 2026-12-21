@@ -1,0 +1,13 @@
+# Optional group: schoolwork. Install with: sudo flux install-group schoolwork
+# Flux Office is built into Flux (Flux Office: Document, Spreadsheet, Slides).
+# It is not installed or removed by this group.
+okular
+xournalpp
+obsidian
+qalculate-gtk
+python-sympy
+cups
+cups-filters
+system-config-printer
+avahi
+nss-mdns

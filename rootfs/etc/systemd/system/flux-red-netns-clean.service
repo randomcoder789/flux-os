@@ -1,0 +1,12 @@
+[Unit]
+Description=Remove a stale Flux Red fake network namespace at boot
+Before=network-online.target
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/flux-red-netns cleanup
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,24 @@
+# Maintainer: Flux contributors
+pkgname=flux-ai
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Flux AI shared helper, panel support, virtual input control and security settings"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'gnome-keyring' 'libsecret' 'nftables' 'swayidle' 'pacman-contrib')
+makedepends=('cmake' 'ninja')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build
+}
+
+package() {
+  cd "$startdir/build"
+  for b in flux-ai-helper flux-ai-client flux-ai-context flux-ai-term-bridge flux-ai-inputd flux-ai-control flux-settings; do
+    install -Dm755 "$b" "$pkgdir/usr/bin/$b"
+  done
+}

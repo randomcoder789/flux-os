@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AI Start
+GenericName=AI Chat and Freebuff
+Comment=Open OpenRouter chat and Freebuff together (Super+A)
+Exec=/usr/local/bin/flux-ai-start
+Icon=applications-science
+Terminal=false
+Categories=Network;Development;Utility;
+Keywords=AI;OpenRouter;Freebuff;Chat;Coding;
+StartupNotify=true

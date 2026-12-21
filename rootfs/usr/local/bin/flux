@@ -1,0 +1,984 @@
+#!/usr/bin/env bash
+# flux — Flux OS control tool. Run without arguments for help.
+set -euo pipefail
+
+VERSION="0.1.0"
+FLUX_ETC="/etc/flux"
+GROUP_DIR="/usr/share/flux/groups"
+OFFICE_BIN="${FLUX_OFFICE_BIN:-/usr/local/bin/flux-office-sandbox}"
+OFFICE_DESKTOP_SRC="${FLUX_OFFICE_DESKTOP_SRC:-/usr/share/flux/applications/flux-office.desktop}"
+OFFICE_DESKTOP_DIR="${FLUX_OFFICE_DESKTOP_DIR:-/usr/share/applications}"
+BROWSER_STATE="${XDG_CONFIG_HOME:-$HOME/.config}/flux/browser"
+AI_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/flux/ai.env"
+
+declare -A BROWSER_IDS=(
+  [flux-browser]=""
+  [zen]="app.zen_browser.zen"
+  [firefox]="org.mozilla.firefox"
+  [librewolf]="io.gitlab.librewolf-community"
+)
+declare -A BROWSER_NAMES=(
+  [flux-browser]="Flux Browser"
+  [zen]="Zen Browser"
+  [firefox]="Firefox"
+  [librewolf]="LibreWolf"
+)
+
+info() { printf 'flux: %s\n' "$*"; }
+warn() { printf 'flux: warning: %s\n' "$*" >&2; }
+die()  { printf 'flux: error: %s\n' "$*" >&2; exit 1; }
+
+need_root() {
+  [ "$(id -u)" -eq 0 ] || die "this command needs root. Run: sudo flux $*"
+}
+
+as_root() {
+  if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi
+}
+
+usage() {
+  cat <<'EOF'
+Flux OS tool
+
+Usage: flux <command> [arguments]
+
+Desktop
+  setup                 First-run setup (Wi-Fi, AI, groups)
+  keyboard              Show or hide the on-screen keyboard
+  doctor                Print a short health check
+  surface status        Show Surface kernel and touch status
+
+Browser
+  browser current       Print the current browser
+  browser set <name>    Select: flux-browser (built in), zen, firefox, librewolf (Flatpak), none
+  browser remove        Remove a swapped-in browser and go back to Flux Browser
+  browser open [url]    Open the current browser
+
+AI
+  ai setup              Store an OpenRouter API key in the system keyring
+  ai status             Show key, helper and Freebuff status without printing the key
+  ai freebuff           Install Freebuff for this user and run login
+  ai start              Open OpenRouter chat and Freebuff together (Super+A)
+  ai panel              Open the Flux AI side panel (Super+Shift+A)
+  ai control on|off|status  AI mouse and keyboard control (off by default)
+  vault list|set|get|delete  Small password vault in the system keyring
+  firewall status|on|off  Show or change the nftables firewall
+  updates status|check|install  Check for or install signed updates
+  security              Quick plain security audit
+  red                   Open Flux Red (authorised testing only)
+  files                 Open Flux Files
+  settings              Open Flux Settings (firewall, connections, vault, AI)
+  rotate [lock|unlock|toggle|status|set <angle>]
+                        Auto-rotate the screen, or lock the current rotation
+  brightness [up|down|N%]  Change screen brightness
+  office                Open Flux Office (Document, Spreadsheet, Slides)
+  onedrive setup        Sign in to OneDrive and pick the sync folder
+  onedrive status       Show OneDrive sign-in, folder, service and excludes
+  onedrive pause|resume Pause or resume OneDrive sync
+  perf                  Show RAM use, top memory apps, boot time and zram
+
+Tools
+  groups                List optional groups and installed package counts
+  install-group <name>  Install coding, engineering, schoolwork or hacking
+  remove-group <name>   Remove an optional group
+  install-printer       Install CUPS and printer setup (auto-scan stays off)
+
+Boot and system
+  boot list             List boot entries and the default
+  boot default <name>   Boot flux or windows by default
+  boot next <name>      Boot flux or windows once, then return to the default
+  boot cmdline          Edit Flux kernel options
+  boot apply            Regenerate Flux boot files
+  snapshot              Take a rollback snapshot now
+  rollback [--list]     Go back to the snapshot taken before the last update
+  update                Update packages, boot files and Flatpaks
+  version               Print the Flux version
+  help                  Show this help
+EOF
+}
+
+require_user() {
+  [ "$(id -u)" -ne 0 ] || die "run this as matt, not root"
+}
+
+# ── Browser ────────────────────────────────────────────────────────────────
+
+browser_current() {
+  local name="none"
+  [ -r "$BROWSER_STATE" ] && name="$(tr -d '[:space:]' < "$BROWSER_STATE")"
+  # Migrate the old default from before Flux Browser replaced Vivaldi.
+  [ "$name" = "vivaldi" ] && name="flux-browser"
+  [ -n "$name" ] || name="none"
+  printf '%s\n' "$name"
+}
+
+browser_app_id() {
+  local name="$1"
+  case "$name" in
+    none) printf '' ;;
+    flux-browser) printf '' ;;
+    *) [ -n "${BROWSER_IDS[$name]:-}" ] || die "unknown browser '$name'. Use: flux-browser, zen, firefox, librewolf, none"
+       printf '%s' "${BROWSER_IDS[$name]}" ;;
+  esac
+}
+
+browser_is_native() { [ "$1" = "flux-browser" ]; }
+
+browser_installed() {
+  local name="$1"
+  if browser_is_native "$name"; then
+    command -v flux-browser >/dev/null 2>&1 || [ -x /usr/bin/flux-browser ]
+  else
+    flatpak info --system "$(browser_app_id "$name")" >/dev/null 2>&1
+  fi
+}
+
+browser_desktop_id() {
+  if browser_is_native "$1"; then printf 'flux-browser.desktop'; else printf '%s.desktop' "$(browser_app_id "$1")"; fi
+}
+
+browser_install() {
+  local name="$1"
+  if browser_is_native "$name"; then
+    info "Flux Browser is built into Flux. Reinstalling the package if it is missing."
+    as_root pacman -S --needed --noconfirm flux-browser || \
+      die "Flux Browser is missing. Rebuild or reinstall Flux OS."
+  else
+    local id; id="$(browser_app_id "$name")"
+    info "installing ${BROWSER_NAMES[$name]} from Flathub (needs root and internet)"
+    as_root flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    as_root flatpak install --system --noninteractive -y flathub "$id"
+  fi
+}
+
+browser_uninstall() {
+  local name="$1"
+  if browser_is_native "$name"; then
+    info "Flux Browser is built in and stays installed"
+    return 0
+  fi
+  local id; id="$(browser_app_id "$name")"
+  info "removing ${BROWSER_NAMES[$name]:-$name}"
+  as_root flatpak uninstall --system --noninteractive -y "$id"
+}
+
+browser_set() {
+  require_user
+  local want="${1:-}"
+  [ -n "$want" ] || die "usage: flux browser set <flux-browser|zen|firefox|librewolf|none>"
+  local old new
+  old="$(browser_current)"
+  new="$(browser_app_id "$want")"
+  mkdir -p "$(dirname "$BROWSER_STATE")"
+
+  if [ "$want" = "none" ]; then
+    browser_remove
+    return 0
+  fi
+
+  if ! browser_installed "$want"; then
+    browser_install "$want"
+    browser_installed "$want" || die "${BROWSER_NAMES[$want]} did not install"
+  fi
+
+  # Flux Browser is part of the OS, so swapping to a Flatpak browser keeps
+  # it installed. Only the previous swapped-in Flatpak is removed.
+  if [ "$old" != "none" ] && [ "$old" != "$want" ] && ! browser_is_native "$old" && browser_installed "$old"; then
+    browser_uninstall "$old"
+  fi
+
+  printf '%s\n' "$want" > "$BROWSER_STATE"
+  xdg-settings set default-web-browser "$(browser_desktop_id "$want")" >/dev/null 2>&1 || \
+    warn "could not set the desktop default; flux browser open still works"
+  update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true
+  info "browser set to ${BROWSER_NAMES[$want]}"
+}
+
+browser_remove() {
+  require_user
+  local old
+  old="$(browser_current)"
+  if [ "$old" = "none" ]; then
+    info "no Flux-managed browser is selected"
+    return 0
+  fi
+  if browser_is_native "$old"; then
+    info "Flux Browser is built into Flux and cannot be removed"
+    printf 'flux-browser\n' > "$BROWSER_STATE"
+    xdg-settings set default-web-browser "flux-browser.desktop" >/dev/null 2>&1 || true
+    return 0
+  fi
+  if browser_installed "$old"; then
+    browser_uninstall "$old"
+    info "removed ${BROWSER_NAMES[$old]:-$old}; Flux Browser is the default again"
+  else
+    info "${BROWSER_NAMES[$old]:-$old} was not installed; Flux Browser is the default again"
+  fi
+  printf 'flux-browser\n' > "$BROWSER_STATE"
+  xdg-settings set default-web-browser "flux-browser.desktop" >/dev/null 2>&1 || true
+}
+
+browser_open() {
+  require_user
+  local name url="${1:-}"
+  name="$(browser_current)"
+  if [ "$name" = "none" ]; then
+    printf 'No browser is selected.\nRun: flux browser set flux-browser\nOr pick zen, firefox or librewolf.\n' >&2
+    exit 1
+  fi
+  if ! browser_installed "$name"; then
+    printf 'The selected browser (%s) is not installed.\nRun: flux browser set %s\n' "$name" "$name" >&2
+    exit 1
+  fi
+  if browser_is_native "$name"; then
+    if [ -n "$url" ]; then exec flux-browser "$url"; fi
+    exec flux-browser
+  fi
+  local id; id="$(browser_app_id "$name")"
+  if [ -n "$url" ]; then
+    exec flatpak run "$id" "$url"
+  fi
+  exec flatpak run "$id"
+}
+
+# ── AI ─────────────────────────────────────────────────────────────────────
+
+ai_key_present() {
+  command -v secret-tool >/dev/null 2>&1 || return 1
+  [ -n "$(secret-tool lookup service flux-ai key openrouter 2>/dev/null || true)" ]
+}
+
+ai_status() {
+  if ai_key_present; then
+    printf 'OpenRouter key: present (system keyring)\n'
+  else
+    printf 'OpenRouter key: not set (run flux ai setup)\n'
+  fi
+  if [ -e "$AI_ENV" ]; then
+    printf 'Old plain key file: present. Run flux ai setup to move it to the keyring.\n'
+  fi
+  if command -v flux-ai-client >/dev/null 2>&1 && flux-ai-client status >/dev/null 2>&1; then
+    printf 'AI helper: running (on demand; exits after 5 minutes idle)\n'
+  else
+    printf 'AI helper: not running (starts when used)\n'
+  fi
+  if command -v flux-ai-control >/dev/null 2>&1; then
+    printf 'AI control: %s\n' "$(flux-ai-control status 2>/dev/null | head -1 || echo 'off')"
+  fi
+  if command -v node >/dev/null 2>&1; then
+    printf 'Node: %s\n' "$(node --version)"
+  else
+    printf 'Node: missing\n'
+  fi
+  if [ -x "$HOME/.local/bin/freebuff" ]; then
+    printf 'Freebuff: installed (%s)\n' "$HOME/.local/bin/freebuff"
+  elif command -v freebuff >/dev/null 2>&1; then
+    printf 'Freebuff: installed (%s)\n' "$(command -v freebuff)"
+  else
+    printf 'Freebuff: not installed\n'
+  fi
+  printf 'Browser: %s\n' "$(browser_current)"
+}
+
+ai_setup() {
+  require_user
+  local key=""
+  printf 'Create or copy a key at https://openrouter.ai/keys\n'
+  printf 'Paste the OpenRouter API key (input hidden, empty cancels): '
+  IFS= read -r -s key || true
+  printf '\n'
+  local imported=""
+  if [ -z "$key" ] && [ -r "$AI_ENV" ]; then
+    # Import a key left by an older Flux from the old plain file.
+    key="$(sed -n "s/^export OPENROUTER_API_KEY='\\(.*\\)'$/\\1/p" "$AI_ENV" | head -1)"
+    imported=1
+  fi
+  [ -n "$key" ] || { info "cancelled"; return 0; }
+  case "$key" in
+    sk-or-v1-*) ;;
+    *) warn "the key does not start with sk-or-v1-. Saving it anyway." ;;
+  esac
+  case "$key" in
+    *"'"*|*$'\n'*|*" "*|*$'\t'*) die "the key contains a quote, space, or newline. Copy it again." ;;
+  esac
+  command -v secret-tool >/dev/null 2>&1 || die "secret-tool is missing (install libsecret). The key was not saved."
+  if ! printf '%s' "$key" | secret-tool store --label='Flux AI OpenRouter key' service flux-ai key openrouter >/dev/null 2>&1; then
+    die "could not store the key in the system keyring. Unlock the keyring and try again. The key was not saved to a file."
+  fi
+  key=""
+  if [ -e "$AI_ENV" ]; then
+    shred -u "$AI_ENV" 2>/dev/null || rm -f "$AI_ENV"
+    info "removed the old plain key file $AI_ENV"
+  fi
+  if [ -n "$imported" ]; then
+    info "moved the old OpenRouter key into the system keyring"
+  else
+    info "saved the OpenRouter key in the encrypted system keyring"
+  fi
+  info "it is not stored in a Flux file and it is never printed"
+}
+
+ai_panel() {
+  require_user
+  if command -v quickshell >/dev/null 2>&1; then
+    quickshell -c /usr/share/rime-shell ipc call ai-panel toggle || die "the Flux shell is not running"
+  else
+    die "quickshell is missing"
+  fi
+}
+
+ai_control() {
+  local sub="${1:-status}"; [ $# -gt 0 ] && shift || true
+  command -v flux-ai-control >/dev/null 2>&1 || die "flux-ai-control is missing"
+  exec flux-ai-control "$sub" "$@"
+}
+
+ai_start() {
+  require_user
+  info "opening OpenRouter chat and Freebuff"
+  setsid /usr/local/bin/flux-browser-ai >/dev/null 2>&1 &
+  setsid /usr/local/bin/flux-ai-freebuff >/dev/null 2>&1 &
+}
+
+brightness_cmd() {
+  command -v brightnessctl >/dev/null 2>&1 || die "brightnessctl is missing"
+  case "${1:-status}" in
+    status) brightnessctl info ;;
+    up) brightnessctl set 5%+ >/dev/null ;;
+    down) brightnessctl set 5%- >/dev/null ;;
+    *[!0-9]*|'') die "usage: flux brightness [up|down|N%]" ;;
+    *) brightnessctl set "$1%" >/dev/null ;;
+  esac
+}
+
+ai_freebuff() {
+  require_user
+  command -v npm >/dev/null 2>&1 || die "npm is missing. Node.js and npm should be in the base image."
+  mkdir -p "$HOME/.local/bin" "$HOME/Projects"
+  info "installing Freebuff for this user (~/.local)"
+  npm install --global --prefix "$HOME/.local" freebuff@latest
+  hash -r
+  export PATH="$HOME/.local/bin:$PATH"
+  command -v freebuff >/dev/null 2>&1 || die "Freebuff did not install; check the npm output above."
+  info "starting Freebuff login and first run in $HOME/Projects"
+  cd "$HOME/Projects"
+  exec freebuff login
+}
+
+# ── Optional groups ────────────────────────────────────────────────────────
+
+group_file() {
+  local name="$1"
+  case "$name" in
+    coding|engineering|schoolwork|hacking) ;;
+    *) die "unknown group '$name'. Use: coding, engineering, schoolwork, hacking" ;;
+  esac
+  printf '%s/%s.list' "$GROUP_DIR" "$name"
+}
+
+group_packages() {
+  local file="$1"
+  [ -r "$file" ] || die "package list not found: $file"
+  grep -Ev '^[[:space:]]*(#|$)' "$file"
+}
+
+groups_list() {
+  printf '%-13s %-9s %s\n' "GROUP" "INSTALLED" "PACKAGES"
+  local group file total installed
+  for group in coding engineering schoolwork hacking; do
+    file="$(group_file "$group")"
+    total="$(group_packages "$file" | wc -l | tr -d ' ')"
+    installed=0
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] || continue
+      if pacman -Q "$pkg" >/dev/null 2>&1; then
+        installed=$((installed + 1))
+      fi
+    done < <(group_packages "$file")
+    printf '%-13s %-9s %s packages\n' "$group" "$installed/$total" "$total"
+  done
+  printf '\nBuilt in: Flux Office (Document, Spreadsheet, Slides) is always installed.\n'
+  printf 'The schoolwork group adds PDF, notes, maths and printing tools; it does not install or remove Flux Office.\n'
+  printf 'Built in: Flux Red, Flux Files, Flux AI and the listed white-hat testing tools are preinstalled.\n'
+  printf 'The hacking group adds the Podman practice lab and Ghidra.\n'
+  printf '\nInstall with: sudo flux install-group <group>\n'
+}
+
+office_install_launcher() {
+  if [ -r "$OFFICE_DESKTOP_SRC" ]; then
+    install -Dm644 "$OFFICE_DESKTOP_SRC" "$OFFICE_DESKTOP_DIR/flux-office.desktop"
+    update-desktop-database "$OFFICE_DESKTOP_DIR" >/dev/null 2>&1 || true
+  fi
+}
+
+office_set_user_defaults() {
+  local mime
+  for mime in \
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
+    application/vnd.openxmlformats-officedocument.presentationml.presentation; do
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+      runuser -u "$SUDO_USER" -- xdg-mime default flux-office.desktop "$mime" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
+install_group() {
+  need_root install-group
+  local name="${1:-}"
+  local file
+  file="$(group_file "$name")"
+  mapfile -t pkgs < <(group_packages "$file")
+  [ "${#pkgs[@]}" -gt 0 ] || die "group '$name' is empty"
+  if [ -x /usr/local/bin/flux-snapshot ]; then
+    info "taking a rollback snapshot before installing packages"
+    /usr/local/bin/flux-snapshot begin >/dev/null || die "snapshot failed; nothing was installed"
+  else
+    warn "flux-snapshot is missing; installing without a rollback point"
+  fi
+  info "installing group '$name' (${#pkgs[@]} packages)"
+  pacman -S --needed --noconfirm "${pkgs[@]}"
+  case "$name" in
+    schoolwork)
+      # Flux Office is in the base image. Restore its launcher and file defaults;
+      # the group never installs or removes Flux Office itself.
+      office_install_launcher
+      office_set_user_defaults
+      info "Flux Office is built in and is the default for .docx, .xlsx and .pptx"
+      # CUPS is installed only now. Network printer auto-scan stays off by
+      # default: cups-browsed and Avahi are not enabled.
+      systemctl enable --now cups.socket >/dev/null 2>&1 || warn "could not enable cups.socket"
+      systemctl disable cups-browsed.service avahi-daemon.service >/dev/null 2>&1 || true
+      info "printer setup: open 'Print Settings' from the launcher"
+      info "network printer auto-scan stays off. Enable avahi-daemon only if needed."
+      ;;
+    hacking)
+      warn "security tools are for systems you own or have written permission to test"
+      ;;
+    engineering)
+      info "engineering tools are large. Start them from the app launcher."
+      ;;
+  esac
+  info "group '$name' installed"
+}
+
+install_printer() {
+  need_root install-printer
+  if [ -x /usr/local/bin/flux-snapshot ]; then
+    info "taking a rollback snapshot before installing printer packages"
+    /usr/local/bin/flux-snapshot begin >/dev/null || die "snapshot failed; nothing was installed"
+  else
+    warn "flux-snapshot is missing; installing without a rollback point"
+  fi
+  info "installing CUPS and printer setup"
+  pacman -S --needed --noconfirm cups cups-filters system-config-printer
+  systemctl enable --now cups.socket >/dev/null 2>&1 || warn "could not enable cups.socket"
+  # Network printer auto-scan is off by default. Enable it only on request.
+  systemctl disable cups-browsed.service avahi-daemon.service >/dev/null 2>&1 || true
+  info "printer installed. Open 'Print Settings' from the launcher."
+  info "network printer auto-scan stays off. Enable avahi-daemon only if needed."
+}
+
+remove_group() {
+  need_root remove-group
+  local name="${1:-}"
+  local file
+  file="$(group_file "$name")"
+  mapfile -t all < <(group_packages "$file")
+  mapfile -t installed < <(for p in "${all[@]}"; do pacman -Q "$p" >/dev/null 2>&1 && printf '%s\n' "$p" || true; done)
+  if [ "${#installed[@]}" -eq 0 ]; then
+    info "no packages from group '$name' are installed"
+    return 0
+  fi
+  info "removing group '$name' (${#installed[@]} packages)"
+  pacman -Rns --noconfirm "${installed[@]}"
+  if [ "$name" = "schoolwork" ]; then
+    info "Flux Office is built in and stays installed"
+  fi
+  info "group '$name' removed"
+}
+
+# ── Boot ───────────────────────────────────────────────────────────────────
+
+boot_cfg() {
+  # boot_cfg KEY -> prints KEY value from /etc/flux/boot.toml; no eval.
+  local key="$1" file="$FLUX_ETC/boot.toml"
+  [ -r "$file" ] || return 0
+  awk -v k="$key" '
+    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+      sub("^[^=]*=[[:space:]]*", "")
+      gsub(/^"|"[[:space:]]*$/, "")
+      print
+      exit
+    }' "$file"
+}
+
+boot_set_cfg() {
+  local key="$1" value="$2" file="$FLUX_ETC/boot.toml" tmp
+  [ -f "$file" ] || die "missing $file"
+  value="${value//\"/}"
+  value="${value//$'\n'/ }"
+  tmp="$(mktemp "$(dirname "$file")/.boot.toml.XXXXXX")"
+  awk -v k="$key" -v v="$value" '
+    BEGIN { done=0 }
+    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" { print k " = \"" v "\""; done=1; next }
+    { print }
+    END { if (!done) print k " = \"" v "\"" }
+  ' "$file" > "$tmp"
+  mv -f "$tmp" "$file"
+  chmod 644 "$file"
+}
+
+boot_entries() {
+  boot_cfg ENTRIES
+  # Fallback if the config is missing or has no ENTRIES key.
+  local entries
+  entries="$(boot_cfg ENTRIES)"
+  if [ -z "$entries" ]; then entries="flux windows"; fi
+  printf '%s\n' $entries
+}
+
+boot_list() {
+  printf 'Kernel: %s\n' "$(uname -r)"
+  local esp="/boot/efi" default=""
+  if [ -r "$esp/loader/loader.conf" ]; then
+    default="$(awk '$1=="default"{print $2; exit}' "$esp/loader/loader.conf")"
+  fi
+  printf 'Default entry: %s\n\n' "${default:-unknown}"
+  printf '%-10s %-8s %-8s %s\n' "ENTRY" "FLUX" "WINDOWS" "TITLE"
+  local e title has_win
+  for e in $(boot_entries); do
+    title=""
+    if [ -r "$esp/loader/entries/$e.conf" ]; then
+      title="$(awk -F' ' '$1=="title"{$1=""; sub(/^ /,""); print; exit}' "$esp/loader/entries/$e.conf")"
+    fi
+    has_win="no"
+    [ -f "$esp/EFI/Microsoft/Boot/bootmgfw.efi" ] && has_win="yes"
+    printf '%-10s %-8s %-8s %s\n' "$e" "$([ "$e" = flux ] && echo yes || echo no)" "$([ "$e" = windows ] && echo yes || echo no)" "${title:-not installed}"
+  done
+  if command -v bootctl >/dev/null 2>&1; then
+    printf '\nFirmware/detected entries:\n'
+    bootctl list 2>/dev/null | sed -n '1,40p' || true
+  fi
+  printf '\nChange: sudo flux boot default <flux|windows>\n'
+  printf 'One boot: sudo flux boot next <flux|windows>\n'
+}
+
+boot_validate_name() {
+  case "${1:-}" in
+    flux|windows) ;;
+    *) die "entry must be 'flux' or 'windows'" ;;
+  esac
+}
+
+boot_default() {
+  need_root boot default
+  local name="${1:-}" esp="/boot/efi" conf="$esp/loader/loader.conf" tmp
+  boot_validate_name "$name"
+  [ -f "$esp/loader/entries/$name.conf" ] || die "entry '$name' is not installed in $esp/loader/entries"
+  [ -f "$conf" ] || die "missing $conf. Run: sudo flux boot apply"
+  tmp="$(mktemp "$esp/loader/.loader.conf.XXXXXX")"
+  awk -v d="$name.conf" '
+    BEGIN { done=0 }
+    $1=="default" { print "default " d; done=1; next }
+    { print }
+    END { if (!done) print "default " d }
+  ' "$conf" > "$tmp"
+  mv -f "$tmp" "$conf"
+  info "default boot entry is now '$name'"
+}
+
+boot_next() {
+  need_root boot next
+  local name="${1:-}" esp="/boot/efi"
+  boot_validate_name "$name"
+  [ -f "$esp/loader/entries/$name.conf" ] || die "entry '$name' is not installed"
+  bootctl --esp-path="$esp" set-oneshot "$name.conf"
+  info "'$name' will boot once, then the default returns"
+}
+
+boot_cmdline() {
+  need_root boot cmdline
+  local current line
+  current="$(boot_cfg CMDLINE)"
+  printf 'Current Flux kernel options:\n  %s\n' "$current"
+  printf 'Enter new options (Surface options: i915.enable_psr=0 pci=hpiosize=0):\n> '
+  IFS= read -r line
+  [ -n "$line" ] || die "empty input; nothing changed"
+  boot_set_cfg CMDLINE "$line"
+  "$0" boot apply
+}
+
+boot_apply() {
+  need_root boot apply
+  if [ -x /usr/local/bin/flux-boot-install ]; then
+    /usr/local/bin/flux-boot-install --sync-only
+  else
+    die "flux-boot-install is missing"
+  fi
+  info "boot files updated; run mkinitcpio if you changed modules, then reboot"
+}
+
+# ── Updates, setup, diagnostics ────────────────────────────────────────────
+
+flux_update() {
+  need_root update
+  if [ -x /usr/local/bin/flux-snapshot ]; then
+    info "taking a rollback snapshot before updating"
+    /usr/local/bin/flux-snapshot begin >/dev/null || die "update cancelled: could not take a rollback snapshot. Nothing was changed."
+  else
+    die "flux-snapshot is missing; update cancelled so a rollback point exists"
+  fi
+  info "updating Arch packages (this includes linux-surface and iptsd)"
+  pacman -Syu --noconfirm
+  if command -v flatpak >/dev/null 2>&1; then
+    info "updating system Flatpaks"
+    flatpak update --system --noninteractive -y || warn "Flatpak update failed; run 'flatpak update --system' later"
+  fi
+  if [ -x /usr/local/bin/flux-boot-sync ]; then
+    /usr/local/bin/flux-boot-sync || warn "boot sync failed; run: sudo flux boot apply"
+  fi
+  rm -f /var/lib/flux/updates-available 2>/dev/null || true
+  info "update complete. Reboot if the kernel or system libraries changed."
+}
+
+updates_cmd() {
+  local sub="${1:-status}"; [ $# -gt 0 ] && shift || true
+  case "$sub" in
+    status)
+      local state="/var/lib/flux/updates-available" count
+      if [ ! -r "$state" ]; then state="${XDG_CACHE_HOME:-$HOME/.cache}/flux/updates-available"; fi
+      if [ -s "$state" ]; then
+        count="$(grep -c . "$state" || true)"
+        printf '%s signed update(s) waiting.\n' "$count"
+        head -n 8 "$state" | sed 's/^/  /'
+        printf 'Install: sudo flux update (or the Update button in Flux Settings)\n'
+      else
+        echo "No updates waiting."
+      fi ;;
+    check) exec /usr/local/bin/flux-update-check ;;
+    install) exec pkexec /usr/local/bin/flux update ;;
+    *) die "unknown updates command '$sub'. Try: flux updates status|check|install" ;;
+  esac
+}
+
+vault_cmd() {
+  local sub="${1:-list}"; [ $# -gt 0 ] && shift || true
+  command -v secret-tool >/dev/null 2>&1 || die "secret-tool is missing (install libsecret)"
+  case "$sub" in
+    list)
+      secret-tool search --all service flux-vault 2>/dev/null | sed -n 's/^attribute\.account = //p' | sort -u ;;
+    set)
+      local name="${1:-}" pw="" pw2=""
+      [ -n "$name" ] || die "usage: flux vault set NAME"
+      printf 'Password for %s (hidden): ' "$name"; IFS= read -r -s pw; printf '\n'
+      printf 'Again: '; IFS= read -r -s pw2; printf '\n'
+      [ -n "$pw" ] || die "empty password; nothing saved"
+      [ "$pw" = "$pw2" ] || die "passwords did not match; nothing saved"
+      printf '%s' "$pw" | secret-tool store --label='Flux Vault' service flux-vault account "$name" >/dev/null 2>&1 || die "could not save. Is the system keyring unlocked?"
+      info "saved '$name' in the system keyring"
+      ;;
+    get)
+      local name="${1:-}"
+      [ -n "$name" ] || die "usage: flux vault get NAME"
+      secret-tool lookup service flux-vault account "$name" 2>/dev/null || die "no password for '$name' (or keyring is locked)"
+      ;;
+    delete|remove)
+      local name="${1:-}"
+      [ -n "$name" ] || die "usage: flux vault delete NAME"
+      secret-tool clear service flux-vault account "$name" >/dev/null 2>&1 || true
+      info "deleted '$name' from the vault"
+      ;;
+    *) die "unknown vault command '$sub'. Try: flux vault list|set|get|delete" ;;
+  esac
+}
+
+security_cmd() {
+  echo "Flux security audit"
+  echo
+  if command -v flux-firewall >/dev/null 2>&1; then
+    flux-firewall status 2>/dev/null | sed 's/^/Firewall: /' | head -3
+  else
+    echo "Firewall: status unknown (flux-firewall missing)"
+  fi
+  if command -v ss >/dev/null 2>&1; then
+    local pub
+    pub="$(ss -tulnH 2>/dev/null | awk '{print $5}' | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' || true)"
+    if [ -n "$pub" ]; then echo "Listening ports on non-loopback addresses: YES"; printf '%s\n' "$pub" | sed 's/^/  /'; else echo "Listening ports on non-loopback addresses: none"; fi
+  else
+    echo "Listening ports: ss is missing"
+  fi
+  if systemctl is-enabled --quiet sshd.service 2>/dev/null || [ -x /usr/bin/sshd ]; then
+    echo "SSH server: present (disable it if you do not need it)"
+  else
+    echo "SSH server: not installed"
+  fi
+  echo "Auto lock: $(pgrep -u "$(id -un)" -x swayidle >/dev/null 2>&1 && echo 'swayidle running (10 min idle, lock before sleep)' || echo 'swayidle NOT running')"
+  echo "Lock before suspend: $( [ -f /usr/local/bin/flux-autostart ] && grep -q 'before-sleep' /usr/local/bin/flux-autostart && echo configured || echo NOT configured)"
+  local root_src root_type enc="no (LUKS2 is optional and was not used)"
+  root_src="$(findmnt -no SOURCE / 2>/dev/null || true)"
+  root_type="$(lsblk -no TYPE "$root_src" 2>/dev/null | head -1 || true)"
+  if [ "$root_type" = "crypt" ] || printf '%s' "$root_src" | grep -q '^/dev/mapper/'; then enc="yes (LUKS encrypted root)"; fi
+  echo "Root encryption: $enc"
+  local upd="/var/lib/flux/updates-available"
+  [ -r "$upd" ] || upd="${XDG_CACHE_HOME:-$HOME/.cache}/flux/updates-available"
+  if [ -s "$upd" ]; then echo "Updates waiting: $(grep -c . "$upd")"; else echo "Updates waiting: none or not checked yet"; fi
+  if systemctl is-enabled --quiet flux-update-check.timer 2>/dev/null; then echo "Daily update check timer: enabled"; else echo "Daily update check timer: not enabled"; fi
+  if [ "$(id -u)" -eq 0 ]; then :; else
+    if grep -q '^root:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:/usr/bin/nologin' /etc/passwd 2>/dev/null || grep -q '^root:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:/sbin/nologin' /etc/passwd 2>/dev/null; then echo "Root login: disabled"; else echo "Root login: shell still set (check /etc/passwd)"; fi
+  fi
+  echo "Sudo: $([ -f /etc/sudoers.d/99-flux-wheel ] && echo 'needs Matt password' || echo 'wheel group (check sudoers)')"
+  if [ -f "$AI_ENV" ]; then echo "OpenRouter key: OLD PLAIN FILE STILL PRESENT"; elif ai_key_present; then echo "OpenRouter key: in system keyring"; else echo "OpenRouter key: not set"; fi
+  if findmnt -no OPTIONS /tmp 2>/dev/null | grep -q noexec; then echo "/tmp flags: nosuid,nodev,noexec"; else echo "/tmp flags: noexec NOT set"; fi
+  if findmnt -no OPTIONS /dev/shm 2>/dev/null | grep -q noexec; then echo "/dev/shm flags: nosuid,nodev,noexec"; else echo "/dev/shm flags: noexec NOT set"; fi
+  echo "Signed packages required: $(grep -Eq '^[[:space:]]*SigLevel[[:space:]]*=[[:space:]]*Required' /etc/pacman.conf 2>/dev/null && echo yes || echo NO)"
+  echo "Secure Boot: off in Flux version 1 (unsigned image and kernel)"
+  echo "DNS over TLS: $(grep -qs 'DNSOverTLS=yes' /etc/systemd/resolved.conf.d/flux.conf && echo configured || echo NOT configured)"
+  echo "Wi-Fi random MAC: $( [ -f /etc/systemd/network/99-flux-wifi-random.link ] && echo configured || echo NOT configured)"
+}
+
+onedrive_cmd() {
+  local command="${1:-status}"
+  local config_dir="$HOME/.config/onedrive"
+  local config="$config_dir/config"
+  local paused="${XDG_CONFIG_HOME:-$HOME/.config}/flux/onedrive-paused"
+  case "$command" in
+    setup)
+      require_user
+      command -v onedrive >/dev/null 2>&1 || die "onedrive is not installed. It comes from the onedrive-abraunegg package."
+      mkdir -p "$config_dir"
+      chmod 700 "$config_dir"
+      local dir="$HOME/OneDrive" answer=""
+      printf 'Sync folder [%s]: ' "$dir"
+      IFS= read -r answer || true
+      [ -n "$answer" ] && dir="$answer"
+      case "$dir" in
+        "~"|"~/") dir="$HOME" ;;
+        "~"/*) dir="$HOME/${dir#~\/}" ;;
+      esac
+      case "$dir" in
+        /*) ;;
+        *) dir="$HOME/$dir" ;;
+      esac
+      mkdir -p "$dir"
+      local tmp
+      tmp="$(mktemp "$config_dir/.config.XXXXXX")"
+      cat > "$tmp" <<EOF
+# Flux OneDrive config. Created by flux onedrive setup.
+# The Microsoft sign-in token is kept separately in $config_dir/refresh_token.
+sync_dir = "$dir"
+# Small default exclude list: Office/OS junk, temp files, VCS and build junk.
+skip_file = "~*|.~*|*.tmp|*.swp|*.partial|Thumbs.db|desktop.ini|.DS_Store"
+skip_dir = "node_modules|__pycache__|venv"
+skip_dotfiles = "true"
+skip_symlinks = "true"
+monitor_interval = "300"
+monitor_fullscan_frequency = "12"
+EOF
+      mv -f "$tmp" "$config"
+      chmod 600 "$config"
+      rm -f "$paused"
+      info "sync folder set to $dir"
+      if [ ! -s "$config_dir/refresh_token" ]; then
+        info "signing in to Microsoft. Follow the URL and code that onedrive prints."
+        onedrive --confdir "$config_dir" || die "OneDrive sign-in did not finish. Run: flux onedrive setup"
+      else
+        info "already signed in (sign-in token is present)"
+      fi
+      info "starting the OneDrive sync service"
+      systemctl --user enable --now onedrive.service >/dev/null 2>&1 || \
+        warn "could not start onedrive.service. Run as matt: systemctl --user enable --now onedrive.service"
+      info "OneDrive is ready. Files marked online only sync down before you open them."
+      ;;
+    status)
+      if [ ! -f "$config" ]; then
+        echo "OneDrive: not set up. Run: flux onedrive setup"
+        return 0
+      fi
+      echo "OneDrive (onedrive-abraunegg)"
+      if command -v onedrive >/dev/null 2>&1; then
+        echo "Version: $(onedrive --version 2>/dev/null | head -1 || echo unknown)"
+      else
+        echo "Version: onedrive command missing"
+      fi
+      echo "Config: $config"
+      echo "Sync folder: $(sed -n 's/^sync_dir *= *"\(.*\)"/\1/p' "$config" | head -1)"
+      if [ -s "$config_dir/refresh_token" ]; then echo "Sign-in: present (token kept in your home only)"; else echo "Sign-in: not done"; fi
+      if [ -f "$paused" ]; then
+        echo "Sync: paused"
+      else
+        echo "Sync: $(systemctl --user is-active onedrive.service 2>/dev/null || echo inactive)"
+      fi
+      echo "Service enabled at login: $(systemctl --user is-enabled onedrive.service 2>/dev/null || echo no)"
+      echo "Excluded files: $(sed -n 's/^skip_file *= *"\(.*\)"/\1/p' "$config" | head -1)"
+      echo "Excluded folders: $(sed -n 's/^skip_dir *= *"\(.*\)"/\1/p' "$config" | head -1)"
+      echo "Dotfiles skipped: $(sed -n 's/^skip_dotfiles *= *"\(.*\)"/\1/p' "$config" | head -1)"
+      ;;
+    pause)
+      require_user
+      mkdir -p "$(dirname "$paused")"
+      : > "$paused"
+      systemctl --user stop onedrive.service >/dev/null 2>&1 || pkill -u "$USER" -x onedrive 2>/dev/null || true
+      info "OneDrive sync paused. Run: flux onedrive resume"
+      ;;
+    resume)
+      require_user
+      [ -f "$config" ] || die "OneDrive is not set up. Run: flux onedrive setup"
+      rm -f "$paused"
+      if systemctl --user start onedrive.service >/dev/null 2>&1; then
+        info "OneDrive sync resumed"
+      else
+        warn "could not start onedrive.service. Run as matt: systemctl --user start onedrive.service"
+      fi
+      ;;
+    *)
+      die "unknown onedrive command '$command'. Try: flux onedrive setup|status|pause|resume" ;;
+  esac
+}
+
+perf_cmd() {
+  echo "Flux performance snapshot"
+  echo "Date: $(date '+%Y-%m-%d %H:%M:%S')"
+  echo
+  echo "Memory:"
+  if command -v free >/dev/null 2>&1; then
+    free -m | awk '/^Mem:/ {printf "  used %s MiB of %s MiB, available %s MiB\n", $3, $2, $7}'
+    free -m | awk '/^Swap:/ {printf "  swap used %s MiB of %s MiB\n", $3, $2}'
+  else
+    echo "  free command not available"
+  fi
+  echo
+  echo "zram and swap:"
+  swapon --show=NAME,TYPE,SIZE,USED --noheadings 2>/dev/null | sed 's/^/  /' || true
+  if command -v zramctl >/dev/null 2>&1; then
+    zramctl 2>/dev/null | sed 's/^/  /' || true
+  fi
+  if [ -r /sys/block/zram0/mm_stat ]; then
+    awk '{printf "  zram0 original %.1f MiB, compressed %.1f MiB, used %.1f MiB\n", $1/1048576, $2/1048576, $3/1048576}' /sys/block/zram0/mm_stat
+  fi
+  echo
+  echo "Top memory apps (RSS):"
+  ps -eo rss=,comm= --sort=-rss | head -10 | awk '{printf "  %6.1f MiB  %s\n", $1/1024, $2}'
+  echo
+  echo "Boot time:"
+  if command -v systemd-analyze >/dev/null 2>&1 && systemd-analyze time >/dev/null 2>&1; then
+    systemd-analyze time 2>/dev/null | sed 's/^/  /'
+    echo "  Slowest services:"
+    systemd-analyze blame 2>/dev/null | head -5 | sed 's/^/    /'
+  else
+    echo "  systemd-analyze is not available"
+  fi
+}
+
+surface_status() {
+  printf 'Kernel: %s\n' "$(uname -r)"
+  case "$(uname -r)" in
+    *surface*) printf 'Surface kernel: yes\n' ;;
+    *) printf 'Surface kernel: NO (expected a name containing "surface")\n' ;;
+  esac
+  printf 'Touch daemon (iptsd): '
+  if systemctl is-active --quiet iptsd 2>/dev/null; then printf 'active\n'; else printf 'not active\n'; fi
+  printf 'Touch calibration: '
+  if [ -r /etc/iptsd.d/91-calibration.conf ]; then printf 'present\n'; else printf 'missing\n'; fi
+  printf 'Bluetooth service: '
+  if systemctl is-active --quiet bluetooth 2>/dev/null; then printf 'active\n'; else printf 'not active\n'; fi
+  printf 'Kernel options: %s\n' "$(cat /proc/cmdline 2>/dev/null || true)"
+  if command -v lsusb >/dev/null 2>&1; then
+    printf 'USB devices:\n'; lsusb 2>/dev/null | sed 's/^/  /' || true
+  fi
+}
+
+doctor() {
+  printf 'Flux %s\n' "$VERSION"
+  printf 'User: %s   Kernel: %s\n' "$(id -un)" "$(uname -r)"
+  printf '\nServices:\n'
+  local svc
+  for svc in iwd systemd-networkd systemd-resolved bluetooth iptsd greetd; do
+    printf '  %-16s %s\n' "$svc" "$(systemctl is-active "$svc" 2>/dev/null || true)"
+  done
+  printf '\nDesktop:\n'
+  printf '  session: %s\n' "${XDG_CURRENT_DESKTOP:-unknown}"
+  printf '  niri: %s\n' "$(command -v niri >/dev/null 2>&1 && echo installed || echo missing)"
+  printf '  shell: %s\n' "$([ -f /usr/share/rime-shell/shell.qml ] && echo installed || echo missing)"
+  printf '  keyboard: %s\n' "$(command -v wvkbd-mobintl >/dev/null 2>&1 && echo installed || echo missing)"
+  printf '\nMemory:\n'
+  free -m | awk 'NR==1 || NR==2 {print "  " $0}'
+  printf '\nBrowser and AI:\n'
+  printf '  browser: %s\n' "$(browser_current)"
+  ai_status | sed 's/^/  /'
+  printf '\nSurface:\n'
+  surface_status | sed -n '1,4p' | sed 's/^/  /'
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift || true
+case "$cmd" in
+  help|-h|--help) usage ;;
+  version|--version) printf 'flux %s\n' "$VERSION" ;;
+  rotate)
+    sub="${1:-status}"; [ $# -gt 0 ] && shift || true
+    exec /usr/local/bin/flux-rotate "$sub" "${1:-}" ;;
+  brightness)
+    brightness_cmd "${1:-status}" ;;
+  snapshot)
+    need_root snapshot
+    exec /usr/local/bin/flux-snapshot begin ;;
+  rollback)
+    if [ "${1:-}" = "--list" ]; then exec /usr/local/bin/flux-snapshot list; fi
+    need_root rollback
+    exec /usr/local/bin/flux-snapshot rollback "${1:-}" ;;
+  browser)
+    sub="${1:-current}"; [ $# -gt 0 ] && shift || true
+    case "$sub" in
+      current) browser_current ;;
+      set) browser_set "${1:-}" ;;
+      remove) browser_remove ;;
+      open) browser_open "${1:-}" ;;
+      *) die "unknown browser command '$sub'. Try: flux browser current|set|remove|open" ;;
+    esac ;;
+  ai)
+    sub="${1:-status}"; [ $# -gt 0 ] && shift || true
+    case "$sub" in
+      setup) ai_setup ;;
+      status) ai_status ;;
+      freebuff) ai_freebuff ;;
+      start) ai_start ;;
+      panel) ai_panel ;;
+      control) ai_control "${1:-status}" "${@:2}" ;;
+      *) die "unknown ai command '$sub'. Try: flux ai setup|status|freebuff|start|panel|control" ;;
+    esac ;;
+  vault) vault_cmd "${1:-list}" "${@:2}" ;;
+  firewall)
+    sub="${1:-status}"; [ $# -gt 0 ] && shift || true
+    exec /usr/local/bin/flux-firewall "$sub" ;;
+  updates) updates_cmd "${1:-status}" "${@:2}" ;;
+  security) security_cmd ;;
+  red) exec /usr/bin/flux-red "$@" ;;
+  files) exec /usr/bin/flux-files "$@" ;;
+  settings) exec /usr/bin/flux-settings "$@" ;;
+  groups) groups_list ;;
+  install-group) install_group "${1:-}" ;;
+  remove-group) remove_group "${1:-}" ;;
+  install-printer) install_printer ;;
+  boot)
+    sub="${1:-list}"; [ $# -gt 0 ] && shift || true
+    case "$sub" in
+      list) boot_list ;;
+      default) boot_default "${1:-}" ;;
+      next) boot_next "${1:-}" ;;
+      cmdline) boot_cmdline ;;
+      apply) boot_apply ;;
+      *) die "unknown boot command '$sub'. Try: flux boot list|default|next|cmdline|apply" ;;
+    esac ;;
+  keyboard) exec /usr/local/bin/flux-keyboard toggle ;;
+  office) exec "$OFFICE_BIN" "$@" ;;
+  onedrive) onedrive_cmd "${1:-status}" ;;
+  perf) perf_cmd ;;
+  setup) exec /usr/local/bin/flux-setup ;;
+  update) flux_update ;;
+  surface)
+    sub="${1:-status}"
+    case "$sub" in status) surface_status ;; *) die "unknown surface command '$sub'" ;; esac ;;
+  doctor) doctor ;;
+  *) die "unknown command '$cmd'. Run: flux help" ;;
+esac

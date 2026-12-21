@@ -1,0 +1,30 @@
+Flux Red practice lab
+
+The lab has three weak targets on loopback only. They are for learning.
+They do not reach the LAN or the internet.
+
+Start:  flux-red-lab up      (first run pulls small base images and needs internet once)
+Stop:   flux-red-lab down
+
+Targets
+  Web   http://127.0.0.1:18080     user lab, password lab
+  SSH   127.0.0.1 port 12222       user lab, password lab
+  API   http://127.0.0.1:18081     hint at /debug, weak token
+
+Guided walkthrough
+1. Recon: add 127.0.0.1 to Scope as in scope. Run nmap on 127.0.0.1.
+2. Web: open the web URL in Flux Browser or run ZAP quick scan on it.
+   Find the weak login. Add a finding with the evidence.
+3. API: try the debug endpoint and find the weak token with ffuf or curl.
+   Add a finding and suggest a fix: random per-user tokens.
+4. SSH: test the weak login with Hydra on 127.0.0.1 port 12222 with a small
+   wordlist. This is a risky tool, so tick the fresh on switch first.
+5. Hashes: make a test hash file with:  echo 'lab' | openssl passwd -6 -stdin > hashes.txt
+   Save it under ~/.local/share/flux/red/files/. Run john against it.
+6. Report: go to Findings and add what you found. Open Report, preview it,
+   then export the PDF.
+
+Safety
+- Use only the loopback addresses above.
+- Stop the lab when you finish.
+- The lab targets are intentionally weak. Do not copy their code into real services.

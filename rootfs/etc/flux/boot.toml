@@ -1,0 +1,6 @@
+# Flux boot settings. Read by flux-boot-install, flux boot, and flux-boot-sync.
+# After a change run: sudo flux boot apply
+KERNEL = "vmlinuz-linux-surface"
+INITRD = "initramfs-linux-surface.img"
+CMDLINE = "quiet i915.enable_psr=0 pci=hpiosize=0 mem_sleep_default=s2idle"
+ENTRIES = "flux windows"

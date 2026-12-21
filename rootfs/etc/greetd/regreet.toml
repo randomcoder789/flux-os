@@ -1,0 +1,25 @@
+# ReGreet settings for Flux. See regreet.sample.toml from greetd-regreet.
+skip_selection = false
+
+[background]
+path = "/usr/share/flux/wallpapers/flux-default.png"
+fit = "Fill"
+
+[GTK]
+application_prefer_dark_theme = true
+cursor_theme_name = "Adwaita"
+font_name = "JetBrainsMono Nerd Font 13"
+icon_theme_name = "Adwaita"
+theme_name = "Adwaita"
+
+[commands]
+reboot = ["systemctl", "reboot"]
+poweroff = ["systemctl", "poweroff"]
+
+[appearance]
+greeting_msg = "Welcome to Flux"
+
+[widget.clock]
+format = "%a %d %b  %H:%M"
+resolution = "1s"
+timezone = "Australia/Perth"

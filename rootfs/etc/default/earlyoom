@@ -1,0 +1,4 @@
+# Flux earlyoom settings.
+# --avoid protects the compositor, shell, init, network and touch daemons.
+# --prefer picks Flux Browser / Chromium and terminals first when memory is low.
+EARLYOOM_ARGS="-r 60 -m 8,4 -s 10,5 --avoid '^(niri|quickshell|greeter|sway|systemd|systemd-journald|dbus-daemon|iwd|systemd-networkd|systemd-resolved|iptsd|earlyoom)$' --prefer '^(flux-browser|QtWebEngineProcess|Web Content|Isolated Web|firefox|chromium|foot)$'"

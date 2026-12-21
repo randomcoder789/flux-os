@@ -1,0 +1,94 @@
+[config]
+# Mandatory config section for matugen.
+#
+# TEMPLATE — this file is NOT read by matugen directly. matugen does NOT expand
+# `~` or environment variables in template input_path/output_path, so every
+# path below must be ABSOLUTE. The two placeholders are substituted into a real
+# config at ~/.config/rime-shell/matugen.toml:
+#   @SRCDIR@ -> the Rime Shell directory (/usr/share/rime-shell on Rime OS)
+#   @HOME@   -> your home directory
+# The substitution is done by install.sh at install time and by
+# WallpaperService.qml at runtime (both use the live $HOME / shell dir), which
+# is what keeps these paths portable across users and install locations.
+
+# -- Rime Shell QML colour contract -> ~/.cache/rime-shell/colors.json --------
+# ColorLoader.qml watches this file and reads:
+#   background, active, text, subtext, border, iconFont
+[templates.rime_shell]
+input_path = '@SRCDIR@/src/config/rime-shell-colors.json.example'
+output_path = '@HOME@/.cache/rime-shell/colors.json'
+
+# -- Hyprland window border -> ~/.config/hypr/rime/colors.lua -----------------
+# A Lua module, because Hyprland reads Lua and nothing else: rime-os
+# appearance.lua requires it when it exists, so the accent is the border from
+# the first frame of a login and survives `hyprctl reload`. The shell also
+# pushes it live with `hyprctl eval` (HyprlandBackend.setAccentBorder).
+# This used to write ~/.config/hypr/rime-shell-colors.conf, a hyprlang file
+# that no Rime config ever sourced: an orphan.
+[templates.hyprland_colors]
+input_path = '@SRCDIR@/src/config/hypr-colors.lua.template'
+output_path = '@HOME@/.config/hypr/rime/colors.lua'
+
+# -- hyprlock colours -> ~/.config/hypr/rime-shell-hyprlock-colors.conf -------
+# hyprlock.conf sources exactly this file, so the lock screen follows the same
+# palette. It used to be written back into the shell's own tree
+# (<srcdir>/src/config/colors.conf), which is read-only wherever the shell is
+# installed as part of the OS. No output of this file may point at @SRCDIR@.
+[templates.hyprlock_colors]
+input_path = '@SRCDIR@/src/config/colors.conf.template'
+output_path = '@HOME@/.config/hypr/rime-shell-hyprlock-colors.conf'
+
+# -- Terminal theme -> ~/.config/ghostty/themes/rime-os -----------------------
+# Ghostty is Rime's terminal; every user's config.ghostty says `theme = rime-os`
+# (rime-os's rime-terminal-migrate writes it, and seeds a fallback copy of this
+# theme marked "# rime-os fallback" until the first render replaces it).
+[templates.ghostty]
+input_path = '@SRCDIR@/src/config/ghostty-colors.template'
+output_path = '@HOME@/.config/ghostty/themes/rime-os'
+
+# -- Terminal greeting accent -> ~/.cache/rime-shell/accent-ansi --------------
+# The fastfetch greeting (/usr/share/rime/shell/greeting.sh) reads this file and
+# passes it to `fastfetch --color`, so the keys, the title and the box rule all
+# follow the wallpaper instead of the static chartreuse brand colour. Rendered
+# as a complete SGR parameter string (38;2;R;G;B) rather than a hex value,
+# because the greeting is POSIX sh and must not do hex arithmetic to use it.
+[templates.shell_accent]
+input_path = '@SRCDIR@/src/config/shell-accent.template'
+output_path = '@HOME@/.cache/rime-shell/accent-ansi'
+
+# -- starship prompt -> ~/.cache/rime-shell/starship.toml ----------------------
+# The prompt's accent follows the wallpaper instead of the static chartreuse the
+# per-edition seed used to bake in once. ~/.config/starship.toml is a symlink to
+# this output (rime-shell-firstrun), and starship re-reads its config for every
+# prompt, so an open terminal changes colour with the wallpaper.
+[templates.starship]
+input_path = '@SRCDIR@/src/config/starship.toml.template'
+output_path = '@HOME@/.cache/rime-shell/starship.toml'
+
+# -- labwc window chrome -> ~/.config/labwc/themerc-override ------------------
+# The labwc session themed from the same Material You source as
+# the shell, so one wallpaper change moves the QML surfaces, the Hyprland
+# borders and the labwc titlebars together instead of leaving the floating
+# session on a palette from three wallpapers ago.
+#
+# labwc reads themerc-override AFTER the theme's own themerc, so these win
+# without needing a bundled theme directory. Applying it needs
+# `labwc --reconfigure`, which WallpaperService issues when a labwc session is
+# actually running.
+[templates.labwc]
+input_path = '@SRCDIR@/src/config/labwc-themerc.template'
+output_path = '@HOME@/.config/labwc/themerc-override'
+
+# -- Rime logo, recoloured -> ~/.cache/rime/logo/ -----------------------------
+# The terminal greeting (/usr/share/rime/shell/greeting.sh) shows the Rime
+# symbol with its accent plane (plane 3) in the wallpaper's primary and the
+# other three planes in on_surface. This writes those four colours, for BOTH
+# schemes (a light terminal beside a dark shell still gets a readable mark);
+# the post_hook substitutes them into Rime OS's adaptive symbol and renders
+# rime-symbol-{dark,light}.png next to this file, each written under a
+# temporary name and renamed into place. rime-logo-render ships with Rime OS;
+# where it is not installed the hook does nothing.
+[templates.rime_logo]
+input_path = '@SRCDIR@/src/config/rime-logo-colors.template'
+output_path = '@HOME@/.cache/rime/logo/colors'
+post_hook = "[ -x /usr/libexec/rime-logo-render ] && /usr/libexec/rime-logo-render '@HOME@/.cache/rime/logo' || true"

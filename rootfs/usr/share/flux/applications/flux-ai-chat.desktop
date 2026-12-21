@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AI Chat
+GenericName=OpenRouter Chat
+Comment=Open OpenRouter chat in the current browser
+Exec=/usr/local/bin/flux-browser-ai
+Icon=internet-web-browser
+Terminal=false
+Categories=Network;Utility;
+Keywords=AI;OpenRouter;Chat;
+StartupNotify=true

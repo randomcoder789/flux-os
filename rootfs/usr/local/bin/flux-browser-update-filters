@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Download fresh EasyList and EasyPrivacy copies for Flux Browser.
+# The starter copies in /usr/share/flux/browser/filters stay as the fallback.
+set -euo pipefail
+
+DEST="${FLUX_FILTERS_DEST:-/var/lib/flux/browser/filters}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+command -v curl >/dev/null 2>&1 || { echo "flux-browser-update-filters: curl is missing" >&2; exit 1; }
+
+curl -fsSL --max-time 90 -o "$TMP/easylist.txt" "https://easylist.to/easylist/easylist.txt"
+curl -fsSL --max-time 90 -o "$TMP/easylistprivacy.txt" "https://easylist.to/easylist/easyprivacy.txt"
+
+for f in easylist.txt easylistprivacy.txt; do
+  [ -s "$TMP/$f" ] || { echo "flux-browser-update-filters: empty download: $f" >&2; exit 1; }
+  grep -q '\[Adblock' "$TMP/$f" || { echo "flux-browser-update-filters: not a filter list: $f" >&2; exit 1; }
+done
+
+mkdir -p "$DEST"
+for f in easylist.txt easylistprivacy.txt; do
+  install -m 0644 "$TMP/$f" "$DEST/.$f.new"
+  mv -f "$DEST/.$f.new" "$DEST/$f"
+done
+echo "Flux Browser filters updated in $DEST"

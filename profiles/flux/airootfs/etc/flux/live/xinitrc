@@ -1,0 +1,5 @@
+#!/bin/sh
+# X11 session for the Flux live installer. The installed system is Wayland.
+xset s off -dpms 2>/dev/null || true
+xsetroot -solid "#0b1014" 2>/dev/null || true
+exec openbox-session

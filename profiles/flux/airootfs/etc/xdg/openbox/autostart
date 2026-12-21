@@ -1,0 +1,11 @@
+# Flux live desktop: panel, Bluetooth pairing, on-screen keyboard, installer.
+tint2 &
+blueman-applet &
+/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 &
+onboard &
+
+# Give X and the applets a moment, then open Calamares. The log is kept for
+# the "Send log" button in the finished page.
+sleep 2
+# Calamares must run as root. The live user has passwordless sudo for this.
+sudo -E calamares -d >/tmp/flux-calamares.log 2>&1 &

@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# flux-snapshot — btrfs snapshot before updates, and one-command rollback.
+#
+#   flux-snapshot begin              snapshot / and keep a matching boot slot
+#   flux-snapshot list               list snapshots
+#   flux-snapshot rollback [name]    make Flux boot the last (or named) snapshot
+#
+# The installed root must be btrfs subvolume @ (Calamares does this by default),
+# with @snapshots mounted at /.snapshots. The rollback kernel and initramfs are
+# kept on the EFI partition because systemd-boot cannot read btrfs.
+set -euo pipefail
+
+FLUX_ETC="${FLUX_ETC:-/etc/flux}"
+ESP="${FLUX_ESP:-/boot/efi}"
+BOOT_DIR="${FLUX_BOOT_DIR:-/boot}"
+SNAP_ROOT="${FLUX_SNAPSHOT_ROOT:-/.snapshots}"
+ROOT_TARGET="${FLUX_ROOT_TARGET:-/}"
+KEEP="${FLUX_SNAPSHOT_KEEP:-3}"
+ROLLBACK_DIR="$ESP/EFI/flux/rollback"
+ENTRY_DIR="$ESP/loader/entries"
+
+info() { printf 'flux-snapshot: %s\n' "$*" >&2; }
+warn() { printf 'flux-snapshot: warning: %s\n' "$*" >&2; }
+die()  { printf 'flux-snapshot: error: %s\n' "$*" >&2; exit 1; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root: sudo flux rollback"
+
+cfg() {
+  local key="$1" file="$FLUX_ETC/boot.toml"
+  [ -r "$file" ] || return 0
+  awk -v k="$key" '
+    $0 ~ "^[[:space:]]*" k "[[:space:]]*=" {
+      sub("^[^=]*=[[:space:]]*", ""); gsub(/^"|"[[:space:]]*$/, ""); print; exit
+    }' "$file"
+}
+
+KERNEL="$(cfg KERNEL)"; KERNEL="${KERNEL:-vmlinuz-linux-surface}"
+INITRD="$(cfg INITRD)"; INITRD="${INITRD:-initramfs-linux-surface.img}"
+CMDLINE="$(cfg CMDLINE)"
+
+root_fstype() { findmnt -no FSTYPE --target "$ROOT_TARGET" 2>/dev/null || true; }
+root_uuid()   { findmnt -no UUID --target "$ROOT_TARGET" 2>/dev/null || true; }
+root_subvol() {
+  findmnt -no OPTIONS --target "$ROOT_TARGET" 2>/dev/null | tr ',' '\n' | sed -n 's/^subvol=\/*//p' | head -1
+}
+
+need_btrfs_subvol() {
+  [ "$(root_fstype)" = "btrfs" ] || die "rollback needs a btrfs root. Root is '$(root_fstype || echo unknown)'. Flux's default is btrfs. Update with pacman -Syu instead, or reinstall with btrfs to get rollback."
+  local sub; sub="$(root_subvol)"
+  [ -n "$sub" ] || die "rollback needs root on a btrfs subvolume (for example @). Root is the top-level subvolume."
+  [ -d "$SNAP_ROOT" ] || die "$SNAP_ROOT is missing. The installer creates it as subvolume @snapshots."
+  mountpoint -q "$SNAP_ROOT" || die "$SNAP_ROOT is not a separate btrfs mount. Reinstall with btrfs, or add the @snapshots mount."
+  [ -d "$ESP/EFI" ] || die "EFI partition is not mounted at $ESP"
+}
+
+# Rewrite the root mount line in a snapshot's fstab so it boots from that
+# snapshot's subvolume instead of the live @ subvolume.
+fix_snapshot_fstab() {
+  local snapdir="$1" subvol_path="$2" fstab="$1/etc/fstab" tmp
+  [ -f "$fstab" ] || { warn "snapshot has no /etc/fstab; leaving it unchanged"; return 0; }
+  tmp="$(mktemp "$snapdir/.fstab.XXXXXX")"
+  awk -v snap="subvol=$subvol_path" '
+    BEGIN { OFS=" " }
+    $2 == "/" {
+      n=split($4, a, ","); out=""
+      for (i=1; i<=n; i++) {
+        if (a[i] ~ /^subvol=/) a[i]=snap
+        out=out (i>1 ? "," : "") a[i]
+      }
+      $4=out
+    }
+    { print }
+  ' "$fstab" > "$tmp"
+  mv -f "$tmp" "$fstab"
+  chmod 644 "$fstab"
+}
+
+write_rollback_entry() {
+  local name="$1" subvol_path="$2" uuid="$3"
+  mkdir -p "$ROLLBACK_DIR" "$ENTRY_DIR"
+  cat > "$ROLLBACK_DIR/snapshot" <<EOF
+NAME=$name
+SUBVOL=$subvol_path
+UUID=$uuid
+KERNEL=$KERNEL
+INITRD=$INITRD
+EOF
+  cat > "$ENTRY_DIR/flux-rollback.conf" <<EOF
+title   Flux OS (rollback)
+linux   /EFI/flux/rollback/$KERNEL
+initrd  /EFI/flux/rollback/$INITRD
+options root=UUID=$uuid rw rootflags=subvol=$subvol_path $CMDLINE
+EOF
+}
+
+rollback_meta() {
+  local key="$1" file="$ROLLBACK_DIR/snapshot"
+  [ -r "$file" ] || return 0
+  awk -F= -v k="$key" '$1==k {sub(/^[^=]*=/,""); print; exit}' "$file"
+}
+
+cmd_begin() {
+  need_btrfs_subvol
+  local kernel_path="$BOOT_DIR/$KERNEL" initrd_path="$BOOT_DIR/$INITRD"
+  [ -r "$kernel_path" ] || die "kernel not found: $kernel_path. Run mkinitcpio -P or reinstall linux-surface."
+  [ -r "$initrd_path" ] || die "initramfs not found: $initrd_path. Run mkinitcpio -P."
+
+  local uuid; uuid="$(root_uuid)"
+  [ -n "$uuid" ] || die "cannot read the root filesystem UUID"
+
+  # Free-space check before touching anything on the ESP.
+  local avail_kb need_kb
+  avail_kb="$(df -Pk "$ESP" | awk 'NR==2 {print $4}')"
+  need_kb="$(du -k "$kernel_path" "$initrd_path" | awk '{s+=$1} END {print s + 16384}')"
+  if [ "$avail_kb" -lt "$need_kb" ]; then
+    die "not enough free space on the EFI partition for a rollback boot slot: ${avail_kb} KiB free, need about ${need_kb} KiB. Nothing was changed."
+  fi
+
+  local name subvol_path snapdir
+  name="$(date -u +%Y%m%d-%H%M%S)"
+  # Never collide if two snapshots run in the same second.
+  while [ -e "$SNAP_ROOT/$name" ]; do name="${name}-1"; done
+  subvol_path="@snapshots/$name"
+  snapdir="$SNAP_ROOT/$name"
+
+  info "creating btrfs snapshot @snapshots/$name"
+  btrfs subvolume snapshot "$ROOT_TARGET" "$snapdir" >/dev/null
+  fix_snapshot_fstab "$snapdir" "$subvol_path"
+
+  info "saving the matching kernel and initramfs to the EFI partition"
+  mkdir -p "$ROLLBACK_DIR"
+  install -m 0644 "$kernel_path" "$ROLLBACK_DIR/$KERNEL"
+  install -m 0644 "$initrd_path" "$ROLLBACK_DIR/$INITRD"
+  write_rollback_entry "$name" "$subvol_path" "$uuid"
+  printf '%s\n' "$name"
+
+  # Keep only the newest snapshots. The rollback slot is always the newest.
+  local old
+  while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    [ "$old" = "$name" ] && continue
+    info "removing old snapshot @snapshots/$old"
+    btrfs subvolume delete "$SNAP_ROOT/$old" >/dev/null 2>&1 || warn "could not remove old snapshot $old"
+  done < <(find "$SNAP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | tail -n +"$((KEEP + 1))")
+}
+
+cmd_list() {
+  define_snapshots
+  local name
+  printf '%-22s %-10s %s\n' "SNAPSHOT" "ROLLBACK" "PATH"
+  if [ "${#SNAPSHOTS[@]}" -eq 0 ]; then
+    printf '(no snapshots yet; flux update and flux install-group take one first)\n'
+    return 0
+  fi
+  local meta; meta="$(rollback_meta NAME)"
+  for name in "${SNAPSHOTS[@]}"; do
+    printf '%-22s %-10s %s\n' "$name" "$([ "$name" = "$meta" ] && echo yes || echo no)" "$SNAP_ROOT/$name"
+  done
+}
+
+SNAPSHOTS=()
+define_snapshots() {
+  SNAPSHOTS=()
+  [ -d "$SNAP_ROOT" ] || return 0
+  mapfile -t SNAPSHOTS < <(find "$SNAP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r)
+}
+
+cmd_rollback() {
+  need_btrfs_subvol
+  local name="${1:-}"
+  if [ -n "$name" ] && [ "$name" = "--list" ]; then cmd_list; return 0; fi
+  if [ -z "$name" ]; then
+    name="$(rollback_meta NAME)"
+    [ -n "$name" ] || name="$(find "$SNAP_ROOT" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | head -1)"
+  fi
+  [ -n "$name" ] || die "no snapshot found. flux update takes a snapshot before it changes packages."
+  local snapdir="$SNAP_ROOT/$name"
+  [ -d "$snapdir" ] || die "snapshot not found: $snapdir"
+  [ -r "$ROLLBACK_DIR/$KERNEL" ] && [ -r "$ROLLBACK_DIR/$INITRD" ] || die "rollback kernel/initramfs missing from $ROLLBACK_DIR. It is saved by flux update before the update."
+  [ -d "$ESP/EFI" ] || die "EFI partition is not mounted at $ESP"
+
+  local meta_uuid uuid
+  meta_uuid="$(rollback_meta UUID)"
+  uuid="$(root_uuid)"
+  [ -n "$uuid" ] || uuid="$meta_uuid"
+  [ -n "$uuid" ] || die "cannot read the root filesystem UUID"
+
+  local subvol_path="@snapshots/$name"
+  # Keep the snapshot's fstab pointed at its own subvolume after a previous rollback.
+  fix_snapshot_fstab "$snapdir" "$subvol_path"
+
+  cat > "$ENTRY_DIR/flux.conf" <<EOF
+title   Flux OS
+linux   /EFI/flux/rollback/$KERNEL
+initrd  /EFI/flux/rollback/$INITRD
+options root=UUID=$uuid rw rootflags=subvol=$subvol_path $CMDLINE
+EOF
+  # Make Flux the default entry in case the menu was set to Windows.
+  local conf="$ESP/loader/loader.conf" tmp
+  tmp="$(mktemp "$ESP/loader/.loader.conf.XXXXXX")"
+  awk '
+    BEGIN { done=0 }
+    $1=="default" { print "default flux.conf"; done=1; next }
+    { print }
+    END { if (!done) print "default flux.conf" }
+  ' "$conf" > "$tmp" 2>/dev/null || printf 'default flux.conf\ntimeout 3\nconsole-mode keep\neditor no\n' > "$tmp"
+  mv -f "$tmp" "$conf"
+
+  info "rollback ready: Flux will boot the snapshot from $name on the next start"
+  info "reboot now to use it: sudo reboot"
+  info "your files in /home stay as they are; only the system root goes back"
+}
+
+case "${1:-begin}" in
+  begin|snapshot) cmd_begin ;;
+  list|--list)    cmd_list ;;
+  rollback)       shift || true; cmd_rollback "${1:-}" ;;
+  *) printf 'usage: flux-snapshot [begin|list|rollback [snapshot-name]]\n' >&2; exit 2 ;;
+esac

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# flux-terminal — open foot with a Flux-friendly login shell environment.
+# The PTY bridge keeps a private output-only tail so the AI panel can read
+# terminal context. Typed input is never recorded.
+set -euo pipefail
+if [ -x /usr/bin/flux-ai-term-bridge ] && [ $# -eq 0 ]; then
+  exec /usr/bin/foot /usr/bin/flux-ai-term-bridge
+fi
+exec /usr/bin/foot "$@"

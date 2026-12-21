@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# flux-red-keylogger — keylogger test for a keyboard Matt owns.
+# Off by default. Each test needs a fresh on switch in Flux Red.
+# Auto-stops after 10 minutes, stops on session lock, never uploads anything.
+set -euo pipefail
+
+case "${1:-}" in
+  list)
+    awk '
+      BEGIN { RS=""; FS="\n" }
+      {
+        name=""; handlers=""; ev=""
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^N: Name=/) { name=$i; sub(/^N: Name="/, "", name); sub(/"$/, "", name) }
+          if ($i ~ /^H: Handlers=/) { handlers=$i }
+          if ($i ~ /^B: EV=/) { ev=$i }
+        }
+        if (handlers ~ /(^| )kbd( |$)/ && handlers ~ /event[0-9]+/ && ev ~ /1( |$)/) {
+          evname=handlers; sub(/.*(event[0-9]+).*/, "\\1", evname)
+          print "/dev/input/" evname "  " name
+        }
+      }' /proc/bus/input/devices 2>/dev/null || true
+    ;;
+  start)
+    [ "$(id -u)" -eq 0 ] || { echo "flux-red-keylogger: admin approval is required" >&2; exit 1; }
+    dev="${2:?usage: flux-red-keylogger start <eventN>}"
+    case "$dev" in event[0-9]*) ;; *) echo "flux-red-keylogger: bad device name" >&2; exit 2 ;; esac
+    node="/dev/input/$dev"
+    [ -r "$node" ] || { echo "flux-red-keylogger: cannot read $node" >&2; exit 1; }
+    command -v evtest >/dev/null 2>&1 || { echo "flux-red-keylogger: evtest is missing" >&2; exit 1; }
+    if [ -n "${XDG_SESSION_ID:-}" ] && command -v loginctl >/dev/null 2>&1; then
+      if [ "$(loginctl show-session "$XDG_SESSION_ID" -p LockedHint --value 2>/dev/null || echo no)" = "yes" ]; then
+        echo "flux-red-keylogger: the session is locked; capture refused" >&2
+        exit 1
+      fi
+    fi
+    echo "KEYLOGGER TEST ON: $node. Owned keyboard only. 10 minute limit. Stop ends it at once."
+    timeout 600 evtest --grab "$node" 2>&1 | awk '
+      /type 1 \(EV_KEY\)/ && /value 1/ {
+        line=$0
+        sub(/^Event: /, "", line)
+        print strftime("%Y-%m-%dT%H:%M:%S ") line
+        fflush()
+      }' &
+    mon=$!
+    (
+      while kill -0 "$mon" 2>/dev/null; do
+        if [ -n "${XDG_SESSION_ID:-}" ] && command -v loginctl >/dev/null 2>&1; then
+          if [ "$(loginctl show-session "$XDG_SESSION_ID" -p LockedHint --value 2>/dev/null || echo no)" = "yes" ]; then
+            echo "session locked: keylogger stopped" >&2
+            pkill -TERM -x evtest 2>/dev/null || true
+            break
+          fi
+        fi
+        sleep 2
+      done
+    ) &
+    watcher=$!
+    wait "$mon" || true
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+    echo "KEYLOGGER TEST OFF"
+    ;;
+  *)
+    echo "usage: flux-red-keylogger list | start <eventN>" >&2
+    exit 2
+    ;;
+esac

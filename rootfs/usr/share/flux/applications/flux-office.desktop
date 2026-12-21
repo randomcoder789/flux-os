@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Office
+GenericName=Documents, Spreadsheets and Presentations
+Comment=One office app for Word, Excel and PowerPoint files (.docx, .xlsx, .pptx)
+Exec=/usr/local/bin/flux-office-sandbox %U
+Icon=x-office-document
+Terminal=false
+Categories=Office;WordProcessor;Spreadsheet;Presentation;
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.openxmlformats-officedocument.presentationml.presentation;
+Keywords=Office;Word;Excel;PowerPoint;Writer;Calc;Impress;docx;xlsx;pptx;
+StartupNotify=true
+StartupWMClass=flux-office

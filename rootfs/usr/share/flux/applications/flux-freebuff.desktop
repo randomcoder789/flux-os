@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Freebuff
+GenericName=AI Coding Agent
+Comment=Open the Freebuff coding agent in ~/Projects
+Exec=/usr/local/bin/flux-ai-freebuff
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;Utility;
+Keywords=AI;Freebuff;Coding;
+StartupNotify=true

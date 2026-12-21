@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# flux-autostart — started once by niri. Starts desktop helpers, then runs
+# the Flux shell (patched Rime Shell) in the foreground so its lifetime is
+# tied to the niri session. niri exports WAYLAND_DISPLAY before this runs.
+set -euo pipefail
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=niri
+export XDG_SESSION_DESKTOP=flux
+export QT_QPA_PLATFORM=wayland
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export MOZ_ENABLE_WAYLAND=1
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export PATH="$HOME/.local/bin:$PATH"
+export FLUX_SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+
+# The OpenRouter key lives in the system keyring, not in the environment.
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}"
+mkdir -p "$STATE_DIR"
+
+# Auto lock: lock after 10 minutes idle, and before suspend or lid close.
+if command -v swayidle >/dev/null 2>&1 && ! pgrep -u "$USER" -x swayidle >/dev/null 2>&1; then
+  swayidle -w timeout 600 'loginctl lock-session' before-sleep 'loginctl lock-session' >/dev/null 2>&1 &
+fi
+
+if command -v awww-daemon >/dev/null 2>&1 && ! pgrep -u "$USER" -x awww-daemon >/dev/null 2>&1; then
+  awww-daemon >/dev/null 2>&1 &
+fi
+if command -v cliphist >/dev/null 2>&1 && command -v wl-paste >/dev/null 2>&1; then
+  (wl-paste --type text --watch cliphist store >/dev/null 2>&1 &)
+  (wl-paste --type image --watch cliphist store >/dev/null 2>&1 &)
+fi
+if [ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]; then
+  /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 &
+fi
+# OneDrive starts after login once flux onedrive setup has run, unless paused.
+# The sign-in token stays in the user's own ~/.config/onedrive.
+if [ -r "$HOME/.config/onedrive/config" ] && [ ! -e "$HOME/.config/flux/onedrive-paused" ] \
+    && command -v onedrive >/dev/null 2>&1; then
+  systemctl --user start onedrive.service >/dev/null 2>&1 || true
+fi
+# Auto-rotate the Surface screen when iio-sensor-proxy is present. The
+# accelerometer service is started on demand by its D-Bus activation.
+if command -v monitor-sensor >/dev/null 2>&1 && [ -x /usr/local/bin/flux-rotate ]; then
+  /usr/local/bin/flux-rotate daemon >/dev/null 2>&1 &
+fi
+
+if ! command -v quickshell >/dev/null 2>&1; then
+  printf 'flux-autostart: quickshell is missing; the shell cannot start\n' >"$STATE_DIR/flux-shell.log"
+  exit 1
+fi
+
+exec quickshell -c "$FLUX_SHELL_DIR" >>"$STATE_DIR/flux-shell.log" 2>&1

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Wi-Fi
+Comment=Choose a Wi-Fi network (iwd)
+Exec=/usr/local/bin/flux-wifi-menu
+Icon=network-wireless
+Terminal=false
+Categories=Network;
+StartupNotify=true

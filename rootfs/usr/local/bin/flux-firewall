@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# flux-firewall — small front end for the default deny-incoming nftables rules.
+set -euo pipefail
+
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "flux-firewall: admin approval is required" >&2; exit 1; }; }
+
+case "${1:-status}" in
+  status)
+    if systemctl is-active --quiet flux-firewall.service 2>/dev/null; then
+      echo "Firewall: on (deny incoming, allow outgoing)"
+    else
+      echo "Firewall: off (incoming connections are allowed)"
+    fi
+    if command -v ss >/dev/null 2>&1; then
+      local_ports="$(ss -tulnH 2>/dev/null | awk '{print $5}' | grep -vE '^(127\.|\[::1\]|\[::ffff:127\.)' || true)"
+      if [ -n "$local_ports" ]; then
+        echo "Listening on non-loopback addresses:"
+        printf '%s\n' "$local_ports" | sed 's/^/  /'
+      else
+        echo "Listening ports: none on non-loopback addresses"
+      fi
+    fi
+    ;;
+  on)
+    need_root
+    command -v nft >/dev/null 2>&1 || { echo "flux-firewall: nft is missing" >&2; exit 1; }
+    nft -c -f /etc/nftables.conf
+    systemctl enable flux-firewall.service >/dev/null 2>&1 || true
+    systemctl restart flux-firewall.service
+    echo "Firewall is on."
+    ;;
+  off)
+    need_root
+    systemctl disable --now flux-firewall.service >/dev/null 2>&1 || true
+    nft flush ruleset 2>/dev/null || true
+    echo "Firewall is off."
+    ;;
+  *)
+    echo "usage: flux-firewall status|on|off" >&2
+    exit 2
+    ;;
+esac

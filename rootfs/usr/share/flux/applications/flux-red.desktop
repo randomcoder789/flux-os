@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Red
+GenericName=Security Testing Console
+Comment=Authorised white-hat testing console with sandboxed tools, reports and a practice lab
+Exec=/usr/bin/flux-red
+Icon=security-high
+Terminal=false
+Categories=Network;Security;Development;
+Keywords=Red;security;nmap;test;lab;report;
+StartupNotify=true
+StartupWMClass=flux-red

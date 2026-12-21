@@ -1,0 +1,30 @@
+---
+componentName: flux
+
+strings:
+  productName: Flux OS
+  shortProductName: Flux
+  version: 0.1.0
+  shortVersion: 0.1
+  versionedName: Flux OS 0.1
+  shortVersionedName: Flux 0.1
+  bootloaderEntryName: Flux OS
+  productUrl: "https://github.com/"
+  supportUrl: "https://github.com/"
+  knownIssuesUrl: "https://github.com/"
+  releaseNotesUrl: "https://github.com/"
+
+images:
+  logo: "logo.png"
+  welcome: "welcome.png"
+
+style:
+  sidebarBackground: "#0b1014"
+  sidebarText: "#e6edf3"
+  sidebarTextSelect: "#7cc7b2"
+  sidebarTextSelectBackground: "#173029"
+  sidebarTextHighlight: "#7cc7b2"
+  sidebarTextHighlightBackground: "#173029"
+
+window:
+  sidebar: true

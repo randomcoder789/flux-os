@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# flux-red-priv — small polkit helper for tools that need raw sockets or devices.
+# Only allowlisted Flux Red tools are accepted. No shell is opened.
+set -euo pipefail
+
+[ "$(id -u)" -eq 0 ] || { echo "flux-red-priv: admin approval is required" >&2; exit 1; }
+[ $# -ge 1 ] || { echo "flux-red-priv: missing tool" >&2; exit 2; }
+
+name="$(basename "$1")"
+case "$name" in
+  tcpdump|bettercap|Responder.py|hydra|flux-red-keylogger|wifite|aircrack-ng) ;;
+  *) echo "flux-red-priv: '$name' is not an allowed privileged tool" >&2; exit 1 ;;
+esac
+shift
+
+restore_wifi() {
+  command -v iwctl >/dev/null 2>&1 || return 0
+  local ssid
+  ssid="$(iwctl known-networks list 2>/dev/null | awk 'NF && $0 !~ /Known networks/ && $0 !~ /^-/ {print $1; exit}')" || true
+  if [ -n "${ssid:-}" ]; then
+    iwctl station wlan0 connect "$ssid" >/dev/null 2>&1 || true
+  fi
+}
+
+if [ "$name" = "wifite" ]; then
+  trap restore_wifi EXIT
+fi
+
+exec "$name" "$@"

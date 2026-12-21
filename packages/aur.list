@@ -1,0 +1,22 @@
+# Packages built once by tools/build-aur.sh inside the build container.
+# They are served to pacstrap/mkarchiso from a signed local repository.
+calamares
+wvkbd
+libwacom-surface
+onedrive-abraunegg
+# Flux Browser, Flux Office, Flux Files, Flux AI and Flux Red are local source
+# in browser/, office/, files/, ai/ and red/.
+flux-browser
+flux-office
+flux-files
+flux-ai
+flux-red
+# Tool packages that exist only on the AUR (preinstalled in the image).
+ffuf
+subfinder
+responder
+hash-identifier
+crunch
+theharvester-git
+python-dnsrecon
+cewl-git

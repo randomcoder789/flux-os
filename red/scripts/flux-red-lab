@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# flux-red-lab — three small weak targets in rootless Podman, loopback only.
+# Needs internet once to pull Alpine/Python base images. Nothing reaches the LAN.
+set -euo pipefail
+
+ROOT="/usr/share/flux/red/lab"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/flux/red"
+mkdir -p "$STATE_DIR"
+NET="flux-lab"
+
+need_podman() { command -v podman >/dev/null 2>&1 || { echo "flux-red-lab: podman is missing. Install the hacking group: sudo flux install-group hacking"; exit 1; }; }
+
+ensure_net() {
+  if ! podman network inspect "$NET" >/dev/null 2>&1; then
+    podman network create --internal "$NET" >/dev/null
+  fi
+}
+
+build_one() {
+  local name="$1"
+  if ! podman image exists "localhost/flux-lab-$name:latest" >/dev/null 2>&1; then
+    echo "Building lab target $name (first time only)..."
+    podman build -t "localhost/flux-lab-$name:latest" -f "$ROOT/$name/Containerfile" "$ROOT/$name"
+  fi
+}
+
+run_one() {
+  local name="$1" publish="$2"
+  podman rm -f "flux-lab-$name" >/dev/null 2>&1 || true
+  podman run -d --name "flux-lab-$name" --network "$NET" -p "127.0.0.1:$publish" \
+    --memory 256m --cpus 0.5 --cap-drop ALL --security-opt no-new-privileges \
+    "localhost/flux-lab-$name:latest" >/dev/null
+}
+
+case "${1:-guide}" in
+  up)
+    need_podman
+    ensure_net
+    build_one web
+    build_one ssh
+    build_one api
+    run_one web 18080:8080
+    run_one ssh 12222:2222
+    run_one api 18081:8081
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$STATE_DIR/lab-up"
+    echo "Practice lab is up on loopback only:"
+    echo "  Web  http://127.0.0.1:18080  (login: lab / lab, intentionally weak)"
+    echo "  SSH  127.0.0.1 port 12222    (user lab, password lab)"
+    echo "  API  http://127.0.0.1:18081  (weak token: lab-token)"
+    echo "Stop with: flux-red-lab down"
+    ;;
+  down)
+    need_podman
+    for n in web ssh api; do podman rm -f "flux-lab-$n" >/dev/null 2>&1 || true; done
+    podman network rm "$NET" >/dev/null 2>&1 || true
+    rm -f "$STATE_DIR/lab-up"
+    echo "Practice lab is down."
+    ;;
+  status)
+    need_podman
+    for n in web ssh api; do
+      if podman container exists "flux-lab-$n" >/dev/null 2>&1; then echo "flux-lab-$n: present"; else echo "flux-lab-$n: absent"; fi
+    done
+    ;;
+  guide)
+    sed -n '1,200p' "$ROOT/GUIDE.txt"
+    ;;
+  *)
+    echo "usage: flux-red-lab up|down|status|guide" >&2
+    exit 2
+    ;;
+esac

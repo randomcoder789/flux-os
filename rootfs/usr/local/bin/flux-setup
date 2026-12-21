@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# flux-setup — plain first-run setup. Safe to run again at any time.
+set -euo pipefail
+
+FLUX="${FLUX_BIN:-/usr/local/bin/flux}"
+DONE="${XDG_CONFIG_HOME:-$HOME/.config}/flux/setup-done"
+
+say() { printf '\n== %s ==\n' "$*"; }
+pause() { printf '\nPress Enter to continue...'; IFS= read -r _; }
+
+say "Welcome to Flux"
+cat <<'EOF'
+This short setup covers Wi-Fi, AI, and optional tools. Nothing is required now.
+Press Enter to keep the current choice. Run `flux setup` again later to change it.
+EOF
+pause
+
+say "1. Wi-Fi"
+if command -v flux-wifi >/dev/null 2>&1; then
+  flux-wifi status | sed 's/^/  /' || true
+  printf '\nJoin a Wi-Fi network now? [y/N] '
+  IFS= read -r ans
+  case "$ans" in
+    y|Y)
+      printf 'Networks:\n'
+      flux-wifi list scan | awk -F: '{ ssid=$2; gsub(/\\:/, ":", ssid); printf "  %s  signal %s%%  %s\n", ssid, $3, $4 }' || true
+      printf 'Wi-Fi name (SSID): '
+      IFS= read -r ssid
+      if [ -n "$ssid" ]; then
+        if flux-wifi connect "$ssid" </dev/null >/dev/null 2>&1; then
+          printf 'Joined %s.\n' "$ssid"
+        else
+          printf 'Password (hidden): '
+          IFS= read -r -s pw; printf '\n'
+          if [ -n "$pw" ]; then
+            flux-wifi connect "$ssid" "$pw" || printf 'Could not join. Check the name and password.\n'
+          else
+            printf 'Could not join. Check the name.\n'
+          fi
+        fi
+      fi ;;
+  esac
+else
+  echo "flux-wifi is not available."
+fi
+
+say "2. OpenRouter (AI chat)"
+cat <<'EOF'
+The key is stored in the encrypted system keyring (never in a plain file).
+Get a key from https://openrouter.ai/keys. You can skip this and run `flux ai setup` later.
+EOF
+"$FLUX" ai status | sed 's/^/  /'
+printf '\nSet or replace the OpenRouter key now? [y/N] '
+IFS= read -r ans
+case "$ans" in y|Y) "$FLUX" ai setup ;; esac
+
+say "3. Freebuff (AI coding agent)"
+printf 'Install Freebuff and sign in now? It uses npm and needs internet. [y/N] '
+IFS= read -r ans
+case "$ans" in
+  y|Y)
+    "$FLUX" ai freebuff || printf 'Freebuff setup did not finish. Run `flux ai freebuff` later.\n'
+    ;;
+esac
+
+say "4. Optional tool groups"
+cat <<'EOF'
+None of these are installed by default. Pick only what you need.
+  coding       Write code: git, Neovim, compilers, Python, build tools
+  engineering  Design and build: KiCad, FreeCAD, OpenSCAD, Arduino CLI, slicer
+  schoolwork   Study and print: PDF reader, notes, maths, printer. Flux Office is built in.
+  hacking      Practice lab (Podman) and Ghidra. Flux Red and its testing tools are already installed.
+EOF
+# Flux Office is in the base image; make sure this user opens Office files with it.
+if command -v xdg-mime >/dev/null 2>&1; then
+  for mime in \
+    application/vnd.openxmlformats-officedocument.wordprocessingml.document \
+    application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
+    application/vnd.openxmlformats-officedocument.presentationml.presentation; do
+    xdg-mime default flux-office.desktop "$mime" >/dev/null 2>&1 || true
+  done
+fi
+
+# Touch-friendly checklist when a desktop is available; plain questions otherwise.
+if command -v zenity >/dev/null 2>&1 && [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+  picks="$(zenity --list --checklist \
+    --title="Flux Setup - Optional tools" \
+    --text="Tap each group you want. Then press Install.\nNothing is selected by default." \
+    --column="Install" --column="Group" --column="What it gives you" \
+    FALSE coding "Write code: git, Neovim, compilers, Python, build tools" \
+    FALSE engineering "Design and build: KiCad, FreeCAD, OpenSCAD, Arduino CLI, slicer" \
+    FALSE schoolwork "Study and print: PDF, notes, maths, printer (Flux Office is built in)" \
+    FALSE hacking "Optional lab extras: Podman targets and Ghidra (testing tools and Flux Red are preinstalled)" \
+    --separate-output --height=360 --width=720 2>/dev/null || true)"
+  if [ -n "$picks" ]; then
+    while IFS= read -r g; do
+      [ -n "$g" ] || continue
+      say "Installing $g"
+      sudo "$FLUX" install-group "$g" || printf 'Could not install %s. Run: sudo flux install-group %s\n' "$g" "$g"
+    done <<< "$picks"
+    if echo "$picks" | grep -q '^hacking$'; then
+      printf '\nSecurity tools are only for systems you own or have written permission to test.\n'
+      pause
+    fi
+  else
+    echo "No groups selected."
+  fi
+else
+  printf '\nInstall any groups now? [y/N] '
+  IFS= read -r ans
+  case "$ans" in
+    y|Y)
+      for g in coding engineering schoolwork hacking; do
+        printf 'Install %-12s? [y/N] ' "$g"
+        IFS= read -r ga
+        case "$ga" in y|Y) sudo "$FLUX" install-group "$g" ;; esac
+      done ;;
+  esac
+fi
+
+say "Done"
+mkdir -p "$(dirname "$DONE")"
+date --iso-8601=seconds > "$DONE"
+cat <<'EOF'
+Useful commands:
+  flux security         quick security audit
+  flux red              Flux Red security testing console
+  flux files            Flux Files
+  flux settings         firewall, vault, updates and AI control
+  flux doctor           health check
+  flux browser set ...  change browser
+  flux groups           list optional groups
+  flux boot list        boot entries
+  flux help             all commands
+
+Tap the centre notch to open the dashboard.
+Swipe up from the bottom centre, or run `flux keyboard`, for the on-screen keyboard.
+Press Super+A, or tap AI Start, to open OpenRouter chat and Freebuff together.
+Press Super+Shift+A for the Flux AI panel. Press Super+Shift+X to stop AI control at once.
+Tap Flux Office (or run `flux office`) for Word, Excel and PowerPoint files.
+Run `flux onedrive setup` to sync your OneDrive folder. Run `flux perf` to check memory and boot time.
+Run `flux browser current` to see the browser.
+Run `sudo flux install-printer` if you need to print without the schoolwork group.
+Run `flux rotate lock` to stop auto-rotation. Run `flux rollback` if an update breaks something.
+EOF
+pause

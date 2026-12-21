@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# flux-red-sandbox — run one Flux Red tool in a bubblewrap sandbox.
+# Usage: flux-red-sandbox <nonet|net|gui> <tool> [args...]
+# Files the tool may read/write live under ~/.local/share/flux/red/files.
+# System wordlists under /usr/share are read-only. $HOME is hidden otherwise.
+set -euo pipefail
+
+mode="${1:-nonet}"
+[ $# -ge 2 ] || { echo "usage: flux-red-sandbox <nonet|net|gui> <tool> [args...]" >&2; exit 2; }
+shift
+tool="$1"; shift
+
+red_dir="${XDG_DATA_HOME:-$HOME/.local/share}/flux/red"
+mkdir -p "$red_dir/files" "$red_dir/home"
+export FLUX_RED_FILES="$red_dir/files"
+
+if [ "$mode" = "gui" ] || ! command -v bwrap >/dev/null 2>&1; then
+  exec "$tool" "$@"
+fi
+
+net_args=(--unshare-net)
+[ "$mode" = "net" ] && net_args=(--share-net)
+
+exec bwrap \
+  --unshare-all "${net_args[@]}" \
+  --die-with-parent --new-session \
+  --ro-bind / / \
+  --tmpfs /home \
+  --tmpfs /tmp \
+  --proc /proc \
+  --dev /dev \
+  --bind "$red_dir" "$red_dir" \
+  --setenv HOME "$red_dir/home" \
+  --setenv FLUX_RED_FILES "$red_dir/files" \
+  --chdir "$red_dir/files" \
+  -- "$tool" "$@"

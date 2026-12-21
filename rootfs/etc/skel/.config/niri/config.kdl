@@ -1,0 +1,93 @@
+// Flux niri configuration for the Surface Pro 9 (1280x1920 logical at 1.5 scale).
+// After editing, niri reloads this file automatically.
+
+input {
+    touchpad {
+        tap
+        natural-scroll
+        dwt
+    }
+    mouse {
+        natural-scroll
+    }
+    keyboard {
+        xkb {
+            layout "us"
+        }
+    }
+}
+
+// The Surface panel. Other outputs keep niri defaults.
+output "eDP-1" {
+    scale 1.5
+}
+
+layout {
+    gaps 8
+    center-focused-column "never"
+    focus-ring {
+        width 2
+        active-color "#7cc7b2"
+        inactive-color "#2a3036"
+    }
+    border {
+        width 2
+        active-color "#7cc7b2"
+        inactive-color "#20252b"
+    }
+}
+
+hotkey-overlay {
+    skip-at-startup
+}
+
+screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
+
+// Desktop helpers and the Flux shell (patched Rime Shell).
+spawn-at-startup "/usr/local/bin/flux-autostart"
+
+// First login opens flux setup once. It is safe to close and run again.
+spawn-at-startup "/usr/local/bin/flux-firstlogin"
+
+// Alt+Tab is handled by niri; Rime Shell covers the rest.
+binds {
+    Mod+Return repeat=false { spawn "foot"; }
+    Mod+Q repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-launcher" "toggle"; }
+    // Super+A: one hotkey opens OpenRouter chat and Freebuff together.
+    Mod+A repeat=false { spawn "/usr/local/bin/flux-ai-start"; }
+    // Super+Shift+A: open or close the Flux AI side panel.
+    Mod+Shift+A repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "ai-panel" "toggle"; }
+    // Super+Shift+X: emergency stop for AI control and screen reading.
+    Mod+Shift+X repeat=false { spawn "/usr/local/bin/flux-ai-panic"; }
+    // Super+Shift+R: lock or unlock auto-rotation.
+    Mod+Shift+R repeat=false { spawn "/usr/local/bin/flux-rotate" "toggle"; }
+    Mod+D repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-home" "toggle"; }
+    Mod+N repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "notification-toggle" "toggle"; }
+    Mod+Alt+W repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "wifi-toggle" "toggle"; }
+    Mod+Alt+B repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "bluetooth-toggle" "toggle"; }
+    Mod+Shift+Escape repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "PowerMenu-toggle" "toggle"; }
+    Mod+K repeat=false { spawn "/usr/local/bin/flux-keyboard" "toggle"; }
+    Mod+L repeat=false { spawn "loginctl" "lock-session"; }
+    Mod+Shift+S repeat=false { spawn "sh" "-c" "mkdir -p ~/Pictures/Screenshots && grim -g \"$(slurp)\" \"$HOME/Pictures/Screenshots/Screenshot $(date +%Y-%m-%d-%H-%M-%S).png\""; }
+
+    XF86AudioRaiseVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+"; }
+    XF86AudioLowerVolume allow-when-locked=true { spawn "sh" "-c" "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"; }
+    XF86AudioMute allow-when-locked=true { spawn "sh" "-c" "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"; }
+    XF86MonBrightnessUp allow-when-locked=true { spawn "brightnessctl" "set" "5%+"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "brightnessctl" "set" "5%-"; }
+
+    Mod+WheelScrollDown { focus-column-right; }
+    Mod+WheelScrollUp { focus-column-left; }
+    Mod+Comma { consume-window-into-column; }
+    Mod+Period { expel-window-from-column; }
+    Mod+F { maximize-column; }
+    Mod+Shift+F { fullscreen-window; }
+    Mod+1 { focus-workspace 1; }
+    Mod+2 { focus-workspace 2; }
+    Mod+3 { focus-workspace 3; }
+    Mod+4 { focus-workspace 4; }
+    Mod+Shift+1 { move-column-to-workspace 1; }
+    Mod+Shift+2 { move-column-to-workspace 2; }
+    Mod+Shift+3 { move-column-to-workspace 3; }
+    Mod+Shift+4 { move-column-to-workspace 4; }
+}

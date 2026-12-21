@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Browser
+GenericName=Web Browser
+Comment=Built-in small web browser
+Exec=/usr/local/bin/flux-browser-open %U
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+StartupWMClass=flux-browser

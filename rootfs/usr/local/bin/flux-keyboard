@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# flux-keyboard — show, hide, or toggle the Wayland on-screen keyboard (wvkbd).
+set -euo pipefail
+
+KEYBOARD="${FLUX_KEYBOARD:-wvkbd-mobintl}"
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/flux-wvkbd.pid"
+
+running() {
+  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+}
+
+show_kb() {
+  if running; then
+    # wvkbd toggles visibility with SIGUSR1 only when started with -S? Use
+    # SIGUSR2 for show/hide if available; this build starts hidden below.
+    return 0
+  fi
+  command -v "$KEYBOARD" >/dev/null 2>&1 || { printf 'flux-keyboard: wvkbd is not installed\n' >&2; exit 1; }
+  setsid "$KEYBOARD" -L 280 >/dev/null 2>&1 &
+  printf '%s\n' "$!" > "$PIDFILE"
+}
+
+hide_kb() {
+  if running; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    rm -f "$PIDFILE"
+  fi
+}
+
+case "${1:-toggle}" in
+  show) show_kb ;;
+  hide) hide_kb ;;
+  toggle)
+    if running; then hide_kb; else show_kb; fi ;;
+  *) printf 'usage: flux-keyboard [show|hide|toggle]\n' >&2; exit 2 ;;
+esac

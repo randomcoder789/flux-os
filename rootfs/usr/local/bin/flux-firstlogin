@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# flux-firstlogin — open flux setup once per user, after the shell has started.
+set -euo pipefail
+MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/flux/setup-done"
+[ -f "$MARKER" ] && exit 0
+sleep 2
+if [ ! -f "$MARKER" ]; then
+  exec foot --app-id flux-setup -e /usr/local/bin/flux-setup
+fi

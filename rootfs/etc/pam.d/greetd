@@ -1,0 +1,8 @@
+# Flux greetd login: normal PAM login, plus unlock of the system keyring.
+auth       requisite pam_nologin.so
+-auth      optional pam_gnome_keyring.so
+auth       include system-auth
+account    include system-auth
+password   include system-auth
+session    include system-auth
+-session   optional pam_gnome_keyring.so auto_start

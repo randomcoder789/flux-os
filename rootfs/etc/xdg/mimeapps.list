@@ -1,0 +1,8 @@
+[Default Applications]
+text/html=flux-browser.desktop
+application/xhtml+xml=flux-browser.desktop
+x-scheme-handler/http=flux-browser.desktop
+x-scheme-handler/https=flux-browser.desktop
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=flux-office.desktop
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=flux-office.desktop
+application/vnd.openxmlformats-officedocument.presentationml.presentation=flux-office.desktop

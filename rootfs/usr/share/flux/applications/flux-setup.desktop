@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Setup
+Comment=Wi-Fi, AI, and optional tool groups
+Exec=/usr/local/bin/flux-terminal -e /usr/local/bin/flux-setup
+Icon=preferences-system
+Terminal=false
+Categories=Settings;Utility;

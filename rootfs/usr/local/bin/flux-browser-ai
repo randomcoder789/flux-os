@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Open OpenRouter chat in the selected browser.
+set -euo pipefail
+exec /usr/local/bin/flux-browser-open "https://openrouter.ai/chat"

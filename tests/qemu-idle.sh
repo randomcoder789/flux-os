@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Boot the built Flux root filesystem in QEMU (UEFI) and measure idle RAM.
+#
+# Usage (Linux, as root, after tools/build-iso.sh):
+#   sudo bash tests/qemu-idle.sh [build/rootfs]
+#
+# It builds a temporary 8 GiB btrfs disk (subvolume @) from build/rootfs, an
+# EFI partition with systemd-boot and the linux-surface kernel, then boots it
+# with 8 GiB RAM and no network. A temporary test-only autologin starts niri,
+# waits for the desktop to settle, runs /usr/share/flux/tests/measure-idle.sh,
+# writes the result to the serial port, and powers off.
+#
+# Result: out/idle-ram.txt (and out/idle-serial.log). Exit 0 only if the target
+# of 600 MiB or less is met. Nothing in build/rootfs or the ISO is changed.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOTFS_DIR="${1:-$ROOT/build/rootfs}"
+OUT_DIR="${FLUX_OUT:-$ROOT/out}"
+VM_MEM="${FLUX_VM_MEM:-8192}"
+VM_CPUS="${FLUX_VM_CPUS:-4}"
+TIMEOUT="${QEMU_IDLE_TIMEOUT:-600}"
+
+die() { echo "qemu-idle: error: $*" >&2; exit 1; }
+log() { echo "qemu-idle: $*"; }
+
+[ "$(id -u)" -eq 0 ] || die "run as root (it mounts loop devices)"
+[ -d "$ROOTFS_DIR/usr/share/rime-shell" ] || die "rootfs not found at $ROOTFS_DIR. Run tools/build-iso.sh first."
+[ -f "$ROOTFS_DIR/boot/vmlinuz-linux-surface" ] || die "kernel missing from $ROOTFS_DIR/boot"
+[ -f "$ROOTFS_DIR/boot/initramfs-linux-surface.img" ] || die "initramfs missing from $ROOTFS_DIR/boot"
+
+for c in qemu-system-x86_64 mkfs.vfat mkfs.btrfs btrfs losetup blkid; do
+  command -v "$c" >/dev/null 2>&1 || die "missing command: $c. Install qemu-system-x86, dosfstools, btrfs-progs, util-linux."
+done
+
+OVMF_CODE=""
+for d in /usr/share/edk2/x64 /usr/share/edk2-ovmf/x64 /usr/share/OVMF; do
+  for c in OVMF_CODE.4m.fd OVMF_CODE_4M.fd OVMF_CODE.fd; do
+    if [ -f "$d/$c" ]; then OVMF_CODE="$d/$c"; break 2; fi
+  done
+done
+[ -n "$OVMF_CODE" ] || die "OVMF firmware not found (install edk2-ovmf or ovmf)"
+OVMF_VARS=""
+for v in OVMF_VARS.4m.fd OVMF_VARS_4M.fd OVMF_VARS.fd; do
+  if [ -f "$(dirname "$OVMF_CODE")/$v" ]; then OVMF_VARS="$(dirname "$OVMF_CODE")/$v"; break; fi
+done
+[ -n "$OVMF_VARS" ] || die "OVMF vars template not found next to $OVMF_CODE"
+
+mkdir -p "$OUT_DIR"
+TMP="$(mktemp -d /tmp/flux-qemu-idle.XXXXXX)"
+MNT="$TMP/mnt"
+ROOT_IMG="$TMP/root.img"
+ESP_IMG="$TMP/esp.img"
+SERIAL="$OUT_DIR/idle-serial.log"
+ROOT_LOOP=""
+ESP_LOOP=""
+CHROOT_MOUNTED=0
+
+cleanup() {
+  set +e
+  if [ "$CHROOT_MOUNTED" -eq 1 ]; then
+    for m in dev/pts dev proc sys run; do umount "$MNT/$m" 2>/dev/null; done
+  fi
+  umount "$MNT/boot/efi" 2>/dev/null
+  umount "$MNT" 2>/dev/null
+  umount "$TMP/top" 2>/dev/null
+  [ -n "$ESP_LOOP" ] && losetup -d "$ESP_LOOP" 2>/dev/null
+  [ -n "$ROOT_LOOP" ] && losetup -d "$ROOT_LOOP" 2>/dev/null
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+log "creating 8 GiB btrfs test disk and 512 MiB EFI partition"
+truncate -s 8G "$ROOT_IMG"
+truncate -s 512M "$ESP_IMG"
+mkfs.vfat -F32 -n FLUXTEST "$ESP_IMG" >/dev/null
+ROOT_LOOP="$(losetup --find --show "$ROOT_IMG")"
+ESP_LOOP="$(losetup --find --show "$ESP_IMG")"
+mkfs.btrfs -f -L FLUXTEST "$ROOT_LOOP" >/dev/null
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_LOOP")"
+ESP_UUID="$(blkid -s UUID -o value "$ESP_LOOP")"
+mkdir -p "$TMP/top" "$MNT"
+mount "$ROOT_LOOP" "$TMP/top"
+btrfs subvolume create "$TMP/top/@" >/dev/null
+mount -o subvol=@ "$ROOT_LOOP" "$MNT"
+mkdir -p "$MNT/.snapshots" "$MNT/boot/efi"
+mount "$ESP_LOOP" "$MNT/boot/efi"
+
+log "copying $ROOTFS_DIR to the test disk (this takes a minute)"
+cp -a "$ROOTFS_DIR/." "$MNT/"
+
+cat > "$MNT/etc/fstab" <<EOF
+UUID=$ROOT_UUID / btrfs rw,noatime,subvol=@ 0 0
+UUID=$ESP_UUID /boot/efi vfat rw 0 2
+EOF
+mkdir -p "$MNT/etc/sudoers.d"
+printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/10-flux-test"
+chmod 440 "$MNT/etc/sudoers.d/10-flux-test"
+
+# Test-only autologin and measurement hook. This is never added to the image.
+mkdir -p "$MNT/etc/systemd/system/getty@tty1.service.d"
+cat > "$MNT/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin matt --noclear %I $TERM
+EOF
+cat > "$MNT/home/.bash_profile.test" <<'EOF'
+if [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ]; then
+  export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
+  /usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
+  sleep 45
+  /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
+  /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
+  sync
+  { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
+  { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
+  sleep 1
+  sudo poweroff || true
+fi
+EOF
+
+log "configuring the test system in chroot"
+mount --bind /dev "$MNT/dev"
+mount --bind /dev/pts "$MNT/dev/pts"
+mount -t proc proc "$MNT/proc"
+mount -t sysfs sysfs "$MNT/sys"
+mount --bind /run "$MNT/run"
+CHROOT_MOUNTED=1
+
+cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
+#!/usr/bin/env bash
+set -euo pipefail
+# Disable the greeter on this test disk; log in matt on tty1 instead.
+systemctl disable greetd.service >/dev/null 2>&1 || true
+systemctl mask greetd.service >/dev/null 2>&1 || true
+systemctl set-default multi-user.target >/dev/null 2>&1 || true
+id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input -s /bin/bash matt
+cp /home/.bash_profile.test /home/matt/.bash_profile
+chown matt:matt /home/matt/.bash_profile
+systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+# Virtio/AHCI modules so the test disk can boot in QEMU.
+cat > /etc/mkinitcpio.conf.d/zz-flux-qemu-test.conf <<'EOF'
+MODULES+=(virtio_blk virtio_pci virtio_scsi sd_mod ahci)
+EOF
+mkinitcpio -P
+CHROOT
+chmod 755 "$MNT/root/flux-test-setup.sh"
+chroot "$MNT" /root/flux-test-setup.sh
+rm -f "$MNT/root/flux-test-setup.sh" "$MNT/home/.bash_profile.test"
+
+log "installing systemd-boot and the test entry on the EFI partition"
+mkdir -p "$MNT/boot/efi/EFI/systemd" "$MNT/boot/efi/EFI/BOOT" "$MNT/boot/efi/EFI/flux" "$MNT/boot/efi/loader/entries"
+cp "$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$MNT/boot/efi/EFI/systemd/systemd-bootx64.efi"
+cp "$MNT/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$MNT/boot/efi/EFI/BOOT/BOOTX64.EFI"
+cp "$MNT/boot/vmlinuz-linux-surface" "$MNT/boot/efi/EFI/flux/vmlinuz-linux-surface"
+cp "$MNT/boot/initramfs-linux-surface.img" "$MNT/boot/efi/EFI/flux/initramfs-linux-surface.img"
+cat > "$MNT/boot/efi/loader/loader.conf" <<'EOF'
+default flux-test.conf
+timeout 0
+editor no
+EOF
+cat > "$MNT/boot/efi/loader/entries/flux-test.conf" <<EOF
+title   Flux OS idle test
+linux   /EFI/flux/vmlinuz-linux-surface
+initrd  /EFI/flux/initramfs-linux-surface.img
+options root=UUID=$ROOT_UUID rw rootflags=subvol=@ quiet console=ttyS0,115200 i915.enable_psr=0 pci=hpiosize=0
+EOF
+sync
+# Undo the chroot bind mounts first, then unmount the disk.
+for m in dev/pts dev proc sys run; do umount "$MNT/$m" 2>/dev/null || true; done
+CHROOT_MOUNTED=0
+umount "$MNT/boot/efi"
+umount "$MNT"
+umount "$TMP/top"
+losetup -d "$ESP_LOOP"; ESP_LOOP=""
+losetup -d "$ROOT_LOOP"; ROOT_LOOP=""
+
+cp "$OVMF_VARS" "$TMP/OVMF_VARS.fd"
+ACCEL=(-accel tcg -cpu max)
+if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
+log "booting QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
+set +e
+timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" \
+  -machine q35 \
+  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+  -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
+  -drive file="$ROOT_IMG",if=virtio,format=raw \
+  -drive file="$ESP_IMG",if=virtio,format=raw \
+  -nic none -display none -monitor none \
+  -serial "file:$SERIAL" -no-reboot >/dev/null 2>&1
+qrc=$?
+set -e
+log "QEMU exit code $qrc (124 means the timeout was reached)"
+
+if ! grep -q 'FLUX_IDLE_END' "$SERIAL" 2>/dev/null; then
+  echo "qemu-idle: FAIL: no idle result on serial. See $SERIAL" >&2
+  tail -40 "$SERIAL" >&2 || true
+  exit 1
+fi
+
+used="$(sed -n 's/^FLUX_IDLE_USED_MIB=\([0-9][0-9]*\).*/\1/p' "$SERIAL" | tail -1)"
+result="$(grep -m1 '^RESULT:' "$SERIAL" || true)"
+{
+  echo "Flux QEMU idle RAM test (8 GiB VM, no network, browser closed)"
+  echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "Memory used: ${used:-unknown} MiB (target 600 MiB, stretch 450 MiB)"
+  echo "$result"
+  echo "--- guest measure-idle output ---"
+  sed -n '/^FLUX_IDLE_BEGIN$/,/^FLUX_IDLE_END$/p' "$SERIAL" | sed '1d;$d'
+} > "$OUT_DIR/idle-ram.txt"
+cat "$OUT_DIR/idle-ram.txt"
+{
+  echo "Flux QEMU per-app RAM report (8 GiB VM, no network, browser closed)"
+  echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "--- guest measure-app-ram output ---"
+  sed -n '/^FLUX_APPRAM_BEGIN$/,/^FLUX_APPRAM_END$/p' "$SERIAL" | sed '1d;$d'
+} > "$OUT_DIR/app-ram.txt"
+
+if [ -z "$used" ]; then
+  echo "qemu-idle: FAIL: could not read FLUX_IDLE_USED_MIB" >&2
+  exit 1
+fi
+if echo "$result" | grep -q '^RESULT: PASS'; then
+  log "PASS: idle RAM is ${used} MiB (target <= 600 MiB)"
+  exit 0
+fi
+echo "qemu-idle: FAIL: idle RAM is ${used} MiB, over the 600 MiB target" >&2
+exit 1

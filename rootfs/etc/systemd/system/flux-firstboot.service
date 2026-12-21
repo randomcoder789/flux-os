@@ -1,0 +1,12 @@
+[Unit]
+Description=Create Flux user folders and first-run marker
+After=local-fs.target
+ConditionUser=!root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/xdg-user-dirs-update
+RemainAfterExit=yes
+
+[Install]
+WantedBy=default.target

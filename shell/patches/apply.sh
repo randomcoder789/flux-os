@@ -1,0 +1,513 @@
+#!/usr/bin/env bash
+# Apply Flux's touch, keyboard, and wallpaper changes to a copy of Rime Shell.
+#
+# Usage: shell/patches/apply.sh <destination>
+# The destination must not exist, or must be an empty directory. The script
+# copies shell/upstream there and edits only that copy. It never edits
+# shell/upstream itself.
+set -euo pipefail
+
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SELF_DIR/.." && pwd)"
+UPSTREAM="$ROOT_DIR/upstream"
+DEST="${1:?usage: apply.sh <destination>}"
+DEST="${DEST%/}"
+
+[ -f "$UPSTREAM/shell.qml" ] || { echo "apply.sh: missing $UPSTREAM/shell.qml" >&2; exit 1; }
+if [ -e "$DEST" ] && [ -n "$(ls -A "$DEST" 2>/dev/null || true)" ]; then
+  echo "apply.sh: destination exists and is not empty: $DEST" >&2
+  exit 1
+fi
+
+mkdir -p "$DEST"
+cp -a "$UPSTREAM/." "$DEST/"
+
+# Flux default wallpaper replaces the first bundled Rime wallpaper.
+if [ -f "$SELF_DIR/overlays/flux-default.png" ]; then
+  cp -f "$SELF_DIR/overlays/flux-default.png" "$DEST/src/assets/wallpapers/rime-shell-default-0.png"
+fi
+
+# The QML keyboard component lives beside the other components.
+cp -f "$SELF_DIR/overlays/FluxOnScreenKeyboard.qml" "$DEST/src/components/FluxOnScreenKeyboard.qml"
+# Flux AI side panel and control badge.
+cp -f "$SELF_DIR/overlays/FluxAiPanel.qml" "$DEST/src/windows/FluxAiPanel.qml"
+cp -f "$SELF_DIR/overlays/FluxAiBadge.qml" "$DEST/src/components/FluxAiBadge.qml"
+
+python - "$DEST" <<'PY'
+from pathlib import Path
+import sys
+
+dest = Path(sys.argv[1])
+
+def patch(rel, replacements):
+    p = dest / rel
+    text = p.read_text(encoding="utf-8", newline="")
+    # Work in LF; QML does not care and diffs get simpler.
+    text = text.replace("\r\n", "\n")
+    for old, new in replacements:
+        count = text.count(old)
+        if count != 1:
+            raise SystemExit(f"apply.sh: {rel}: expected 1 match, found {count} for:\n{old[:160]}")
+        text = text.replace(old, new, 1)
+    if "Flux" not in text and "flux" not in text:
+        raise SystemExit(f"apply.sh: {rel}: patch produced no Flux marker")
+    p.write_text(text, encoding="utf-8", newline="\n")
+    print(f"apply.sh: patched {rel}")
+
+# ── Lock screen: in-surface keyboard, toggle, reset on each lock ────────────
+patch("src/windows/Lockscreen.qml", [
+    (
+        'import "../components/auth"\n',
+        'import "../components/auth"\nimport "../components"\n',
+    ),
+    (
+        '        property real   shakeOffset: 0\n',
+        '        property real   shakeOffset: 0\n'
+        '        // Flux: touch-only unlock. The keyboard is drawn inside this\n'
+        '        // lock surface; another layer-shell keyboard cannot cover it.\n'
+        '        property bool   keyboardOpen: true\n',
+    ),
+    (
+        '                    Accessible.name: surface.hasError ? surface.errorText\n'
+        '                                   : (surface.capsOn ? "Caps Lock is on" : "")\n'
+        '                }\n'
+        '            }\n'
+        '\n'
+        '            // ── Error shake ──────────────────────────────────────────\n',
+        '                    Accessible.name: surface.hasError ? surface.errorText\n'
+        '                                   : (surface.capsOn ? "Caps Lock is on" : "")\n'
+        '                }\n'
+        '\n'
+        '                // Flux: a visible keyboard button on the lock surface.\n'
+        '                Rectangle {\n'
+        '                    id: fluxKeyboardToggle\n'
+        '                    anchors.horizontalCenter: parent.horizontalCenter\n'
+        '                    width: 190; height: 40; radius: 20\n'
+        '                    color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.55)\n'
+        '                    border.width: 1\n'
+        '                    border.color: Theme.border\n'
+        '                    Text {\n'
+        '                        anchors.centerIn: parent\n'
+        '                        text: surface.keyboardOpen ? "Hide keyboard" : "Show keyboard"\n'
+        '                        color: Theme.text\n'
+        '                        font.family: "JetBrainsMono Nerd Font"\n'
+        '                        font.pixelSize: theme.fs(14)\n'
+        '                    }\n'
+        '                    TapHandler { onTapped: surface.keyboardOpen = !surface.keyboardOpen }\n'
+        '                }\n'
+        '\n'
+        '                // Flux: QML keys inside the lock surface.\n'
+        '                FluxOnScreenKeyboard {\n'
+        '                    id: fluxKeyboard\n'
+        '                    visible: surface.keyboardOpen && surface._card > 0.6\n'
+        '                    opacity: surface._card\n'
+        '                    target: passwordInput\n'
+        '                    onSubmit: if (!surface.checking) surface.tryAuth()\n'
+        '                    onDismiss: surface.keyboardOpen = false\n'
+        '                }\n'
+        '            }\n'
+        '\n'
+        '            // ── Error shake ──────────────────────────────────────────\n',
+    ),
+    (
+        '        } else {\n'
+        '            surface._takeCapture()\n'
+        '            passwordInput.forceActiveFocus()\n',
+        '        } else {\n'
+        '            surface._takeCapture()\n'
+        '            surface.keyboardOpen = true\n'
+        '            passwordInput.forceActiveFocus()\n',
+    ),
+])
+
+# ── IPC: keyboard toggle for the bottom-edge swipe ──────────────────────────
+patch("src/state/IpcManager.qml", [
+    (
+        '    property var dashboardHome: IpcHandler {\n',
+        '    // Flux: on-screen keyboard for the bottom-edge swipe and scripts.\n'
+        '    property var keyboard: IpcHandler {\n'
+        '        target: "keyboard-toggle"\n'
+        '        function toggle(): string {\n'
+        '            Quickshell.execDetached(["flux-keyboard", "toggle"])\n'
+        '            return "keyboard toggled"\n'
+        '        }\n'
+        '    }\n'
+        '\n'
+        '    property var dashboardHome: IpcHandler {\n',
+    ),
+])
+
+# ── Touch gestures on the screen edges ──────────────────────────────────────
+patch("src/windows/Border.qml", [
+    (
+        '        width:  root.edge === "bottom" ? parent.width : root.radius\n'
+        '        height: root.edge === "bottom" ? root.radius : parent.height\n',
+        '        width:  root.edge === "bottom" ? parent.width : root.radius\n'
+        '        // Flux: a slightly taller bottom edge so an upward swipe is easy.\n'
+        '        height: root.edge === "bottom" ? Math.max(root.radius, root.theme.px(28)) : parent.height\n',
+    ),
+    (
+        '            // Closed some other way with the pointer still here: stay quiet\n'
+        '            // until it leaves, or a pointer parked at the edge reopens it.\n'
+        '            Connections {\n'
+        '                target: Popups\n'
+        '                enabled: root.edge === "right"\n',
+        '            // Flux: swipe in from the right edge opens the network panel.\n'
+        '            DragHandler {\n'
+        '                id: fluxRightSwipe\n'
+        '                target: null\n'
+        '                xAxis.enabled: true\n'
+        '                yAxis.enabled: false\n'
+        '                onActiveChanged: if (!active && root.edge === "right"\n'
+        '                        && fluxRightSwipe.centroid.scenePressPosition.x - fluxRightSwipe.centroid.scenePosition.x > 48) {\n'
+        '                    var next = !Popups.networkOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    if (next) { Popups.networkPage = "wifi"; Popups.networkOpen = true }\n'
+        '                }\n'
+        '            }\n'
+        '            // Closed some other way with the pointer still here: stay quiet\n'
+        '            // until it leaves, or a pointer parked at the edge reopens it.\n'
+        '            Connections {\n'
+        '                target: Popups\n'
+        '                enabled: root.edge === "right"\n',
+    ),
+    (
+        '            TapHandler {\n'
+        '                objectName: "wallpaperZone"\n'
+        '                enabled: !SettingsService.declutterShell   // declutter-route: wallpaper-zone\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.wallpaperOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.wallpaperOpen = next\n'
+        '                }\n'
+        '            }\n',
+        '            TapHandler {\n'
+        '                objectName: "wallpaperZone"\n'
+        '                enabled: !SettingsService.declutterShell   // declutter-route: wallpaper-zone\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.wallpaperOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.wallpaperOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '            // Flux: swipe up from the bottom centre toggles the keyboard.\n'
+        '            DragHandler {\n'
+        '                id: fluxBottomSwipe\n'
+        '                target: null\n'
+        '                xAxis.enabled: false\n'
+        '                yAxis.enabled: true\n'
+        '                onActiveChanged: if (!active\n'
+        '                        && fluxBottomSwipe.centroid.scenePressPosition.y - fluxBottomSwipe.centroid.scenePosition.y > 24)\n'
+        '                    IpcManager.toggleTarget("keyboard-toggle")\n'
+        '            }\n',
+    ),
+    (
+        '            TapHandler {\n'
+        '                objectName: "clipboardZone"\n'
+        '                enabled: !SettingsService.declutterShell   // declutter-route: clipboard-zone\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.clipboardOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.clipboardOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '    }\n'
+        '}\n',
+        '            TapHandler {\n'
+        '                objectName: "clipboardZone"\n'
+        '                enabled: !SettingsService.declutterShell   // declutter-route: clipboard-zone\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.clipboardOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.clipboardOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '\n'
+        '        // ── Flux touch: left edge opens the power menu ───────────────\n'
+        '        Item {\n'
+        '            id: fluxPowerZone\n'
+        '            visible: root.edge === "left"\n'
+        '            anchors.fill: parent\n'
+        '            TapHandler {\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.archMenuOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.archMenuOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '            DragHandler {\n'
+        '                id: fluxLeftSwipe\n'
+        '                target: null\n'
+        '                xAxis.enabled: true\n'
+        '                yAxis.enabled: false\n'
+        '                onActiveChanged: if (!active && root.edge === "left"\n'
+        '                        && fluxLeftSwipe.centroid.scenePosition.x - fluxLeftSwipe.centroid.scenePressPosition.x > 36) {\n'
+        '                    var next = !Popups.archMenuOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.archMenuOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '\n'
+        '        // ── Flux touch: bottom-left corner opens the power menu ──────\n'
+        '        Item {\n'
+        '            visible: root.edge === "bottom"\n'
+        '            anchors.left: parent.left\n'
+        '            anchors.top: parent.top\n'
+        '            anchors.bottom: parent.bottom\n'
+        '            width: Math.max(root.theme.px(72), root.radius * 3)\n'
+        '            TapHandler {\n'
+        '                onTapped: {\n'
+        '                    var next = !Popups.archMenuOpen\n'
+        '                    Popups.closeAll()\n'
+        '                    Popups.archMenuOpen = next\n'
+        '                }\n'
+        '            }\n'
+        '        }\n'
+        '    }\n'
+        '}\n',
+    ),
+])
+
+# ── Centre notch: swipe down opens the dashboard ────────────────────────────
+patch("src/modules/Center/CenterContent.qml", [
+    (
+        '\t\t\tTapHandler {\n'
+        '\t\t\t\tonTapped: {\n'
+        '\t\t\t\t\t// Do nothing during screen rec setup — ESC / cancel button handles it\n'
+        '\t\t\t\t\tif (ShellState.screenRecord && !ScreenRecService.recording) return\n'
+        '\t\t\t\t\tvar next = !Popups.dashboardOpen || Popups.dashboardScreen !== root.screenName\n'
+        '\t\t\t\t\tPopups.closeAll()\n'
+        '\t\t\t\t\tif (next) Popups.dashboardScreen = root.screenName\n'
+        '\t\t\t\t\tPopups.dashboardOpen = next\n'
+        '\t\t\t\t}\n'
+        '\t\t\t}\n'
+        '\t\t}\n',
+        '\t\t\tTapHandler {\n'
+        '\t\t\t\tonTapped: {\n'
+        '\t\t\t\t\t// Do nothing during screen rec setup — ESC / cancel button handles it\n'
+        '\t\t\t\t\tif (ShellState.screenRecord && !ScreenRecService.recording) return\n'
+        '\t\t\t\t\tvar next = !Popups.dashboardOpen || Popups.dashboardScreen !== root.screenName\n'
+        '\t\t\t\t\tPopups.closeAll()\n'
+        '\t\t\t\t\tif (next) Popups.dashboardScreen = root.screenName\n'
+        '\t\t\t\t\tPopups.dashboardOpen = next\n'
+        '\t\t\t\t}\n'
+        '\t\t\t}\n'
+        '\t\t\t// Flux: swipe down on the notch opens the dashboard on touch.\n'
+        '\t\t\tDragHandler {\n'
+        '\t\t\t\tid: fluxNotchSwipe\n'
+        '\t\t\t\ttarget: null\n'
+        '\t\t\t\txAxis.enabled: false\n'
+        '\t\t\t\tyAxis.enabled: true\n'
+        '\t\t\t\tonActiveChanged: if (!active\n'
+        '\t\t\t\t\t\t&& fluxNotchSwipe.centroid.scenePosition.y - fluxNotchSwipe.centroid.scenePressPosition.y > 24)\n'
+        '\t\t\t\t\tIpcManager.toggleTarget("dashboard-home")\n'
+        '\t\t\t}\n'
+        '\t\t}\n',
+    ),
+])
+
+# ── Extreme optimisation: no background update polling in the shell ──────────
+# Rime OS's release page check runs 8 s after every login. Flux has no rime-os
+# release.json and no rpm-ostree; disable the startup timer so login stays quiet.
+patch("src/services/ReleaseService.qml", [
+    (
+        '    Timer {\n'
+        '        id: startTimer\n'
+        '        interval: Math.max(0, root.startDelay)\n'
+        '        running: true\n'
+        '        onTriggered: root.check()\n'
+        '    }\n',
+        '    // Flux: no Rime OS release update check on Arch. Keep the timer off.\n'
+        '    Timer {\n'
+        '        id: startTimer\n'
+        '        interval: Math.max(0, root.startDelay)\n'
+        '        running: false\n'
+        '        onTriggered: root.check()\n'
+        '    }\n',
+    ),
+])
+
+# The update indicator re-arms a 30 s timer forever when its /run/rime-* files
+# are missing, which is every Flux boot. Flux uses pacman and flux update, not
+# the rime-os updater, so stop that background re-arm poll. File watches stay.
+patch("src/services/UpdateStateService.qml", [
+    (
+        '        running: !root._statusPresent || !root._checkerPresent\n',
+        '        // Flux: no update-checker re-arm polling on Arch.\n'
+        '        running: false\n',
+    ),
+])
+
+# ── Flux Wi-Fi: iwd instead of NetworkManager ───────────────────────────────
+# The network panel keeps the same look and touch controls. Only the backend
+# changes: every nmcli call goes through /usr/local/bin/flux-wifi (iwctl).
+patch("src/popups/WifiTab.qml", [
+    (
+        '// PEAP/MSCHAPv2 profile; nmcli autoconnects it afterwards — the common\n'
+        '// school/university setup. Exotic EAP configs remain available via nmtui.\n',
+        '// Flux: Wi-Fi uses iwd through flux-wifi. Personal/open networks work\n'
+        '// here; 802.1X enterprise profiles are managed with iwctl.\n',
+    ),
+    (
+        '                // nmcli prints enterprise security as e.g. "WPA2 802.1X"\n',
+        '                // flux-wifi reports enterprise security as "WPA2 802.1X"\n',
+    ),
+    (
+        '    // WPA2-Enterprise (802.1X): school/university networks are almost always\n'
+        '    // PEAP/MSCHAPv2. `con add` saves a profile (nmcli autoconnects it from\n'
+        '    // then on), so subsequent connections are automatic. Any stale profile\n'
+        '    // from a failed earlier attempt is replaced first.\n',
+        '    // Flux: 802.1X enterprise profiles are managed with iwctl. The panel\n'
+        '    // passes the fields to flux-wifi, which reports that it is not supported\n'
+        '    // in this simple panel yet instead of pretending to connect.\n',
+    ),
+    (
+        '    // nmtui needs a terminal: the user\'s default one, through the shell\'s one\n'
+        '    // terminal launcher (src/scripts/rime-terminal.sh — xdg-terminal-exec\n'
+        '    // first, then $TERMINAL and the emulators it knows, each with its own exec\n'
+        '    // flag). It sends the "No terminal found" notification itself.\n'
+        '    Process {\n'
+        '        id: nmtuiProc\n'
+        '        command: ["sh", Quickshell.shellDir + "/src/scripts/rime-terminal.sh", "nmtui"]\n',
+        '    // Flux: iwctl is the interactive iwd editor. It opens in the user\'s terminal.\n'
+        '    Process {\n'
+        '        id: nmtuiProc\n'
+        '        command: ["sh", Quickshell.shellDir + "/src/scripts/rime-terminal.sh", "iwctl"]\n',
+    ),
+    (
+        '        command: ["bash", "-c", "nmcli radio wifi"]\n',
+        '        command: ["/usr/local/bin/flux-wifi", "radio", "status"]\n',
+    ),
+    (
+        '        radioProc.command = ["bash", "-c", "nmcli radio wifi " + (on ? "on" : "off")]\n',
+        '        radioProc.command = ["/usr/local/bin/flux-wifi", "radio", on ? "on" : "off"]\n',
+    ),
+    (
+        '        scanProc.command = ["bash", "-c",\n'
+        '            "nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list " +\n'
+        '            (rescan ? "--rescan yes" : "--rescan no") + " 2>/dev/null"]\n',
+        '        scanProc.command = rescan ? ["/usr/local/bin/flux-wifi", "list", "scan"]\n'
+        '                                  : ["/usr/local/bin/flux-wifi", "list"]\n',
+    ),
+    (
+        '        actionProc.command = ["bash", "-c",\n'
+        '            "nmcli con down \\"$(nmcli -t -f NAME,TYPE con show --active" +\n'
+        '            " | grep \':802-11-wireless\' | head -1 | cut -d: -f1)\\" 2>/dev/null"]\n',
+        '        actionProc.command = ["/usr/local/bin/flux-wifi", "disconnect"]\n',
+    ),
+    (
+        '        actionProc.command = [\n'
+        '            "bash", "-c",\n'
+        '            "for uuid in $(nmcli -g UUID,TYPE connection show | awk -F: \'$2==\\"802-11-wireless\\"{print $1}\'); do " +\n'
+        '            "if [ \\"$(nmcli -g 802-11-wireless.ssid connection show \\"$uuid\\" 2>/dev/null)\\" = \\"$1\\" ]; then " +\n'
+        '            "nmcli connection delete \\"$uuid\\"; " +\n'
+        '            "fi; done",\n'
+        '            "--", ssid\n'
+        '        ];\n',
+        '        actionProc.command = ["/usr/local/bin/flux-wifi", "forget", ssid];\n',
+    ),
+    (
+        '        connectProc.command = ["bash", "-c",\n'
+        '            "nmcli con up id \\"$1\\" 2>&1 ||" +\n'
+        '            " nmcli dev wifi connect \\"$1\\" 2>&1",\n'
+        '            "--", ssid]\n',
+        '        connectProc.command = ["/usr/local/bin/flux-wifi", "connect", ssid]\n',
+    ),
+    (
+        '        passProc.command = ["bash", "-c",\n'
+        '            "nmcli dev wifi connect \\"$1\\" password \\"$2\\" 2>/dev/null",\n'
+        '            "--", ssid, password]\n',
+        '        passProc.command = ["/usr/local/bin/flux-wifi", "connect", ssid, password]\n',
+    ),
+    (
+        '        passProc.command = ["bash", "-c",\n'
+        '            "nmcli con delete \\"$1\\" 2>/dev/null; " +\n'
+        '            "nmcli con add type wifi con-name \\"$1\\" ssid \\"$1\\" -- " +\n'
+        '            "wifi-sec.key-mgmt wpa-eap " +\n'
+        '            "802-1x.eap peap " +\n'
+        '            "802-1x.phase2-auth mschapv2 " +\n'
+        '            "802-1x.identity \\"$2\\" " +\n'
+        '            "802-1x.password \\"$3\\"",\n'
+        '            "--", ssid, identity, password]\n',
+        '        passProc.command = ["/usr/local/bin/flux-wifi", "enterprise", ssid, identity, password]\n',
+    ),
+])
+
+# ── Flux AI panel: state flag, IPC, loader, bar badge ───────────────────────
+patch("src/state/Popups.qml", [
+    (
+        '    property bool cheatSheetOpen:    false\n',
+        '    // Flux: AI side panel. Built only while open.\n'
+        '    property bool aiPanelOpen:       false\n'
+        '    property bool cheatSheetOpen:    false\n',
+    ),
+    (
+        '        cheatSheetOpen    = false\n'
+        '        notificationReplyId = null\n',
+        '        aiPanelOpen       = false\n'
+        '        cheatSheetOpen    = false\n'
+        '        notificationReplyId = null\n',
+    ),
+])
+
+patch("src/state/IpcManager.qml", [
+    (
+        '    property var dashboardHome: IpcHandler {\n',
+        '    // Flux: side panel toggle for SUPER+SHIFT+A and the launcher.\n'
+        '    property var aiPanel: IpcHandler {\n'
+        '        target: "ai-panel"\n'
+        '        function toggle(): string {\n'
+        '            const next = !Popups.aiPanelOpen\n'
+        '            Popups.closeAll()\n'
+        '            Popups.aiPanelOpen = next\n'
+        '            return next ? "ai panel open" : "ai panel closed"\n'
+        '        }\n'
+        '        function open(): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.aiPanelOpen = true\n'
+        '            return "ai panel open"\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.aiPanelOpen = false\n'
+        '            return "ai panel closed"\n'
+        '        }\n'
+        '    }\n'
+        '\n'
+        '    property var dashboardHome: IpcHandler {\n',
+    ),
+])
+
+patch("shell.qml", [
+    (
+        '                            CheatSheet { screen: modelData }\n'
+        '                        }\n',
+        '                            CheatSheet { screen: modelData }\n'
+        '                        }\n'
+        '\n'
+        '                        // Flux: AI side panel. Built while open only.\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.aiPanelOpen\n'
+        '                            FluxAiPanel { screen: modelData }\n'
+        '                        }\n',
+    ),
+])
+
+patch("src/modules/Right/RightContent.qml", [
+    (
+        '        Updates { screenName: root.screenName }\n'
+        '\n'
+        '        KeyboardLayout{}\n',
+        '        Updates { screenName: root.screenName }\n'
+        '\n'
+        '        // Flux: red badge while AI control or screen reading is active.\n'
+        '        FluxAiBadge {}\n'
+        '\n'
+        '        KeyboardLayout{}\n',
+    ),
+])
+
+print("apply.sh: all Flux shell patches applied")
+PY

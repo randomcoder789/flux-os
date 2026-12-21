@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Flux
+Comment=niri with the Flux shell
+Exec=/usr/local/bin/flux-session
+Type=Application
+DesktopNames=flux

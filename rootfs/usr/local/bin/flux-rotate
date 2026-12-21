@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# flux-rotate — auto-rotate the Surface screen, with a lock switch.
+#
+#   flux-rotate daemon          watch the accelerometer and rotate eDP-1
+#   flux-rotate lock            keep the current rotation (ignore the sensor)
+#   flux-rotate unlock          allow auto-rotation again
+#   flux-rotate toggle          switch lock on or off
+#   flux-rotate status          print lock state and current rotation
+#   flux-rotate set normal|90|180|270   rotate by hand
+#
+# Needs iio-sensor-proxy and niri. Also available as `flux rotate ...`.
+set -euo pipefail
+
+LOCK="${XDG_CONFIG_HOME:-$HOME/.config}/flux/rotation-lock"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/flux/rotation"
+OUTPUT="${FLUX_ROTATE_OUTPUT:-eDP-1}"
+
+info() { printf 'flux-rotate: %s\n' "$*"; }
+die()  { printf 'flux-rotate: error: %s\n' "$*" >&2; exit 1; }
+
+apply() {
+  local t="$1"
+  case "$t" in normal|90|180|270|270-flipped) ;; *) die "bad rotation '$t'" ;; esac
+  niri msg output "$OUTPUT" transform "$t" >/dev/null 2>&1 || die "niri did not accept rotation $t for $OUTPUT"
+  mkdir -p "$(dirname "$STATE")"
+  printf '%s\n' "$t" > "$STATE"
+}
+
+daemon() {
+  command -v monitor-sensor >/dev/null 2>&1 || die "monitor-sensor (iio-sensor-proxy) is not installed"
+  command -v niri >/dev/null 2>&1 || die "niri is not installed"
+  # Wait for niri IPC to answer before watching the sensor.
+  local i
+  for i in $(seq 1 50); do niri msg outputs >/dev/null 2>&1 && break; sleep 0.1; done
+
+  # monitor-sensor --accel prints "Accelerometer orientation changed: normal".
+  monitor-sensor --accel 2>/dev/null | while IFS= read -r line; do
+    case "$line" in
+      *"orientation changed:"*) ;;
+      *) continue ;;
+    esac
+    [ -e "$LOCK" ] && continue
+    local orient="${line##*: }"
+    case "$orient" in
+      normal)    apply normal ;;
+      right-up)  apply 90 ;;
+      bottom-up) apply 180 ;;
+      left-up)   apply 270 ;;
+      *) ;;
+    esac
+  done
+}
+
+case "${1:-status}" in
+  daemon) daemon ;;
+  lock)
+    mkdir -p "$(dirname "$LOCK")"
+    : > "$LOCK"
+    info "auto-rotate locked"
+    ;;
+  unlock)
+    rm -f "$LOCK"
+    info "auto-rotate unlocked"
+    ;;
+  toggle)
+    if [ -e "$LOCK" ]; then rm -f "$LOCK"; info "auto-rotate on"; else mkdir -p "$(dirname "$LOCK")"; : > "$LOCK"; info "auto-rotate locked"; fi
+    ;;
+  set)
+    [ -n "${2:-}" ] || die "usage: flux-rotate set normal|90|180|270"
+    apply "$2"; info "rotation set to $2"
+    ;;
+  status)
+    if [ -e "$LOCK" ]; then printf 'auto-rotate: locked\n'; else printf 'auto-rotate: on\n'; fi
+    printf 'rotation: %s\n' "$(cat "$STATE" 2>/dev/null || echo normal)"
+    printf 'output: %s\n' "$OUTPUT"
+    ;;
+  *) printf 'usage: flux-rotate [daemon|lock|unlock|toggle|status|set <angle>]\n' >&2; exit 2 ;;
+esac

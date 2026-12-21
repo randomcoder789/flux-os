@@ -1,0 +1,12 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = linux-surface
+Target = linux-surface-headers
+Target = mkinitcpio
+
+[Action]
+Description = Syncing Flux kernel and initramfs to the EFI partition...
+When = PostTransaction
+Exec = /usr/local/bin/flux-boot-sync

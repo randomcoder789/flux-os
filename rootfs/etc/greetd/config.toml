@@ -1,0 +1,7 @@
+# Flux greeter: a small Sway kiosk runs ReGreet and the on-screen keyboard.
+[terminal]
+vt = 1
+
+[default_session]
+command = "sway -c /etc/greetd/sway.conf"
+user = "greeter"

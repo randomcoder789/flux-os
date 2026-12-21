@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Open the selected Flux browser, or a plain foot window with the reason.
+set -euo pipefail
+if ! /usr/local/bin/flux browser current | grep -qv '^none$'; then
+  exec foot -e bash -lc 'printf "No browser is selected.\\nRun: flux browser set flux-browser\\n\\nPress Enter to close."; read -r _'
+fi
+exec /usr/local/bin/flux browser open "${1:-}"

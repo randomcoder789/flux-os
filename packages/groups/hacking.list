@@ -1,0 +1,5 @@
+# Optional practice-lab extras. The hacking tools and Flux Red are preinstalled.
+# Install with: sudo flux install-group hacking
+# Use only on systems you own or have written permission to test.
+podman
+ghidra

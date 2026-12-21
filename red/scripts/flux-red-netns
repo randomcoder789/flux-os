@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# flux-red-netns — fake attack network that exists only inside Flux.
+# No NAT, no forwarding, no default route to the real LAN or WAN. Off by default.
+set -euo pipefail
+
+NS="flux-red-net"
+HOST_VETH="veth-red-host"
+NS_VETH="veth-red"
+HOST_IP="10.213.0.1/24"
+NS_IP="10.213.0.2/24"
+MARKER="/run/flux-red-netns"
+
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "flux-red-netns: admin approval is required" >&2; exit 1; }; }
+
+down() {
+  need_root
+  ip netns del "$NS" 2>/dev/null || true
+  ip link del "$HOST_VETH" 2>/dev/null || true
+  rm -f "$MARKER"
+  echo "Fake network: off"
+}
+
+case "${1:-status}" in
+  up)
+    need_root
+    command -v ip >/dev/null 2>&1 || { echo "flux-red-netns: iproute2 is missing" >&2; exit 1; }
+    down >/dev/null
+    ip netns add "$NS"
+    ip link add "$HOST_VETH" type veth peer name "$NS_VETH"
+    ip link set "$NS_VETH" netns "$NS"
+    ip addr add "$HOST_IP" dev "$HOST_VETH"
+    ip link set "$HOST_VETH" up
+    ip netns exec "$NS" ip link set lo up
+    ip netns exec "$NS" ip addr add "$NS_IP" dev "$NS_VETH"
+    ip netns exec "$NS" ip link set "$NS_VETH" up
+    ip netns exec "$NS" sysctl -qw net.ipv4.ip_forward=0 || true
+    ip netns exec "$NS" sysctl -qw net.ipv6.conf.all.disable_ipv6=1 || true
+    echo "fake attack network" > "$MARKER"
+    echo "Fake network: ON (isolated; no LAN or WAN route)"
+    ;;
+  down)
+    down
+    ;;
+  cleanup)
+    down >/dev/null 2>&1 || true
+    ;;
+  status)
+    if [ -e "$MARKER" ] && ip netns list 2>/dev/null | grep -q "^$NS"; then
+      echo "on"
+    else
+      echo "off"
+    fi
+    ;;
+  exec)
+    need_root
+    shift
+    uid="${1:?missing uid}"
+    shift
+    case "$uid" in ''|*[!0-9]*) echo "flux-red-netns: bad uid" >&2; exit 2 ;; esac
+    ip netns list 2>/dev/null | grep -q "^$NS" || { echo "flux-red-netns: fake network is off" >&2; exit 1; }
+    if [ "${1:-}" = "/usr/local/bin/flux-red-sandbox" ]; then
+      exec ip netns exec "$NS" setpriv --reuid="$uid" --regid="$uid" --clear-groups "$@"
+    fi
+    exec ip netns exec "$NS" "$@"
+    ;;
+  *)
+    echo "usage: flux-red-netns up|down|status|cleanup|exec <uid> <command...>" >&2
+    exit 2
+    ;;
+esac

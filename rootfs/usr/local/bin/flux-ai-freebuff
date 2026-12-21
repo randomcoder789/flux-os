@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Launcher for Freebuff. Opens a terminal in ~/Projects.
+set -euo pipefail
+mkdir -p "$HOME/Projects"
+export PATH="$HOME/.local/bin:$PATH"
+
+if ! command -v freebuff >/dev/null 2>&1; then
+  exec foot -e bash -lc 'printf "Freebuff is not installed.\\nRun: flux ai freebuff\\n\\nPress Enter to close."; read -r _'
+fi
+
+exec foot --working-directory="$HOME/Projects" -e bash -lc 'cd "$HOME/Projects" && exec freebuff'

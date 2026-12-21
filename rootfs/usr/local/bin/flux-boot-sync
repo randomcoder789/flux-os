@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# flux-boot-sync — copy the current kernel/initramfs to the ESP and rewrite entries.
+# Called by the pacman hook and by `flux update`. Does not change NVRAM.
+set -euo pipefail
+exec /usr/local/bin/flux-boot-install --sync-only

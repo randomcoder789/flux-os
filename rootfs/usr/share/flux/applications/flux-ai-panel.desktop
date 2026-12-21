@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Flux AI Panel
+GenericName=AI Side Panel
+Comment=Ask AI about the focused window. Read window is opt-in, with a preview before Send (Super+Shift+A)
+Exec=/usr/local/bin/flux ai panel
+Icon=applications-science
+Terminal=false
+Categories=Utility;Network;
+Keywords=AI;panel;help;summarise;explain;
+StartupNotify=false

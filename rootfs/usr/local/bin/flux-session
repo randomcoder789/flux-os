@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# flux-session — start niri. The Flux shell and helpers are started by niri's
+# spawn-at-startup (/usr/local/bin/flux-autostart) once the Wayland socket exists.
+set -euo pipefail
+
+export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=niri
+export XDG_SESSION_DESKTOP=flux
+export QT_QPA_PLATFORM=wayland
+export QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export MOZ_ENABLE_WAYLAND=1
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export PATH="$HOME/.local/bin:$PATH"
+export FLUX_SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+
+# The OpenRouter key lives in the system keyring, not in the environment.
+exec niri

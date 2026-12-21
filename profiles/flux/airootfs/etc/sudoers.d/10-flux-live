@@ -1,0 +1,2 @@
+# Live USB only: the passwordless live user may run Calamares and sudo.
+flux ALL=(ALL) NOPASSWD: ALL

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Files
+GenericName=File Manager
+Comment=Small native file manager: folders, open, new folder, rename and trash
+Exec=/usr/bin/flux-files
+Icon=system-file-manager
+Terminal=false
+Categories=System;FileManager;
+Keywords=Files;folder;file manager;
+StartupNotify=true
+StartupWMClass=flux-files

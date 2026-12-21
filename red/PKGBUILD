@@ -1,0 +1,33 @@
+# Maintainer: Flux contributors
+pkgname=flux-red
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Flux Red: small native white-hat testing console for Flux OS"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base' 'sqlite' 'bubblewrap' 'polkit' 'iproute2' 'evtest')
+makedepends=('cmake' 'ninja' 'pkgconf')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir"
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build
+}
+
+check() {
+  cd "$startdir/build"
+  ctest --output-on-failure
+}
+
+package() {
+  install -Dm755 "$startdir/build/flux-red" "$pkgdir/usr/bin/flux-red"
+  install -Dm755 "$startdir/scripts/flux-red-sandbox" "$pkgdir/usr/local/bin/flux-red-sandbox"
+  install -Dm755 "$startdir/scripts/flux-red-priv" "$pkgdir/usr/local/bin/flux-red-priv"
+  install -Dm755 "$startdir/scripts/flux-red-netns" "$pkgdir/usr/local/bin/flux-red-netns"
+  install -Dm755 "$startdir/scripts/flux-red-keylogger" "$pkgdir/usr/local/bin/flux-red-keylogger"
+  install -Dm755 "$startdir/scripts/flux-red-lab" "$pkgdir/usr/local/bin/flux-red-lab"
+  install -d "$pkgdir/usr/share/flux/red/lab"
+  cp -a "$startdir/lab/." "$pkgdir/usr/share/flux/red/lab/"
+}

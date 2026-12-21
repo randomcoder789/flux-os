@@ -1,0 +1,3 @@
+# Flux default image additions beyond packages/base.list.
+# Flux Browser is built from browser/ and is in packages/aur.list.
+# No optional group lives here. No office suite is installed by default.

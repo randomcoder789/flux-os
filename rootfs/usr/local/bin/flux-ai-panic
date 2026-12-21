@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# flux-ai-panic — kill switch for AI control (SUPER+SHIFT+X).
+# Stops the broker and helper at once, releases keys and buttons, removes devices.
+set -u
+
+runtime="${XDG_RUNTIME_DIR:-/tmp}/flux/ai"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/flux/ai"
+uid="$(id -u)"
+
+if command -v flux-ai-control >/dev/null 2>&1; then
+  flux-ai-control off >/dev/null 2>&1 || true
+fi
+
+if [ -r "$state/inputd.pid" ]; then
+  pid="$(cat "$state/inputd.pid" 2>/dev/null || true)"
+  case "${pid:-}" in
+    ''|*[!0-9]*) ;;
+    *)
+      if kill -0 "$pid" 2>/dev/null; then kill -TERM "$pid" 2>/dev/null || true; fi
+      sleep 0.4
+      if kill -0 "$pid" 2>/dev/null; then kill -KILL "$pid" 2>/dev/null || true; fi
+      ;;
+  esac
+fi
+pkill -u "$uid" -x flux-ai-inputd 2>/dev/null || true
+pkill -u "$uid" -x flux-ai-helper 2>/dev/null || true
+
+rm -f "$runtime/control.on" "$runtime/control.sock" "$runtime/action.sock" "$runtime/control.state" "$state/inputd.pid"
+printf 'AI control stopped. Keys and buttons released.\n'

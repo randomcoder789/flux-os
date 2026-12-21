@@ -1,0 +1,9 @@
+build/
+out/
+*.iso
+*.iso.sha256
+*.squashfs
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
