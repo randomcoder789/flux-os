@@ -172,7 +172,7 @@ QString Package::mainPart(const Package &pkg, QString *error, QString *contentTy
         xmlDocPtr cdoc = xml::parse(types);
         if (cdoc) {
             for (xmlNodePtr ov : xml::children(xmlDocGetRootElement(cdoc), "Override")) {
-                if (QString::fromLatin1(QString("/") + target) == xml::attr(ov, "PartName")) {
+                if ((QStringLiteral("/") + target) == xml::attr(ov, "PartName")) {
                     *contentType = xml::attr(ov, "ContentType");
                     break;
                 }

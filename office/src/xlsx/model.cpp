@@ -11,7 +11,7 @@ flux::formula::Value Cell::value() const
     case Empty: return flux::formula::Value::empty();
     case Number: return flux::formula::Value::num(number);
     case Text: return flux::formula::Value::str(text);
-    case Bool: return flux::formula::Value::boolean(boolean);
+    case Bool: return flux::formula::Value::makeBool(boolean);
     case Error: return flux::formula::Value::err(error);
     }
     return flux::formula::Value::empty();

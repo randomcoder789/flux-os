@@ -70,7 +70,11 @@ static QVector<double> numbersFrom(const QVector<Arg> &args)
     for (const auto &v : flat(args)) {
         if (v.type == Value::Number) out << v.number;
         else if (v.type == Value::Bool) out << (v.boolean ? 1 : 0);
-        else if (v.type == Value::Text) { double d; if (v.text.trimmed().toDouble(&d)) out << d; }
+        else if (v.type == Value::Text) {
+            bool ok = false;
+            double d = v.text.trimmed().toDouble(&ok);
+            if (ok) out << d;
+        }
     }
     return out;
 }
@@ -340,9 +344,9 @@ EvalResult callFunction(const QString &name, const QVector<Arg> &args, EvalConte
         }
         return ret(Value::num(seen ? (acc ? 1 : 0) : 0));
     }
-    if (name == QLatin1String("NOT")) { bool ok = true; bool b = toBool(args.value(0).value, &ok); return ret(ok ? Value::boolean(!b) : Value::err(QStringLiteral("#VALUE!"))); }
-    if (name == QLatin1String("TRUE")) return ret(Value::boolean(true));
-    if (name == QLatin1String("FALSE")) return ret(Value::boolean(false));
+    if (name == QLatin1String("NOT")) { bool ok = true; bool b = toBool(args.value(0).value, &ok); return ret(ok ? Value::makeBool(!b) : Value::err(QStringLiteral("#VALUE!"))); }
+    if (name == QLatin1String("TRUE")) return ret(Value::makeBool(true));
+    if (name == QLatin1String("FALSE")) return ret(Value::makeBool(false));
     if (name == QLatin1String("IFS")) {
         for (int i = 0; i + 1 < args.size(); i += 2) {
             bool ok = true; bool b = toBool(args[i].value, &ok);
@@ -404,7 +408,7 @@ EvalResult callFunction(const QString &name, const QVector<Arg> &args, EvalConte
         double d = 0; if (valueToNumber(Value::str(textArg(0)), &d)) return ret(Value::num(d));
         return ret(Value::err(QStringLiteral("#VALUE!")));
     }
-    if (name == QLatin1String("EXACT")) return ret(Value::boolean(textArg(0) == textArg(1)));
+    if (name == QLatin1String("EXACT")) return ret(Value::makeBool(textArg(0) == textArg(1)));
 
     if (name == QLatin1String("ROW")) return ret(Value::num(ctx.currentRow() + 1));
     if (name == QLatin1String("COLUMN")) return ret(Value::num(ctx.currentCol() + 1));
@@ -519,10 +523,10 @@ EvalResult callFunction(const QString &name, const QVector<Arg> &args, EvalConte
         name == QLatin1String("ISERROR") || name == QLatin1String("NA")) {
         if (name == QLatin1String("NA")) return ret(Value::err(QStringLiteral("#N/A")));
         Value v = args.value(0).value;
-        if (name == QLatin1String("ISBLANK")) return ret(Value::boolean(v.type == Value::Empty));
-        if (name == QLatin1String("ISNUMBER")) return ret(Value::boolean(v.type == Value::Number));
-        if (name == QLatin1String("ISTEXT")) return ret(Value::boolean(v.type == Value::Text));
-        return ret(Value::boolean(v.type == Value::Error));
+        if (name == QLatin1String("ISBLANK")) return ret(Value::makeBool(v.type == Value::Empty));
+        if (name == QLatin1String("ISNUMBER")) return ret(Value::makeBool(v.type == Value::Number));
+        if (name == QLatin1String("ISTEXT")) return ret(Value::makeBool(v.type == Value::Text));
+        return ret(Value::makeBool(v.type == Value::Error));
     }
     if (name == QLatin1String("MEDIAN") || name == QLatin1String("STDEV.S") || name == QLatin1String("STDEV.P")
         || name == QLatin1String("VAR.S") || name == QLatin1String("VAR.P")) {

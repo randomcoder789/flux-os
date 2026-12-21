@@ -14,7 +14,7 @@ struct Value {
     static Value empty() { return Value(); }
     static Value num(double v) { Value x; x.type = Number; x.number = v; return x; }
     static Value str(const QString &v) { Value x; x.type = Text; x.text = v; return x; }
-    static Value boolean(bool v) { Value x; x.type = Bool; x.boolean = v; return x; }
+    static Value makeBool(bool v) { Value x; x.type = Bool; x.boolean = v; return x; }
     static Value err(const QString &code) { Value x; x.type = Error; x.error = code; return x; }
     bool isError() const { return type == Error; }
 };

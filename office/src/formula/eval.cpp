@@ -20,7 +20,7 @@ public:
         switch (n->kind) {
         case Node::Number: return Value::num(n->number);
         case Node::Text: return Value::str(n->text);
-        case Node::Bool: return Value::boolean(n->boolean);
+        case Node::Bool: return Value::makeBool(n->boolean);
         case Node::Error: return Value::err(n->text);
         case Node::Ref: {
             QString sheet = n->sheet.isEmpty() ? m_sheet : n->sheet;
@@ -75,7 +75,7 @@ public:
                 bool res = n->text == QLatin1String("=") ? c == 0 : n->text == QLatin1String("<>") ? c != 0 :
                            n->text == QLatin1String("<") ? c < 0 : n->text == QLatin1String(">") ? c > 0 :
                            n->text == QLatin1String("<=") ? c <= 0 : c >= 0;
-                return Value::boolean(res);
+                return Value::makeBool(res);
             }
             double x = 0, y = 0;
             if (!valueToNumber(a, &x) || !valueToNumber(b, &y)) return Value::err(QStringLiteral("#VALUE!"));
@@ -142,7 +142,7 @@ public:
             if (c.type == Value::Bool) truth = c.boolean;
             else if (valueToNumber(c, &d)) truth = d != 0;
             if (truth) return eval(n->args[1], unsupported, message);
-            return n->args.size() >= 3 ? eval(n->args[2], unsupported, message) : Value::boolean(false);
+            return n->args.size() >= 3 ? eval(n->args[2], unsupported, message) : Value::makeBool(false);
         }
         if (name == QLatin1String("IFERROR") || name == QLatin1String("IFNA")) {
             if (n->args.size() < 2) return Value::err(QStringLiteral("#VALUE!"));
