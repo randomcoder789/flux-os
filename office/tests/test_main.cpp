@@ -84,7 +84,8 @@ int main(int argc, char **argv)
     CHECK(pptx::writePptx(dir + QStringLiteral("/a.pptx"), dk, &perr), "write pptx");
     pptx::Deck d2deck;
     CHECK(pptx::readPptx(dir + QStringLiteral("/a.pptx"), d2deck), "read pptx");
-    CHECK(!d2deck.readOnly && d2deck.slides.size() == 1 && d2deck.slides[0].shapes.size() >= 2, "pptx editable round trip");
+    CHECK(d2deck.slides.size() == 1 && d2deck.slides[0].shapes.size() >= 2, "pptx slide and shapes round trip");
+    CHECK(!d2deck.readOnly, "pptx editable round trip");
 
     // Corrupt file must fail safely and never be replaced.
     QFile bad(dir + QStringLiteral("/bad.docx"));

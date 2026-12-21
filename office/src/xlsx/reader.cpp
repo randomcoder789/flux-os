@@ -116,7 +116,8 @@ bool readXlsx(const QString &path, Workbook &wb)
     for (xmlNodePtr sn : xml::children(sheetsNode, "sheet")) {
         Sheet sheet;
         sheet.name = xml::attr(sn, "name");
-        QString rid = xml::attrLocal(sn, "id");
+        QString rid = xml::attrNS(sn, "http://schemas.openxmlformats.org/officeDocument/2006/relationships", "id");
+        if (rid.isEmpty()) rid = xml::attrLocal(sn, "id");
         sheet.part = rels.value(rid);
         if (sheet.part.isEmpty() || !wb.original.has(sheet.part)) {
             warn(wb, QStringLiteral("A worksheet part is missing"));

@@ -3,6 +3,8 @@
 
 namespace flux::pptx {
 
+static const char *R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+
 static void warn(Deck &d, const QString &s)
 {
     d.readOnly = true;
@@ -113,7 +115,8 @@ bool readPptx(const QString &path, Deck &deck)
     xmlNodePtr lst = xml::child(root, "sldIdLst");
     if (!lst) { xmlFreeDoc(pdoc); deck.error = QStringLiteral("The presentation has no slides."); return false; }
     for (xmlNodePtr sid : xml::children(lst, "sldId")) {
-        QString rid = xml::attrLocal(sid, "id");
+        QString rid = xml::attrNS(sid, R, "id");
+        if (rid.isEmpty()) rid = xml::attrLocal(sid, "id");
         QString part = rels.value(rid);
         if (part.isEmpty() || !deck.original.has(part)) { warn(deck, QStringLiteral("A slide part is missing")); continue; }
         xmlDocPtr sdoc = xml::parse(deck.original.entry(part), &err);

@@ -11,6 +11,7 @@ QByteArray serialize(xmlDocPtr doc);
 xmlNodePtr child(xmlNodePtr parent, const char *name);
 QList<xmlNodePtr> children(xmlNodePtr parent, const char *name);
 QString attr(xmlNodePtr node, const char *name);
+QString attrNS(xmlNodePtr node, const char *nsUri, const char *localName);
 QString text(xmlNodePtr node);
 void setAttr(xmlNodePtr node, const char *name, const QString &value);
 xmlNodePtr addChild(xmlNodePtr parent, const char *name, const QString &value = QString());

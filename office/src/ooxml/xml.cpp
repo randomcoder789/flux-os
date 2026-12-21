@@ -160,6 +160,17 @@ void setXmlSpacePreserve(xmlNodePtr node)
     xmlSetNsProp(node, ns, reinterpret_cast<const xmlChar *>("space"), reinterpret_cast<const xmlChar *>("preserve"));
 }
 
+QString attrNS(xmlNodePtr node, const char *nsUri, const char *localName)
+{
+    if (!node || !nsUri || !localName) return QString();
+    xmlChar *v = xmlGetNsProp(node, reinterpret_cast<const xmlChar *>(localName),
+                              reinterpret_cast<const xmlChar *>(nsUri));
+    if (!v) return QString();
+    QString out = QString::fromUtf8(reinterpret_cast<const char *>(v));
+    xmlFree(v);
+    return out;
+}
+
 QString attrLocal(xmlNodePtr node, const char *localName)
 {
     if (!node) return QString();
