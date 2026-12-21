@@ -4,6 +4,11 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QColor>
+#include <QFont>
+#include <QPaintEvent>
+#include <QPen>
+#include <QString>
 #include <cmath>
 
 namespace flux::ui {

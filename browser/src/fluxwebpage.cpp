@@ -2,6 +2,8 @@
 
 #include <QUrl>
 #include <QWebEngineProfile>
+#include <QObject>
+#include <QString>
 
 FluxWebPage::FluxWebPage(QWebEngineProfile *profile, QObject *parent)
     : QWebEnginePage(profile, parent) {}

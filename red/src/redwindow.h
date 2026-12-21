@@ -3,6 +3,17 @@
 #include <QMainWindow>
 #include <QString>
 #include <QVector>
+#include <QCheckBox>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTabWidget>
+#include <QTimer>
+#include <QWidget>
 
 #include "catalog.h"
 

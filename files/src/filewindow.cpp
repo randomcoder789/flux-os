@@ -18,6 +18,12 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QAbstractItemView>
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QListWidgetItem>
 
 static QString cleanFolder(const QString &path)
 {

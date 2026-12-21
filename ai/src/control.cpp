@@ -11,6 +11,7 @@
 #include <QTextStream>
 #include <QThread>
 #include <QVector>
+#include <QStringList>
 
 #ifdef Q_OS_UNIX
 #include <unistd.h>

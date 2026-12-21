@@ -19,6 +19,10 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QString>
+#include <QStringList>
 
 namespace flux {
 

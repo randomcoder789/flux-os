@@ -41,7 +41,10 @@ mkdir -p /usr/share/flux
 gpg --dearmor < /etc/flux-build-key.asc > /usr/share/flux/flux-build-key.gpg 2>/dev/null || cp /etc/flux-build-key.asc /usr/share/flux/flux-build-key.asc
 
 log "refreshing pacman and installing build tools"
-pacman -Sy --noconfirm --needed base-devel git archiso sudo python ldc liblphobos cmake ninja pkgconf qt6-base libzip libxml2 sqlite gnupg
+pacman -Sy --noconfirm --needed base-devel git archiso sudo python ldc liblphobos cmake ninja pkgconf qt6-base qt6-webengine libzip libxml2 sqlite gnupg
+
+log "preflight: compiling local app sources"
+"$FLUX_ROOT/tools/check-app-sources.sh"
 
 mapfile -t AUR_PKGS < <(list_packages "$FLUX_ROOT/packages/aur.list")
 [ "${#AUR_PKGS[@]}" -gt 0 ] || die "packages/aur.list is empty"

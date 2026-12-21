@@ -2,6 +2,7 @@
 #include <QByteArray>
 #include <QString>
 #include <QStringList>
+#include <QList>
 #include <libxml/tree.h>
 
 namespace flux::xml {

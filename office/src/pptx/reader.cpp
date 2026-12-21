@@ -1,5 +1,6 @@
 #include "pptx/model.h"
 #include "ooxml/xml.h"
+#include <QMap>
 
 namespace flux::pptx {
 

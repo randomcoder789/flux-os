@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QWebEnginePage>
+#include <QObject>
+#include <QString>
+#include <QUrl>
+#include <QWebEngineProfile>
 
 class QWebEngineProfile;
 

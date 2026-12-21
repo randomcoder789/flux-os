@@ -9,6 +9,10 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QFileInfo>
+#include <QChar>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QStringList>
 
 using namespace flux::ai;
 

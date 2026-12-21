@@ -7,6 +7,18 @@
 #include <QUrl>
 #include <QVector>
 #include <QWebEnginePage>
+#include <QAction>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QString>
+#include <QTabWidget>
+#include <QTimer>
+#include <QToolButton>
+#include <QWebEngineDownloadRequest>
+#include <QWebEngineProfile>
+#include <QWebEngineView>
+#include <QWidget>
 
 class AdBlock;
 class QAction;

@@ -1,5 +1,6 @@
 #include "ooxml/compat.h"
 #include <QRegularExpression>
+#include <QChar>
 
 namespace flux::ooxml {
 

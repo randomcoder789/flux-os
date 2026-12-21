@@ -4,6 +4,9 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QtMath>
+#include <QString>
+#include <QStringList>
+#include <QTime>
 #include <algorithm>
 #include <cmath>
 

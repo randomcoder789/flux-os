@@ -3,6 +3,11 @@
 #include "pptx/model.h"
 #include "xlsx/model.h"
 #include <QMainWindow>
+#include <QCloseEvent>
+#include <QScrollArea>
+#include <QStackedWidget>
+#include <QTimer>
+#include <QWidget>
 
 class QStackedWidget;
 class QTimer;

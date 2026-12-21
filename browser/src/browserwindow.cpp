@@ -39,6 +39,12 @@
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QPoint>
+#include <QWidget>
 
 namespace {
 // Number of private browser windows in this process. While at least one is

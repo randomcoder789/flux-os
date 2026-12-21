@@ -4,6 +4,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QToolButton>
+#include <QString>
 
 namespace flux::ui {
 

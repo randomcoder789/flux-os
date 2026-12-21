@@ -7,6 +7,9 @@
 #include <QFileInfo>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QByteArray>
+#include <QFileDevice>
+#include <QIODevice>
 #include <sqlite3.h>
 
 namespace flux::red {

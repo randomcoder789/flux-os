@@ -14,6 +14,9 @@
 #include <QString>
 #include <QTimer>
 #include <QWidget>
+#include <QColor>
+#include <QIODevice>
+#include <QObject>
 
 namespace flux::theme {
 

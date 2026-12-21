@@ -27,6 +27,11 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <QVector>
+#include <QChar>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QObject>
+#include <QStringList>
 #endif
 
 using namespace flux::ai;

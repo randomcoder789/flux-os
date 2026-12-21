@@ -1,6 +1,10 @@
 #pragma once
 #include "xlsx/model.h"
 #include <QWidget>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTableWidget>
 
 class QTableWidget;
 class QLineEdit;

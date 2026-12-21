@@ -2,6 +2,7 @@
 #include "flux_theme.h"
 
 #include <QApplication>
+#include <QCoreApplication>
 
 int main(int argc, char *argv[])
 {

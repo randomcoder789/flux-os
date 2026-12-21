@@ -9,6 +9,9 @@
 #include <QUrl>
 #include <QVector>
 #include <QWebEngineUrlRequestInterceptor>
+#include <QPair>
+#include <QString>
+#include <QWebEngineUrlRequestInfo>
 
 struct AdRule {
     QRegularExpression regex;

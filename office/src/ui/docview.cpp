@@ -5,6 +5,12 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QColor>
+#include <QFont>
+#include <QPaintEvent>
+#include <QResizeEvent>
+#include <QString>
+#include <QStringList>
 
 namespace flux::ui {
 

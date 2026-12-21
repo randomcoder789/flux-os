@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QSocketNotifier>
+#include <QTimer>
 
 class QSocketNotifier;
 class QTimer;

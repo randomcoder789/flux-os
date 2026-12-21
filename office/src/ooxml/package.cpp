@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryFile>
+#include <QIODevice>
 #include <zip.h>
 #include <cstdio>
 #include <cstring>

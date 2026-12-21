@@ -9,6 +9,11 @@
 #include <QStringList>
 #include <QTextStream>
 #include <QWebEngineUrlRequestInfo>
+#include <QChar>
+#include <QIODevice>
+#include <QMutexLocker>
+#include <QPair>
+#include <QString>
 
 namespace {
 QString cleanHost(QString host)

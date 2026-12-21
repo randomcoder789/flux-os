@@ -1,6 +1,7 @@
 #include "ooxml/xml.h"
 #include <QFileInfo>
 #include <QDir>
+#include <QList>
 #include <cstring>
 
 namespace flux::xml {

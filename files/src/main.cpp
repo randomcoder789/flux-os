@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QStringList>
 #include <QTextStream>
+#include <QCoreApplication>
 
 int main(int argc, char *argv[])
 {

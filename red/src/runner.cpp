@@ -6,6 +6,7 @@
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QVector>
 
 #ifdef Q_OS_LINUX
 #include <cerrno>

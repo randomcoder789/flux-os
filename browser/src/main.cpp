@@ -7,6 +7,8 @@
 #include <QSettings>
 #include <QUrl>
 #include <QWebEngineProfile>
+#include <QByteArray>
+#include <QCoreApplication>
 
 int main(int argc, char *argv[])
 {

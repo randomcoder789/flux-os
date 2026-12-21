@@ -13,6 +13,8 @@
 #include <QTextStream>
 #include <QThread>
 #include <QUrl>
+#include <QIODevice>
+#include <QStringList>
 
 using namespace flux::ai;
 

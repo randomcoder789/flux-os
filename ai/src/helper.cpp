@@ -15,6 +15,9 @@
 #include <QTimer>
 #include <QUrl>
 #include <QDir>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QObject>
 
 using namespace flux::ai;
 

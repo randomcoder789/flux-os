@@ -2,6 +2,10 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QWidget>
 
 class QLabel;
 class QLineEdit;

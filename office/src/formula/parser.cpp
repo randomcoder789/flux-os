@@ -1,6 +1,7 @@
 #include "formula/parser.h"
 #include "formula/eval.h"
 #include <QRegularExpression>
+#include <QChar>
 
 namespace flux::formula {
 

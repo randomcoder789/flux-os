@@ -6,6 +6,7 @@
 #include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QPair>
 
 namespace flux::xlsx {
 

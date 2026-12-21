@@ -1,6 +1,9 @@
 #pragma once
 #include "pptx/model.h"
 #include <QWidget>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPaintEvent>
 
 namespace flux::ui {
 

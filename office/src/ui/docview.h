@@ -3,6 +3,11 @@
 #include <QRectF>
 #include <QVector>
 #include <QWidget>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QResizeEvent>
 
 class QPainter;
 

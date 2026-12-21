@@ -7,6 +7,12 @@
 #include <QFile>
 #include <QSocketNotifier>
 #include <QTimer>
+#include <QByteArray>
+#include <QChar>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QObject>
+#include <QString>
 
 #include <cerrno>
 #include <csignal>

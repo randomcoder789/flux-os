@@ -40,6 +40,11 @@
 #include <QVBoxLayout>
 #include <QWidget>
 #include <QSignalBlocker>
+#include <QCoreApplication>
+#include <QFileDevice>
+#include <QIODevice>
+#include <QListWidgetItem>
+#include <QVariant>
 #include <unistd.h>
 
 namespace flux::red {

@@ -1,4 +1,6 @@
 #include "ui/warningbar.h"
+#include <QString>
+#include <QWidget>
 
 namespace flux::ui {
 

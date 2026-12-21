@@ -1,5 +1,7 @@
 #pragma once
 #include <QLabel>
+#include <QString>
+#include <QWidget>
 
 namespace flux::ui {
 

@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QLocalSocket>
 #include <QStandardPaths>
+#include <QFileDevice>
 #include <unistd.h>
 
 namespace flux::ai {

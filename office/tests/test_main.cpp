@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#include <QIODevice>
 #include <cmath>
 #include <iostream>
 

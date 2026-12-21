@@ -26,6 +26,12 @@
 #include <QTextBrowser>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QCoreApplication>
+#include <QList>
+#include <QListWidgetItem>
+#include <QPair>
+#include <QStringList>
+#include <QtGlobal>
 
 using namespace flux::ai;
 

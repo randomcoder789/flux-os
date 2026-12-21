@@ -12,6 +12,8 @@
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <QAbstractItemView>
+#include <QTableWidgetItem>
 #include <cmath>
 
 namespace flux::ui {
