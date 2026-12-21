@@ -1,4 +1,5 @@
 #include "ui/docview.h"
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -76,8 +77,8 @@ void DocView::layoutPages(QPainter *painter)
             if (!b.para.runs.isEmpty() && b.para.runs.first().bold) f.setBold(true);
             if (b.para.style == QLatin1String("Heading1") || b.para.style == QLatin1String("Title")) f.setPointSize(20);
             else if (b.para.style == QLatin1String("Heading2")) f.setPointSize(15);
-            QFontMetrics fm(f);
-            QRectF br = fm.boundingRect(QRectF(0, 0, pageW - 2 * margin, 10000), Qt::TextWordWrap, t.isEmpty() ? QStringLiteral(" ") : t);
+            QFontMetricsF fm(f);
+            QRectF br = fm.boundingRect(QRectF(0, 0, pageW - 2 * margin, 10000), int(Qt::TextWordWrap), t.isEmpty() ? QStringLiteral(" ") : t);
             blockH = br.height() + 8;
             if (y + blockH > pageH - margin) newPage();
             QRectF cr(x + margin, gap + page * (pageH + gap) + y, pageW - 2 * margin, blockH);

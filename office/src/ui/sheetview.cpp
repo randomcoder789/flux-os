@@ -114,7 +114,7 @@ void SheetView::loadSheet()
         if (cell.stale && !cell.formula.isEmpty()) shown = QStringLiteral("[not recalculated] ") + shown;
         auto *item = new QTableWidgetItem(shown);
         if (cell.unsupported) item->setFlags(item->flags() & ~Qt::ItemIsEditable);
-        item->setTextAlignment((cell.kind == flux::xlsx::Cell::Number) ? int(Qt::AlignRight | Qt::AlignVCenter) : int(Qt::AlignLeft | Qt::AlignVCenter));
+        item->setTextAlignment((cell.kind == flux::xlsx::Cell::Number) ? (Qt::AlignRight | Qt::AlignVCenter) : (Qt::AlignLeft | Qt::AlignVCenter));
         m_table->setItem(r, c, item);
     }
     if (m_table->rowCount() > 0 && m_table->columnCount() > 0) m_table->setCurrentCell(0, 0);

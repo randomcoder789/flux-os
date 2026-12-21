@@ -4,9 +4,10 @@
 #include <QRectF>
 #include <QWidget>
 
+class QPainter;
+
 namespace flux::ui {
 
-class QPainter;
 void paintSlide(QPainter &p, const flux::pptx::Slide &slide, const QRectF &target, int selectedShape = -1);
 
 class SlideView : public QWidget {

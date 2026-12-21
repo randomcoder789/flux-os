@@ -4,6 +4,8 @@
 #include <QVector>
 #include <QWidget>
 
+class QPainter;
+
 namespace flux::ui {
 
 class DocView : public QWidget {
