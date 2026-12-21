@@ -187,7 +187,9 @@ def main() -> int:
             print("  - " + e, file=sys.stderr)
 
     if args.json:
-        Path(args.json).write_text(json.dumps({"rows": rows, "missing": missing, "wrong_aur": wrong_aur, "errors": errors}, indent=2), encoding="utf-8")
+        out = Path(args.json)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps({"rows": rows, "missing": missing, "wrong_aur": wrong_aur, "errors": errors}, indent=2), encoding="utf-8")
 
     if missing or errors:
         print("PACKAGE CHECK FAILED", file=sys.stderr)
