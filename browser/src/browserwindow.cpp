@@ -281,6 +281,12 @@ QWebEngineView *BrowserWindow::currentView() const
     return st ? st->view : nullptr;
 }
 
+BrowserWindow::TabState *BrowserWindow::currentState()
+{
+    QWidget *page = m_tabs ? m_tabs->currentWidget() : nullptr;
+    return stateForPage(page);
+}
+
 BrowserWindow::TabState *BrowserWindow::stateForPage(QWidget *page)
 {
     auto it = m_states.find(page);

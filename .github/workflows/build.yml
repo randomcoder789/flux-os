@@ -40,12 +40,23 @@ jobs:
           sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs
       - name: Build Flux ISO
         run: |
+          set -o pipefail
           mkdir -p out build
           sudo podman run --rm --privileged \
             -v "$PWD:/work" -w /work \
             -e FLUX_IN_CONTAINER=1 \
             archlinux:base-devel \
-            bash /work/tools/build-iso.sh
+            bash /work/tools/build-iso.sh 2>&1 | tee build/iso-build.log
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build/iso-build.log
+            build/*.log
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Show ISO checksum
         run: cat out/flux-os-*.iso.sha256
       - name: Measure idle RAM in QEMU (UEFI, 8 GiB, no network)
