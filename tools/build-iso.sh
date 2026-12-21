@@ -41,10 +41,12 @@ fi
 
 need_root
 need_cmd pacman
-need_cmd mkarchiso
 
 log "installing build tools"
 pacman -Sy --noconfirm --needed base-devel git archiso sudo squashfs-tools
+need_cmd mkarchiso
+need_cmd git
+need_cmd sudo
 
 log "step 1/4: AUR packages"
 "$FLUX_ROOT/tools/build-aur.sh"
