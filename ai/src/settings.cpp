@@ -85,12 +85,12 @@ int main(int argc, char *argv[])
         fwStatus->setText(r.out.isEmpty() ? (r.err.isEmpty() ? QStringLiteral("Status unknown") : r.err) : r.out);
     };
     QObject::connect(fwRefresh, &QPushButton::clicked, fwStatus, refreshFw);
-    QObject::connect(fwOn, &QPushButton::clicked, fwStatus, [fwStatus] {
+    QObject::connect(fwOn, &QPushButton::clicked, fwStatus, [fwStatus, refreshFw] {
         const CmdResult r = run(QStringLiteral("pkexec"), {QStringLiteral("/usr/local/bin/flux-firewall"), QStringLiteral("on")}, QByteArray(), 30000);
         QMessageBox::information(nullptr, QStringLiteral("Firewall"), r.exitCode == 0 ? QStringLiteral("Firewall is on.") : (r.err.isEmpty() ? r.out : r.err));
         refreshFw();
     });
-    QObject::connect(fwOff, &QPushButton::clicked, fwStatus, [fwStatus] {
+    QObject::connect(fwOff, &QPushButton::clicked, fwStatus, [fwStatus, refreshFw] {
         if (QMessageBox::question(nullptr, QStringLiteral("Firewall"), QStringLiteral("Turn the firewall off? Incoming connections will be allowed until you turn it back on.")) != QMessageBox::Yes) return;
         const CmdResult r = run(QStringLiteral("pkexec"), {QStringLiteral("/usr/local/bin/flux-firewall"), QStringLiteral("off")}, QByteArray(), 30000);
         QMessageBox::information(nullptr, QStringLiteral("Firewall"), r.exitCode == 0 ? QStringLiteral("Firewall is off.") : (r.err.isEmpty() ? r.out : r.err));
@@ -265,7 +265,7 @@ int main(int argc, char *argv[])
     auto *modeRow = new QHBoxLayout;
     for (const QString &m : {QStringLiteral("study"), QStringLiteral("build"), QStringLiteral("red"), QStringLiteral("focus")}) {
         auto *mb = new QPushButton(m.left(1).toUpper() + m.mid(1));
-        QObject::connect(mb, &QPushButton::clicked, statusLabel, [m, statusLabel, wallEdit, accentBtn, accent2Btn] {
+        QObject::connect(mb, &QPushButton::clicked, statusLabel, [m, statusLabel, wallEdit, accentBtn, accent2Btn, paintSwatch] {
             const CmdResult r = run(QStringLiteral("/usr/local/bin/flux-mode"), {m});
             statusLabel->setText(r.exitCode == 0 ? QStringLiteral("Mode set: %1").arg(m) : (r.err.isEmpty() ? r.out : r.err));
             const CmdResult a = run(QStringLiteral("/usr/local/bin/flux-theme"), {QStringLiteral("get"), QStringLiteral("accent")});
@@ -476,7 +476,7 @@ int main(int argc, char *argv[])
         updStatus->setText(r.out.isEmpty() ? (r.err.isEmpty() ? QStringLiteral("Check finished.") : r.err) : r.out);
         refreshUpd();
     });
-    QObject::connect(updInstall, &QPushButton::clicked, updStatus, [updStatus] {
+    QObject::connect(updInstall, &QPushButton::clicked, updStatus, [updStatus, refreshUpd] {
         if (QMessageBox::question(nullptr, QStringLiteral("Updates"), QStringLiteral("Take a rollback snapshot and install all signed updates now?")) != QMessageBox::Yes) return;
         const CmdResult r = run(QStringLiteral("pkexec"), {QStringLiteral("/usr/local/bin/flux"), QStringLiteral("update")}, QByteArray(), 900000);
         QMessageBox::information(nullptr, QStringLiteral("Updates"), r.exitCode == 0 ? QStringLiteral("Updates finished. Reboot if the kernel or libraries changed.") : (r.err.isEmpty() ? r.out : r.err));
@@ -526,7 +526,7 @@ int main(int argc, char *argv[])
     QObject::connect(aiPanel, &QPushButton::clicked, aiStatus, [] {
         QProcess::startDetached(QStringLiteral("quickshell"), {QStringLiteral("-c"), QStringLiteral("/usr/share/rime-shell"), QStringLiteral("ipc"), QStringLiteral("call"), QStringLiteral("ai-panel"), QStringLiteral("toggle")});
     });
-    QObject::connect(aiOn, &QPushButton::clicked, aiStatus, [aiStatus] {
+    QObject::connect(aiOn, &QPushButton::clicked, aiStatus, [aiStatus, refreshAi] {
         bool ok = false;
         const QString answer = QInputDialog::getText(nullptr, QStringLiteral("Turn on AI control"),
             QStringLiteral("AI control can move the mouse and type on this computer.\nA red badge shows while it is on. SUPER+SHIFT+X stops it at once.\nPasswords and payments still need your approval.\n\nType ENABLE to turn it on:"),

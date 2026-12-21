@@ -753,8 +753,11 @@ QString RedWindow::reportHtml(bool draft) const
                      .arg(htmlEsc(s.program), htmlEsc(s.asset), s.inScope ? QStringLiteral("Yes") : QStringLiteral("No"), htmlEsc(s.rules));
         h += QStringLiteral("</table>");
     }
+    int inScopeCount = 0;
+    for (const ScopeEntry &s : scopes)
+        if (s.inScope) ++inScopeCount;
     h += QStringLiteral("<h2>Summary</h2><div class=\"box\">%1 finding(s) recorded. %2 in-scope asset(s).</div>")
-             .arg(findings.size()).arg(scopes.count([](const ScopeEntry &s) { return s.inScope; }));
+             .arg(findings.size()).arg(inScopeCount);
     h += QStringLiteral("<h2>Method</h2><p>Authorised testing with Flux Red. Commands and output were recorded in the local run log. Test only what is listed in scope.</p>");
     h += QStringLiteral("<h2>Findings</h2>");
     if (findings.isEmpty()) h += QStringLiteral("<p>No findings were added.</p>");

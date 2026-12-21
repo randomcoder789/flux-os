@@ -12,13 +12,13 @@ target_include_directories(flux-ai-common PUBLIC src)
 target_link_libraries(flux-ai-common PUBLIC Qt6::Core Qt6::Network)
 
 add_executable(flux-ai-helper src/helper.cpp)
-target_link_libraries(flux-ai-helper PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(flux-ai-helper PRIVATE flux-ai-common Qt6::Core Qt6::Network)
 
 add_executable(flux-ai-client src/client.cpp)
 target_link_libraries(flux-ai-client PRIVATE flux-ai-common)
 
 add_executable(flux-ai-context src/context.cpp)
-target_link_libraries(flux-ai-context PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(flux-ai-context PRIVATE flux-ai-common Qt6::Core Qt6::Network)
 
 add_executable(flux-ai-term-bridge src/termbridge.cpp)
 target_link_libraries(flux-ai-term-bridge PRIVATE Qt6::Core)
@@ -27,7 +27,7 @@ if(UNIX AND NOT APPLE)
 endif()
 
 add_executable(flux-ai-inputd src/inputd.cpp)
-target_link_libraries(flux-ai-inputd PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(flux-ai-inputd PRIVATE flux-ai-common Qt6::Core Qt6::Network)
 
 add_executable(flux-ai-control src/control.cpp)
 target_link_libraries(flux-ai-control PRIVATE flux-ai-common)

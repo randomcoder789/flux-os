@@ -419,7 +419,7 @@ private:
 
         QJsonObject ctx;
         if (cmd == QStringLiteral("type") || cmd == QStringLiteral("key") || cmd == QStringLiteral("click") || cmd == QStringLiteral("drag")) {
-            ctx = parseObject(focusedContext());
+            ctx = parseObject(focusedContext().toUtf8());
             const bool sensitive = ctx.value(QStringLiteral("sensitive")).toBool(false);
             const QString kind = ctx.value(QStringLiteral("sensitive_kind")).toString();
             if (sensitive) {
@@ -468,7 +468,7 @@ private:
             const QString text = req.value(QStringLiteral("text")).toString();
             for (const QChar c : text) {
                 const KeyMap km = charKey(c);
-                if (!km.valid) { ok = false; message = QStringLiteral("Character not supported by the current US layout: U+%1").arg(c.unicode(), 4, 16, QLatin1Char('0')); break; }
+                if (!km.valid) { ok = false; message = QStringLiteral("Character not supported by the current US layout: U+%1").arg(QString::number(static_cast<uint>(c.unicode()), 16).rightJustified(4, QLatin1Char('0'))); break; }
                 if (km.shift) { emitEvent(m_keys[0].fd, EV_KEY, KEY_LEFTSHIFT, 1); syncDev(m_keys[0].fd); }
                 emitEvent(m_keys[0].fd, EV_KEY, km.code, 1); syncDev(m_keys[0].fd); ::usleep(8000);
                 emitEvent(m_keys[0].fd, EV_KEY, km.code, 0); syncDev(m_keys[0].fd);
