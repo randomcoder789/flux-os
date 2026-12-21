@@ -50,26 +50,34 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 chown builder:builder "$TMP"
 
+# Stage our own apps in srcroot/. makepkg uses $startdir/src as its build
+# workspace, and --cleanbuild deletes that folder; keeping the real sources
+# in srcroot/ stops makepkg from deleting the app's src/ directory.
+stage_local() {
+  local src="$1"
+  rm -rf "$TMP/$pkg"
+  mkdir -p "$TMP/$pkg/srcroot"
+  cp -a "$FLUX_ROOT/$src/." "$TMP/$pkg/srcroot/"
+  cp -f "$FLUX_ROOT/$src/PKGBUILD" "$TMP/$pkg/PKGBUILD"
+  rm -f "$TMP/$pkg/srcroot/PKGBUILD"
+  chown -R builder:builder "$TMP/$pkg"
+}
+
 for pkg in "${AUR_PKGS[@]}"; do
   log "building package: $pkg"
   rm -rf "$TMP/$pkg"
   if [ "$pkg" = "flux-browser" ]; then
     # Flux Browser is our own source in browser/, not an AUR package.
-    cp -a "$FLUX_ROOT/browser" "$TMP/$pkg"
-    chown -R builder:builder "$TMP/$pkg"
+    stage_local browser
   elif [ "$pkg" = "flux-office" ]; then
     # Flux Office is our own source in office/, not an AUR package.
-    cp -a "$FLUX_ROOT/office" "$TMP/$pkg"
-    chown -R builder:builder "$TMP/$pkg"
+    stage_local office
   elif [ "$pkg" = "flux-files" ]; then
-    cp -a "$FLUX_ROOT/files" "$TMP/$pkg"
-    chown -R builder:builder "$TMP/$pkg"
+    stage_local files
   elif [ "$pkg" = "flux-ai" ]; then
-    cp -a "$FLUX_ROOT/ai" "$TMP/$pkg"
-    chown -R builder:builder "$TMP/$pkg"
+    stage_local ai
   elif [ "$pkg" = "flux-red" ]; then
-    cp -a "$FLUX_ROOT/red" "$TMP/$pkg"
-    chown -R builder:builder "$TMP/$pkg"
+    stage_local red
   else
     runuser -u builder -- git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "$TMP/$pkg"
   fi

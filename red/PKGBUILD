@@ -11,9 +11,9 @@ source=()
 sha256sums=()
 
 build() {
-  cd "$startdir"
-  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-  cmake --build build
+  cd "$startdir/srcroot"
+  cmake -S . -B "$startdir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$startdir/build"
 }
 
 check() {
@@ -23,11 +23,11 @@ check() {
 
 package() {
   install -Dm755 "$startdir/build/flux-red" "$pkgdir/usr/bin/flux-red"
-  install -Dm755 "$startdir/scripts/flux-red-sandbox" "$pkgdir/usr/local/bin/flux-red-sandbox"
-  install -Dm755 "$startdir/scripts/flux-red-priv" "$pkgdir/usr/local/bin/flux-red-priv"
-  install -Dm755 "$startdir/scripts/flux-red-netns" "$pkgdir/usr/local/bin/flux-red-netns"
-  install -Dm755 "$startdir/scripts/flux-red-keylogger" "$pkgdir/usr/local/bin/flux-red-keylogger"
-  install -Dm755 "$startdir/scripts/flux-red-lab" "$pkgdir/usr/local/bin/flux-red-lab"
+  install -Dm755 "$startdir/srcroot/scripts/flux-red-sandbox" "$pkgdir/usr/local/bin/flux-red-sandbox"
+  install -Dm755 "$startdir/srcroot/scripts/flux-red-priv" "$pkgdir/usr/local/bin/flux-red-priv"
+  install -Dm755 "$startdir/srcroot/scripts/flux-red-netns" "$pkgdir/usr/local/bin/flux-red-netns"
+  install -Dm755 "$startdir/srcroot/scripts/flux-red-keylogger" "$pkgdir/usr/local/bin/flux-red-keylogger"
+  install -Dm755 "$startdir/srcroot/scripts/flux-red-lab" "$pkgdir/usr/local/bin/flux-red-lab"
   install -d "$pkgdir/usr/share/flux/red/lab"
-  cp -a "$startdir/lab/." "$pkgdir/usr/share/flux/red/lab/"
+  cp -a "$startdir/srcroot/lab/." "$pkgdir/usr/share/flux/red/lab/"
 }
