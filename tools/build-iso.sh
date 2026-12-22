@@ -63,6 +63,7 @@ cp -a "$FLUX_ROOT/profiles/flux/." "$STAGE/"
 # Calamares configuration is copied only into the live image.
 mkdir -p "$STAGE/airootfs/etc/calamares"
 cp -a "$FLUX_ROOT/installer/calamares/." "$STAGE/airootfs/etc/calamares/"
+mkdir -p "$STAGE/airootfs/usr/local/bin"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-install-boot" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-boot-install" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-wifi" "$STAGE/airootfs/usr/local/bin/"
