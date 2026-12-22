@@ -97,28 +97,37 @@ mkdir -p "$MNT/etc/sudoers.d"
 printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/zz-flux-test"
 chmod 440 "$MNT/etc/sudoers.d/zz-flux-test"
 
-# Test-only autologin and measurement hook. This is never added to the image.
-mkdir -p "$MNT/etc/systemd/system/getty@tty1.service.d"
-cat > "$MNT/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin matt --noclear %I $TERM
+# Test-only greetd autologin and measurement hook. This is never in the image.
+mkdir -p "$MNT/etc/greetd"
+cat > "$MNT/etc/greetd/config.toml" <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/local/bin/flux-qemu-test"
+user = "matt"
 EOF
-cat > "$MNT/home/.bash_profile.test" <<'EOF'
-if [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ]; then
-  export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
-  echo "FLUX_TEST_START" | tee /dev/ttyS0 >/dev/null 2>&1 || true
-  /usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
-  sleep 45
-  /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
-  /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
-  sync
-  { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | tee /dev/ttyS0 >/dev/null 2>&1 || true
-  { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | tee /dev/ttyS0 >/dev/null 2>&1 || true
-  sleep 1
-  sudo -n poweroff || true
-fi
+cat > "$MNT/usr/local/bin/flux-qemu-test" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+export HOME="${HOME:-/home/matt}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
+serial() {
+  sudo -n tee /dev/ttyS0 >/dev/null 2>&1 || tee /dev/ttyS0 >/dev/null 2>&1 || true
+}
+printf 'FLUX_TEST_START\n' | serial
+/usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
+sleep 45
+/usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
+/usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
+sync
+{ echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | serial
+{ echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | serial
+sleep 1
+sudo -n poweroff || true
 EOF
+chmod 755 "$MNT/usr/local/bin/flux-qemu-test"
 
 log "configuring the test system in chroot"
 mount --bind /dev "$MNT/dev"
@@ -132,14 +141,12 @@ CHROOT_MOUNTED=1
 cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
 #!/usr/bin/env bash
 set -euo pipefail
-# Disable the greeter on this test disk; log in matt on tty1 instead.
-systemctl disable greetd.service >/dev/null 2>&1 || true
-systemctl mask greetd.service >/dev/null
-systemctl set-default multi-user.target >/dev/null
+# Use greetd autologin on tty1, like the installed system.
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/autovt@tty1.service /etc/systemd/system/getty.target.wants/getty@tty1.service
+systemctl enable greetd.service >/dev/null
+systemctl set-default graphical.target >/dev/null
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty -s /bin/bash matt
-cp /home/.bash_profile.test /home/matt/.bash_profile
-chown matt:matt /home/matt/.bash_profile
-systemctl enable getty@tty1.service >/dev/null
 # Virtio/AHCI modules so the test disk can boot in QEMU.
 cat > /etc/mkinitcpio.conf.d/zz-flux-qemu-test.conf <<'EOF'
 MODULES+=(virtio_blk virtio_pci virtio_scsi sd_mod ahci)
@@ -148,11 +155,7 @@ mkinitcpio -P
 CHROOT
 chmod 755 "$MNT/root/flux-test-setup.sh"
 chroot "$MNT" /root/flux-test-setup.sh
-# The test kernel uses ttyS0 as its only console, so multi-user does not pull
-# getty.target or tty1. Add the test getty directly to multi-user.target.
-mkdir -p "$MNT/etc/systemd/system/multi-user.target.wants"
-ln -sfn /usr/lib/systemd/system/getty@.service "$MNT/etc/systemd/system/multi-user.target.wants/getty@tty1.service"
-rm -f "$MNT/root/flux-test-setup.sh" "$MNT/home/.bash_profile.test"
+rm -f "$MNT/root/flux-test-setup.sh"
 
 log "installing systemd-boot and the test entry on the EFI partition"
 mkdir -p "$MNT/boot/efi/EFI/systemd" "$MNT/boot/efi/EFI/BOOT" "$MNT/boot/efi/EFI/flux" "$MNT/boot/efi/loader/entries"
