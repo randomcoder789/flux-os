@@ -79,7 +79,7 @@ Other settings:
 - AI cannot bypass the lock screen or polkit dialogs. Lock, suspend or logout turns control off.
 - Passwords: AI typing into a reported password field is refused; Matt types passwords. Payment clicks need a one-time approval. Detection relies on browser focus reporting and is best effort. Delete and send actions are not detected automatically, so Matt must supervise and approve them; the broker only gates password and payment context today.
 - Every broker action and refusal is appended to `~/.local/share/flux/ai/control.log`. Typed text is logged as a length, never as content.
-- Kill switch: **SUPER+SHIFT+X** runs `flux-ai-panic`: turns control off, stops the broker and helper, releases keys and buttons, destroys devices and removes state files.
+- Kill switch: **SUPER+SHIFT+X** (also **SUPER+CTRL+SHIFT+X**) runs `flux-ai-panic`: turns control off, stops the broker and helper, releases keys and buttons, destroys devices and removes state files.
 
 ## What is not protected
 

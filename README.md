@@ -145,9 +145,9 @@ If the touch keyboard does not open in an app, swipe up from the bottom edge, or
 - **Swipe up from the bottom centre** for the on-screen keyboard.
 - **Tap the bottom centre** for wallpaper. **Tap the bottom left for the power menu** if the edge swipe is awkward.
 - **SUPER + Q** opens the app launcher on a Type Cover or keyboard.
-- **SUPER + A** opens OpenRouter chat and Freebuff together.
+- **SUPER + A** opens the Flux AI wheel. **SUPER + ALT + A** opens OpenRouter chat and Freebuff together.
 - **SUPER + SHIFT + A** opens the Flux AI side panel. Press **Read window** to preview what will be sent, then **Send**.
-- **SUPER + SHIFT + X** is the AI control kill switch (`flux-ai-panic`).
+- **SUPER + SHIFT + X** (also **SUPER + CTRL + SHIFT + X**) is the AI control kill switch (`flux-ai-panic`).
 - **SUPER + SHIFT + R** locks or unlocks auto-rotation. You can also run `flux rotate lock` / `flux rotate unlock`.
 - **Flux Files** (`flux files`) is the small file manager: folders, open, new folder, rename and trash.
 - **Flux Red** (`flux red`) is the authorised testing console. All listed tools are preinstalled; every launch is recorded in a private SQLite run log.
@@ -199,9 +199,9 @@ flux firewall status          # nftables firewall state and listening ports
 flux updates status           # signed updates waiting from the daily timer
 ```
 
-The **AI Start** launcher, **SUPER + A**, and `flux ai start` open OpenRouter chat and Freebuff together. The OpenRouter key is stored in the encrypted system keyring (`gnome-keyring`/`libsecret`), never in a plain file or login environment. The shared helper starts on demand and exits after 5 minutes idle. The side panel is opt-in: press **Read window**, check the preview, then **Send**.
+The **AI Start** launcher, **SUPER + ALT + A**, and `flux ai start` open OpenRouter chat and Freebuff together. **SUPER + A** and the keyboard emoji key open the Flux AI wheel. The OpenRouter key is stored in the encrypted system keyring (`gnome-keyring`/`libsecret`), never in a plain file or login environment. The shared helper starts on demand and exits after 5 minutes idle. The side panel is opt-in: press **Read window**, check the preview, then **Send**.
 
-AI control creates virtual mice and keyboards only while Matt turns it on with a confirmation. It is off at every login, shows a red badge, needs approval for payment or password-sensitive actions, and has a **SUPER + SHIFT + X** kill switch. niri has one cursor and one keyboard focus, so AI cannot run two pointers or target a background window. See `docs/ai.md` and `docs/security.md`.
+AI control creates virtual mice and keyboards only while Matt turns it on with a confirmation. It is off at every login, shows a red badge, needs approval for payment or password-sensitive actions, and has a **SUPER + SHIFT + X** (or **SUPER + CTRL + SHIFT + X**) kill switch. niri has one cursor and one keyboard focus, so AI cannot run two pointers or target a background window. See `docs/ai.md` and `docs/security.md`.
 
 ### Optional tool groups
 

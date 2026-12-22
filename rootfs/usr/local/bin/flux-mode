@@ -82,6 +82,7 @@ case "${1:-status}" in
   *) usage >&2; exit 2 ;;
 esac
 
+"$THEME" set mode.name "$1" >/dev/null
 printf '%s\n' "$1" > "$CFG_DIR/mode"
 write_shortcuts "$1"
 "$THEME" apply >/dev/null

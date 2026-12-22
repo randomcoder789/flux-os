@@ -59,7 +59,6 @@ binds {
     // Mode shortcuts (Study, Build, Red, Focus) are written by flux-mode.
     Mod+Return repeat=false { spawn "foot"; }
     Mod+Q repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-launcher" "toggle"; }
-    // Super+A: one hotkey opens OpenRouter chat and Freebuff together.
     // Super+A (AI key): open the Flux AI wheel. Hold is a short press here.
     Mod+A repeat=false { spawn "/usr/local/bin/flux-ai-wheel"; }
     // Super+Alt+A: open OpenRouter chat and Freebuff together (AI Start).
@@ -72,8 +71,9 @@ binds {
     Mod+E repeat=false { spawn "/usr/local/bin/flux-emoji"; }
     // Super+Shift+A: open or close the Flux AI side panel.
     Mod+Shift+A repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "ai-panel" "toggle"; }
-    // Super+Shift+X: emergency stop for AI control and screen reading.
+    // Super+Shift+X (also Super+Ctrl+Shift+X): emergency stop for AI control and screen reading.
     Mod+Shift+X repeat=false { spawn "/usr/local/bin/flux-ai-panic"; }
+    Mod+Ctrl+Shift+X repeat=false { spawn "/usr/local/bin/flux-ai-panic"; }
     // Super+Shift+R: lock or unlock auto-rotation.
     Mod+Shift+R repeat=false { spawn "/usr/local/bin/flux-rotate" "toggle"; }
     Mod+D repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-home" "toggle"; }

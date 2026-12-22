@@ -50,9 +50,17 @@ PanelWindow {
         { id: "rewrite", label: "Rewrite", glyph: "~" },
         { id: "screenshot", label: "Screenshot", glyph: "*" }
     ]
+    // Honour ai.wheel_actions from the shared theme file; keep all actions as a fallback.
+    readonly property var enabledActions: {
+        const wanted = FluxTheme.wheelActions || []
+        const ids = wanted.map(function (x) { return String(x).toLowerCase() })
+        if (ids.length === 0) return actions
+        const picked = actions.filter(function (a) { return ids.indexOf(a.id) >= 0 })
+        return picked.length > 0 ? picked : actions
+    }
 
     function labelFor(id) {
-        for (let i = 0; i < actions.length; i++) if (actions[i].id === id) return actions[i].label
+        for (let i = 0; i < enabledActions.length; i++) if (enabledActions[i].id === id) return enabledActions[i].label
         return id
     }
     function promptFor(id) {
@@ -150,11 +158,11 @@ PanelWindow {
             }
         }
         Repeater {
-            model: root.actions
+            model: root.enabledActions
             delegate: Rectangle {
                 required property var modelData
                 required property int index
-                readonly property real ang: (-90 + index * (360 / root.actions.length)) * Math.PI / 180
+                readonly property real ang: (-90 + index * (360 / root.enabledActions.length)) * Math.PI / 180
                 x: wheel.width / 2 + Math.cos(ang) * root.theme.px(160) - width / 2
                 y: wheel.height / 2 + Math.sin(ang) * root.theme.px(160) - height / 2
                 width: root.theme.touchMode ? root.theme.px(86) : root.theme.px(76)

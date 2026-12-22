@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# flux-ai-panic — kill switch for AI control (SUPER+SHIFT+X).
+# flux-ai-panic — kill switch for AI control (SUPER+SHIFT+X or SUPER+CTRL+SHIFT+X).
 # Stops the broker and helper at once, releases keys and buttons, removes devices.
 set -u
 
