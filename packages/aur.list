@@ -10,11 +10,16 @@ flux-office
 flux-files
 flux-ai
 flux-red
+# Python libraries from the AUR needed by dnsrecon and theHarvester.
+python-limits
+python-slowapi
+python-stamina
+python-aiomultiprocess
 # Tool packages that exist only on the AUR (preinstalled in the image).
 ffuf
 subfinder
 responder
-hash-identifier
+hashid
 crunch
 theharvester-git
 python-dnsrecon

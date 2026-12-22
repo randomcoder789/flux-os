@@ -43,6 +43,9 @@ gpg --dearmor < /etc/flux-build-key.asc > /usr/share/flux/flux-build-key.gpg 2>/
 log "refreshing pacman and installing build tools"
 pacman -Sy --noconfirm --needed base-devel git archiso sudo python ldc liblphobos cmake ninja pkgconf qt6-base qt6-webengine libzip libxml2 sqlite gnupg
 
+log "checking AUR package list and dependencies"
+python "$FLUX_ROOT/tools/check-aur.py" "$FLUX_ROOT/packages/aur.list"
+
 log "preflight: compiling local app sources"
 "$FLUX_ROOT/tools/check-app-sources.sh"
 
@@ -64,6 +67,24 @@ stage_local() {
   cp -f "$FLUX_ROOT/$src/PKGBUILD" "$TMP/$pkg/PKGBUILD"
   rm -f "$TMP/$pkg/srcroot/PKGBUILD"
   chown -R builder:builder "$TMP/$pkg"
+}
+
+# Make packages built earlier in this loop available to makepkg --syncdeps.
+# Some AUR tools depend on other AUR packages from aur.list.
+publish_local_repo() {
+  shopt -s nullglob
+  local pkgs=()
+  for f in "$AUR_REPO"/*.pkg.tar.*; do
+    [[ "$f" == *.sig ]] || pkgs+=("$f")
+  done
+  shopt -u nullglob
+  [ "${#pkgs[@]}" -gt 0 ] || return 0
+  runuser -u builder -- env HOME=/home/builder \
+    repo-add --sign --key "$BUILD_FPR" "$AUR_REPO/flux-aur.db.tar.gz" "${pkgs[@]}" >/dev/null
+  if ! grep -q '^\[flux-aur\]' /etc/pacman.conf; then
+    printf '\n[flux-aur]\nSigLevel = Required TrustedOnly\nServer = file://%s\n' "$AUR_REPO" >> /etc/pacman.conf
+  fi
+  pacman -Sy --noconfirm >/dev/null
 }
 
 for pkg in "${AUR_PKGS[@]}"; do
@@ -108,15 +129,11 @@ EOF
   cp -f "${built[@]}" "$AUR_REPO/"
   # Remove debug packages if the AUR PKGBUILD produced any.
   rm -f "$AUR_REPO"/*-debug-*.pkg.tar.* 2>/dev/null || true
+  publish_local_repo
 done
 
 log "publishing local repository at $AUR_REPO"
-rm -f "$AUR_REPO"/flux-aur.db "$AUR_REPO"/flux-aur.files
-shopt -s nullglob
-repo_pkgs=("$AUR_REPO"/*.pkg.tar.*)
-[ "${#repo_pkgs[@]}" -gt 0 ] || die "no built AUR packages found"
-runuser -u builder -- env HOME=/home/builder repo-add --sign --key "$BUILD_FPR" "$AUR_REPO/flux-aur.db.tar.gz" "${repo_pkgs[@]}"
-shopt -u nullglob
+publish_local_repo
 
 ls -lh "$AUR_REPO"
 log "AUR build complete"

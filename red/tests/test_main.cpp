@@ -30,6 +30,18 @@ int main(int argc, char **argv)
     }
     check(hasGhidra, QStringLiteral("Ghidra is optional"));
     check(hasKeyRisky, QStringLiteral("risky tools are marked"));
+    const struct { const char *id; const char *binary; } expectedCommands[] = {
+        {"ffuf", "ffuf"}, {"subfinder", "subfinder"}, {"responder", "responder"},
+        {"hashid", "hashid"}, {"crunch", "crunch"}, {"harvester", "theHarvester"},
+        {"dnsrecon", "dnsrecon"}, {"cewl", "cewl"},
+    };
+    for (const auto &expected : expectedCommands) {
+        bool found = false;
+        for (const Tool &t : tools) {
+            if (t.id == QLatin1String(expected.id) && t.binary == QLatin1String(expected.binary)) found = true;
+        }
+        check(found, QStringLiteral("%1 calls %2").arg(QLatin1String(expected.id), QLatin1String(expected.binary)));
+    }
     check(sandboxMode(tools.first(), false) == QStringLiteral("net"), QStringLiteral("network tools use network sandbox"));
 
     const Tool *nmap = nullptr;

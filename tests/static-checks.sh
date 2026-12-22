@@ -37,7 +37,7 @@ done
 
 # ── 2. Python syntax ────────────────────────────────────────────────────────
 py_ok=0
-for f in tests/check-packages.py tests/check-ooxml.py installer/calamares/flux-calamares-safety.py; do
+for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py; do
   if python -m py_compile "$f" 2>"$TMP/pyerr"; then py_ok=$((py_ok + 1)); else bad "python syntax: $f: $(cat "$TMP/pyerr")"; fi
 done
 [ "$py_ok" -gt 0 ] && pass "python syntax"
