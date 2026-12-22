@@ -125,7 +125,8 @@ mount --bind /dev "$MNT/dev"
 mount --bind /dev/pts "$MNT/dev/pts"
 mount -t proc proc "$MNT/proc"
 mount -t sysfs sysfs "$MNT/sys"
-mount --bind /run "$MNT/run"
+mkdir -p "$MNT/run"
+mount -t tmpfs -o mode=755 tmpfs "$MNT/run"
 CHROOT_MOUNTED=1
 
 cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
@@ -133,12 +134,12 @@ cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
 set -euo pipefail
 # Disable the greeter on this test disk; log in matt on tty1 instead.
 systemctl disable greetd.service >/dev/null 2>&1 || true
-systemctl mask greetd.service >/dev/null 2>&1 || true
-systemctl set-default multi-user.target >/dev/null 2>&1 || true
+systemctl mask greetd.service >/dev/null
+systemctl set-default multi-user.target >/dev/null
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty -s /bin/bash matt
 cp /home/.bash_profile.test /home/matt/.bash_profile
 chown matt:matt /home/matt/.bash_profile
-systemctl enable getty@tty1.service >/dev/null 2>&1 || true
+systemctl enable getty@tty1.service >/dev/null
 # Virtio/AHCI modules so the test disk can boot in QEMU.
 cat > /etc/mkinitcpio.conf.d/zz-flux-qemu-test.conf <<'EOF'
 MODULES+=(virtio_blk virtio_pci virtio_scsi sd_mod ahci)
