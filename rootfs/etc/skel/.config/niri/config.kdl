@@ -1,6 +1,10 @@
 // Flux niri configuration for the Surface Pro 9 (1280x1920 logical at 1.5 scale).
 // After editing, niri reloads this file automatically.
 
+// niri allows includes only at the top level.
+include optional=true "flux-theme.kdl"
+include optional=true "flux-mode.kdl"
+
 input {
     touchpad {
         tap
@@ -24,7 +28,6 @@ output "eDP-1" {
 
 layout {
     // Colours follow ~/.config/flux/theme.toml through flux-theme.
-    include "flux-theme.kdl"
     gaps 8
     center-focused-column "never"
     focus-ring {
@@ -54,7 +57,6 @@ spawn-at-startup "/usr/local/bin/flux-firstlogin"
 // Alt+Tab is handled by niri; Rime Shell covers the rest.
 binds {
     // Mode shortcuts (Study, Build, Red, Focus) are written by flux-mode.
-    include "flux-mode.kdl"
     Mod+Return repeat=false { spawn "foot"; }
     Mod+Q repeat=false { spawn "quickshell" "-c" "/usr/share/rime-shell" "ipc" "call" "dashboard-launcher" "toggle"; }
     // Super+A: one hotkey opens OpenRouter chat and Freebuff together.

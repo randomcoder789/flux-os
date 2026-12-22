@@ -96,6 +96,27 @@ EOF
 mkdir -p "$MNT/etc/sudoers.d"
 printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/zz-flux-test"
 chmod 440 "$MNT/etc/sudoers.d/zz-flux-test"
+chown -R 0:0 "$MNT/etc/sudoers.d" "$MNT/etc/sudoers" 2>/dev/null || true
+chmod 750 "$MNT/etc/sudoers.d"
+
+# Test-only greetd autologin into the Flux desktop on tty1. Never in the image.
+mkdir -p "$MNT/etc/greetd"
+cat > "$MNT/etc/greetd/config.toml" <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+command = "/usr/local/bin/flux-qemu-desktop"
+user = "matt"
+EOF
+cat > "$MNT/usr/local/bin/flux-qemu-desktop" <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+export HOME="${HOME:-/home/matt}"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+exec /usr/local/bin/flux-session >/tmp/flux-session-tty1.log 2>&1
+EOF
+chmod 755 "$MNT/usr/local/bin/flux-qemu-desktop"
 
 # Test-only serial autologin and measurement hook. This is never in the image.
 cat > "$MNT/usr/local/bin/flux-qemu-test" <<'EOF'
@@ -103,24 +124,30 @@ cat > "$MNT/usr/local/bin/flux-qemu-test" <<'EOF'
 set -uo pipefail
 export HOME="${HOME:-/home/matt}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
 serial() {
   sudo -n tee /dev/ttyS0 >/dev/null 2>&1 || tee /dev/ttyS0 >/dev/null 2>&1 || true
 }
 log() { printf 'FLUX_TEST_LOG: %s\n' "$*" | serial; }
 log "started: user=$(id -un) runtime=${XDG_RUNTIME_DIR}"
 printf 'FLUX_TEST_START\n' | serial
-/usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
-sleep 45
-if pgrep -x niri >/dev/null 2>&1; then log "niri is running"; else log "niri is NOT running"; fi
-sed 's/^/FLUX_SESSION: /' /tmp/flux-session.log | serial
+log "before wait: greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no)"
+sleep 40
+if ! pgrep -x niri >/dev/null 2>&1; then sleep 15; fi
+log "greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no) quickshell=$(pgrep -x quickshell >/dev/null && echo yes || echo no)"
+log "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
+if [ -f /tmp/flux-session-tty1.log ]; then
+  sed 's/^/NIRI_TTY1: /' /tmp/flux-session-tty1.log | tail -60 | serial
+else
+  log "no /tmp/flux-session-tty1.log"
+fi
+journalctl -b -u greetd --no-pager 2>/dev/null | tail -15 | sed 's/^/GREETD: /' | serial
 /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
 /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
 sync
 { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | serial
 { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | serial
 sleep 1
-sudo -n poweroff || true
+sudo -n poweroff || sudo -n systemctl poweroff || true
 EOF
 chmod 755 "$MNT/usr/local/bin/flux-qemu-test"
 
@@ -136,7 +163,10 @@ CHROOT_MOUNTED=1
 cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
 #!/usr/bin/env bash
 set -euo pipefail
-systemctl set-default multi-user.target >/dev/null
+systemctl set-default graphical.target >/dev/null
+systemctl disable getty@tty1.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/autovt@tty1.service /etc/systemd/system/getty.target.wants/getty@tty1.service
+systemctl enable greetd.service >/dev/null
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 mkdir -p /home/matt
@@ -196,15 +226,34 @@ ACCEL=(-accel tcg -cpu max)
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
 log "booting QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
 set +e
+rm -f "$SERIAL"
 timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" \
   -machine q35 \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
   -drive file="$ROOT_IMG",if=virtio,format=raw \
   -drive file="$ESP_IMG",if=virtio,format=raw \
+  -vga none -device virtio-gpu-pci \
   -nic none -display none -monitor none \
-  -serial "file:$SERIAL" -no-reboot >/dev/null 2>&1
-qrc=$?
+  -serial "file:$SERIAL" -no-reboot >/dev/null 2>&1 &
+QPID=$!
+qrc=0
+elapsed=0
+while kill -0 "$QPID" 2>/dev/null; do
+  if grep -q 'FLUX_APPRAM_END' "$SERIAL" 2>/dev/null; then
+    sleep 3
+    kill "$QPID" 2>/dev/null || true
+    break
+  fi
+  if [ "$elapsed" -ge "$((TIMEOUT + 15))" ]; then
+    kill "$QPID" 2>/dev/null || true
+    qrc=124
+    break
+  fi
+  sleep 2
+  elapsed=$((elapsed + 2))
+done
+wait "$QPID" 2>/dev/null || qrc=$?
 set -e
 log "QEMU exit code $qrc (124 means the timeout was reached)"
 
@@ -214,22 +263,22 @@ if ! grep -q 'FLUX_IDLE_END' "$SERIAL" 2>/dev/null; then
   exit 1
 fi
 
-used="$(sed -n 's/^FLUX_IDLE_USED_MIB=\([0-9][0-9]*\).*/\1/p' "$SERIAL" | tail -1)"
-result="$(grep -m1 '^RESULT:' "$SERIAL" || true)"
+used="$(tr -d '\r' < "$SERIAL" | sed -n 's/^FLUX_IDLE_USED_MIB=\([0-9][0-9]*\).*/\1/p' | tail -1)"
+result="$(tr -d '\r' < "$SERIAL" | grep -m1 '^RESULT:' || true)"
 {
   echo "Flux QEMU idle RAM test (8 GiB VM, no network, browser closed)"
   echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "Memory used: ${used:-unknown} MiB (target 600 MiB, stretch 450 MiB)"
   echo "$result"
   echo "--- guest measure-idle output ---"
-  sed -n '/^FLUX_IDLE_BEGIN$/,/^FLUX_IDLE_END$/p' "$SERIAL" | sed '1d;$d'
+  tr -d '\r' < "$SERIAL" | sed -n '/^FLUX_IDLE_BEGIN$/,/^FLUX_IDLE_END$/p' | sed '1d;$d'
 } > "$OUT_DIR/idle-ram.txt"
 cat "$OUT_DIR/idle-ram.txt"
 {
   echo "Flux QEMU per-app RAM report (8 GiB VM, no network, browser closed)"
   echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "--- guest measure-app-ram output ---"
-  sed -n '/^FLUX_APPRAM_BEGIN$/,/^FLUX_APPRAM_END$/p' "$SERIAL" | sed '1d;$d'
+  tr -d '\r' < "$SERIAL" | sed -n '/^FLUX_APPRAM_BEGIN$/,/^FLUX_APPRAM_END$/p' | sed '1d;$d'
 } > "$OUT_DIR/app-ram.txt"
 
 if [ -z "$used" ]; then

@@ -113,7 +113,7 @@ for i, line in enumerate(text.splitlines(), 1):
         print(f"FAIL  KDL: {p}: extra }} at line {i}", file=sys.stderr); bad = True; break
 if depth != 0:
     print(f"FAIL  KDL: {p}: unbalanced braces (depth {depth})", file=sys.stderr); bad = True
-for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate', 'include "flux-theme.kdl"', 'include "flux-mode.kdl"', 'Mod+Space', 'F20', 'Mod+E', '/usr/local/bin/flux-ai-wheel', '/usr/local/bin/flux-palette']:
+for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate', 'include optional=true "flux-theme.kdl"', 'include optional=true "flux-mode.kdl"', 'Mod+Space', 'F20', 'Mod+E', '/usr/local/bin/flux-ai-wheel', '/usr/local/bin/flux-palette']:
     if key not in text:
         print(f"FAIL  KDL: missing {key}", file=sys.stderr); bad = True
 if not bad:
