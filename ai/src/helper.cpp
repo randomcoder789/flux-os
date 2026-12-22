@@ -144,10 +144,9 @@ private:
         auto *buf = new QByteArray;
         auto *done = new bool(false);
 
-        connect(sock, &QLocalSocket::disconnected, reply, [reply, buf, done] {
-            if (!*done) reply->abort();
-            delete buf;
-            delete done;
+        connect(sock, &QLocalSocket::disconnected, reply, [reply] {
+            // The finished handler owns buf and done; just stop the request if the client left.
+            reply->abort();
         });
         connect(reply, &QNetworkReply::readyRead, this, [this, reply, sock, buf, done] {
             buf->append(reply->readAll());

@@ -59,6 +59,12 @@ QString browserContextFile()
                                   .arg(QCoreApplication::applicationPid()));
 }
 
+QString browserConfigPath()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+        .filePath(QStringLiteral("flux/flux-browser.conf"));
+}
+
 QString sanitizeField(QString s)
 {
     s.replace(QLatin1Char('\t'), QLatin1Char(' '));
@@ -95,6 +101,7 @@ BrowserWindow::BrowserWindow(AdBlock *adblock, QWebEngineProfile *profile,
     } else {
         m_profile = QWebEngineProfile::defaultProfile();
     }
+    if (m_ownsProfile && m_adblock) m_profile->setUrlRequestInterceptor(m_adblock);
 
     if (m_private) {
         ++g_privateWindows;
@@ -102,7 +109,7 @@ BrowserWindow::BrowserWindow(AdBlock *adblock, QWebEngineProfile *profile,
         if (!cf.isEmpty()) QFile::remove(cf);
     }
 
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    QSettings settings(browserConfigPath(), QSettings::IniFormat);
     m_sleepMinutes = qBound(1, settings.value(QStringLiteral("tabSleepMinutes"), 5).toInt(), 240);
     if (qEnvironmentVariableIsSet("FLUX_BROWSER_SLEEP_MINUTES")) {
         bool ok = false;
@@ -244,14 +251,17 @@ BrowserWindow::BrowserWindow(AdBlock *adblock, QWebEngineProfile *profile,
 
     connect(m_profile, &QWebEngineProfile::downloadRequested, this, &BrowserWindow::handleDownload);
     connect(m_adblock, &AdBlock::requestBlocked, this, [this](const QUrl &, const QString &host) {
-        auto *page = m_tabs->currentWidget();
-        TabState *st = stateForPage(page);
-        if (!st) return;
-        const QString pageHost = st->url.host();
-        if (host.isEmpty() || pageHost.isEmpty() || pageHost == host || pageHost.endsWith(QLatin1Char('.') + host) || host.endsWith(QLatin1Char('.') + pageHost)) {
-            st->blocked += 1;
-            updateShield();
+        const QString blockedHost = host.trimmed().toLower();
+        for (auto it = m_states.begin(); it != m_states.end(); ++it) {
+            TabState &st = it.value();
+            const QString pageHost = st.url.host().toLower();
+            if (blockedHost.isEmpty() || pageHost.isEmpty() || pageHost == blockedHost
+                || pageHost.endsWith(QLatin1Char('.') + blockedHost)
+                || blockedHost.endsWith(QLatin1Char('.') + pageHost)) {
+                st.blocked += 1;
+            }
         }
+        updateShield();
     });
 
     // Tab sleep timer. It checks every 30 seconds; no page scripts or
@@ -593,7 +603,7 @@ void BrowserWindow::stop()
 
 void BrowserWindow::goHome()
 {
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    QSettings settings(browserConfigPath(), QSettings::IniFormat);
     const QString home = settings.value(QStringLiteral("homeUrl"), QStringLiteral("https://duckduckgo.com/")).toString();
     openUrl(QUrl(home));
 }
@@ -626,14 +636,15 @@ void BrowserWindow::newPrivateWindow()
 QStringList BrowserWindow::readRecords(const QString &key) const
 {
     if (m_private) return {};
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    QSettings settings(browserConfigPath(), QSettings::IniFormat);
     return settings.value(key).toStringList();
 }
 
 void BrowserWindow::writeRecords(const QString &key, const QStringList &records)
 {
     if (m_private) return;
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    QDir().mkpath(QFileInfo(browserConfigPath()).absolutePath());
+    QSettings settings(browserConfigPath(), QSettings::IniFormat);
     settings.setValue(key, records);
 }
 
@@ -836,6 +847,7 @@ void BrowserWindow::addDownload(const QString &path)
 void BrowserWindow::handleDownload(QWebEngineDownloadRequest *download)
 {
     if (!download) return;
+    if (download->state() != QWebEngineDownloadRequest::DownloadRequested) return;
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
     if (dir.isEmpty()) dir = QDir::homePath();
     QDir().mkpath(dir);

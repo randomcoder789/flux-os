@@ -34,6 +34,7 @@ struct Colors {
     double panelOpacity = 0.94;
     int radius = 14;
     int barHeight = 44;
+    int blur = 0;
     double fontScale = 1.0;
     bool animation = false;
     bool touchMode = false;
@@ -73,6 +74,8 @@ inline Colors load()
     c.panelOpacity = o.value(QStringLiteral("panel_opacity")).toDouble(c.panelOpacity);
     c.radius = o.value(QStringLiteral("radius")).toInt(c.radius);
     c.barHeight = o.value(QStringLiteral("bar_height")).toInt(c.barHeight);
+    c.blur = o.value(QStringLiteral("blur")).toInt(0);
+    if (c.blur < 0 || c.blur > 100) c.blur = 0;
     c.fontScale = o.value(QStringLiteral("font_scale")).toDouble(c.fontScale);
     c.animation = o.value(QStringLiteral("animation")).toBool(c.animation);
     c.touchMode = o.value(QStringLiteral("touch_mode")).toBool(c.touchMode);

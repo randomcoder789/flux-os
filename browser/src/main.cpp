@@ -30,8 +30,10 @@ int main(int argc, char *argv[])
 
     AdBlock adblock;
     adblock.load();
+    QWebEngineProfile *defaultProfile = QWebEngineProfile::defaultProfile();
+    defaultProfile->setUrlRequestInterceptor(&adblock);
 
-    BrowserWindow window(&adblock, QWebEngineProfile::defaultProfile(), false);
+    BrowserWindow window(&adblock, defaultProfile, false);
     window.show();
 
     const QStringList args = QCoreApplication::arguments();
