@@ -128,6 +128,71 @@ for pkg in "${AUR_PKGS[@]}"; do
     runuser -u builder -- git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "$TMP/$pkg"
   fi
 
+  # The AUR python-aiomultiprocess is still 0.9.0, whose old flit metadata
+  # no longer builds with flit_core 4. Use upstream 0.9.1 and allow flit_core 4.
+  if [ "$pkg" = "python-aiomultiprocess" ]; then
+    python - "$TMP/$pkg/PKGBUILD" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+for old, new in (
+    ("pkgver=0.9.0", "pkgver=0.9.1"),
+    ("git+$url.git#tag=abaf2dbafa5582d80645eb0e40da4bc8a1c751a1?signed", "git+$url.git#tag=v$pkgver?signed"),
+    ("9A24B14A6239AA5A450708B671FCFA26C45D960E", "C70030BE32120055ADDDB54A92832FAD4EE51BC2"),
+):
+    if old not in text:
+        raise SystemExit("python-aiomultiprocess PKGBUILD changed; update the Flux 0.9.1 patch")
+    text = text.replace(old, new, 1)
+needle = "\tgit -C $_pkgname clean -dfx\n"
+if needle not in text:
+    raise SystemExit("python-aiomultiprocess prepare() changed; update the Flux 0.9.1 patch")
+text = text.replace(
+    needle,
+    needle + "\tsed -i 's/flit_core >=2,<4/flit_core >=2/' \"$_pkgname/pyproject.toml\"\n",
+    1,
+)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
+PY
+  fi
+
+  # The AUR ffuf package is still on 2.1.0. Use the current upstream 2.3.0.
+  if [ "$pkg" = "ffuf" ]; then
+    python - "$TMP/$pkg/PKGBUILD" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+for old, new in (
+    ("pkgver=2.1.0", "pkgver=2.3.0"),
+    ("52d3daf5b97528a74b7b3305decd4bb01a553a8f18d39fc107ebc15dc3113de7", "cdb2e58259f380862850eba587f71a9dc1738fb5edc1ea60414fae30fd0ed4f2"),
+):
+    if old not in text:
+        raise SystemExit("ffuf PKGBUILD changed; update the Flux 2.3.0 patch")
+    text = text.replace(old, new, 1)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
+PY
+  fi
+
+  # theHarvester needs flit_core 4 support and the flit backend at build time.
+  if [ "$pkg" = "theharvester-git" ]; then
+    python - "$TMP/$pkg/PKGBUILD" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+old_deps = "makedepends=(git python-{build,installer,wheel} python-setuptools)"
+new_deps = "makedepends=(git python-{build,installer,wheel} python-setuptools python-flit-core)"
+old_build = "\tcd $pkgname\n\tpython -m build -wn\n"
+new_build = "\tcd $pkgname\n\tsed -i '/flit_core/s/,<4//' pyproject.toml\n\tpython -m build -wn\n"
+for old, new in ((old_deps, new_deps), (old_build, new_build)):
+    if old not in text:
+        raise SystemExit("theharvester-git PKGBUILD changed; update the Flux flit patch")
+    text = text.replace(old, new, 1)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
+PY
+  fi
+
   # Flux safety patch: Calamares must never touch Windows or EFI partitions.
   if [ "$pkg" = "calamares" ]; then
     if grep -qE '^prepare\(\)' "$TMP/$pkg/PKGBUILD"; then
