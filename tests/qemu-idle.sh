@@ -203,6 +203,8 @@ mkdir -p /etc/systemd/system/greetd.service.d
 printf '[Unit]\nAfter=seatd.service\nWants=seatd.service\n' > /etc/systemd/system/greetd.service.d/zz-flux-test.conf
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
+# Make sure root has a login shell for the serial test hook.
+sed -i '/^root:/ s#:[^:]*$#:/bin/bash#' /etc/passwd
 mkdir -p /home/matt
 cat > /root/.bash_profile <<'EOF'
 if [ -t 1 ] && [ ! -e /tmp/.flux-qemu-test-done ]; then
