@@ -97,16 +97,7 @@ mkdir -p "$MNT/etc/sudoers.d"
 printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/zz-flux-test"
 chmod 440 "$MNT/etc/sudoers.d/zz-flux-test"
 
-# Test-only greetd autologin and measurement hook. This is never in the image.
-mkdir -p "$MNT/etc/greetd"
-cat > "$MNT/etc/greetd/config.toml" <<'EOF'
-[terminal]
-vt = 1
-
-[default_session]
-command = "/usr/local/bin/flux-qemu-test"
-user = "matt"
-EOF
+# Test-only serial autologin and measurement hook. This is never in the image.
 cat > "$MNT/usr/local/bin/flux-qemu-test" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
@@ -116,9 +107,13 @@ export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
 serial() {
   sudo -n tee /dev/ttyS0 >/dev/null 2>&1 || tee /dev/ttyS0 >/dev/null 2>&1 || true
 }
+log() { printf 'FLUX_TEST_LOG: %s\n' "$*" | serial; }
+log "started: user=$(id -un) runtime=${XDG_RUNTIME_DIR}"
 printf 'FLUX_TEST_START\n' | serial
 /usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
 sleep 45
+if pgrep -x niri >/dev/null 2>&1; then log "niri is running"; else log "niri is NOT running"; fi
+sed 's/^/FLUX_SESSION: /' /tmp/flux-session.log | serial
 /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
 /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
 sync
@@ -141,12 +136,24 @@ CHROOT_MOUNTED=1
 cat > "$MNT/root/flux-test-setup.sh" <<'CHROOT'
 #!/usr/bin/env bash
 set -euo pipefail
-# Use greetd autologin on tty1, like the installed system.
-systemctl disable getty@tty1.service >/dev/null 2>&1 || true
-rm -f /etc/systemd/system/autovt@tty1.service /etc/systemd/system/getty.target.wants/getty@tty1.service
-systemctl enable greetd.service >/dev/null
-systemctl set-default graphical.target >/dev/null
-id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty -s /bin/bash matt
+systemctl set-default multi-user.target >/dev/null
+getent group seat >/dev/null 2>&1 || groupadd -r seat
+id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
+mkdir -p /home/matt
+cat > /home/matt/.bash_profile <<'EOF'
+if [ -t 1 ] && [ ! -e /tmp/.flux-qemu-test-done ]; then
+  touch /tmp/.flux-qemu-test-done
+  exec /usr/local/bin/flux-qemu-test
+fi
+EOF
+chown matt:matt /home/matt/.bash_profile
+# Autologin matt on the serial getty so the test reaches ttyS0.
+mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
+cat > /etc/systemd/system/serial-getty@ttyS0.service.d/zz-flux-test.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin matt --keep-baud 115200,57600,38400 --noclear - $TERM
+EOF
 # Virtio/AHCI modules so the test disk can boot in QEMU.
 cat > /etc/mkinitcpio.conf.d/zz-flux-qemu-test.conf <<'EOF'
 MODULES+=(virtio_blk virtio_pci virtio_scsi sd_mod ahci)
