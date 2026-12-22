@@ -117,6 +117,8 @@ export HOME="${HOME:-/home/matt}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export LIBSEAT_BACKEND=seatd
 export SEATD_SOCK=/run/seatd.sock
+# Render the shell without a GPU in QEMU when virgl is not available.
+export QT_QUICK_BACKEND=software
 exec /usr/local/bin/flux-session >/tmp/flux-session-tty1.log 2>&1
 EOF
 chmod 755 "$MNT/usr/local/bin/flux-qemu-desktop"
@@ -253,35 +255,58 @@ cp "$OVMF_VARS" "$TMP/OVMF_VARS.fd"
 ACCEL=(-accel tcg -cpu max)
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
 log "booting QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
+# Pick a host render node for virgl (egl-headless). Without one, use 2D virtio-vga.
+RENDER_NODE="$(ls /dev/dri/renderD* 2>/dev/null | head -1 || true)"
+if [ -z "$RENDER_NODE" ]; then
+  for c in /dev/dri/card*; do
+    [ -e "$c" ] || continue
+    drv="$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null || true)"
+    if [ "$drv" = vkms ]; then RENDER_NODE="$c"; break; fi
+  done
+fi
+GPU_ARGS=(-vga virtio -display none)
+if [ -n "$RENDER_NODE" ]; then
+  GPU_ARGS=(-device virtio-vga-gl -display "egl-headless,rendernode=$RENDER_NODE")
+fi
+run_vm() {
+  rm -f "$SERIAL" "$QEMU_ERR"
+  timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" \
+    -machine q35 \
+    -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
+    -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
+    -drive file="$ROOT_IMG",if=virtio,format=raw \
+    -drive file="$ESP_IMG",if=virtio,format=raw \
+    "${GPU_ARGS[@]}" \
+    -nic none -monitor none \
+    -serial "file:$SERIAL" -no-reboot >/dev/null 2>"$QEMU_ERR" &
+  QPID=$!
+  qrc=0
+  elapsed=0
+  while kill -0 "$QPID" 2>/dev/null; do
+    if grep -q 'FLUX_APPRAM_END' "$SERIAL" 2>/dev/null; then
+      sleep 3
+      kill "$QPID" 2>/dev/null || true
+      break
+    fi
+    if [ "$elapsed" -ge "$((TIMEOUT + 15))" ]; then
+      kill "$QPID" 2>/dev/null || true
+      qrc=124
+      break
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  wait "$QPID" 2>/dev/null || qrc=$?
+}
 set +e
-rm -f "$SERIAL" "$QEMU_ERR"
-timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" \
-  -machine q35 \
-  -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
-  -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
-  -drive file="$ROOT_IMG",if=virtio,format=raw \
-  -drive file="$ESP_IMG",if=virtio,format=raw \
-  -device virtio-vga-gl \
-  -nic none -display egl-headless -monitor none \
-  -serial "file:$SERIAL" -no-reboot >/dev/null 2>"$QEMU_ERR" &
-QPID=$!
-qrc=0
-elapsed=0
-while kill -0 "$QPID" 2>/dev/null; do
-  if grep -q 'FLUX_APPRAM_END' "$SERIAL" 2>/dev/null; then
-    sleep 3
-    kill "$QPID" 2>/dev/null || true
-    break
-  fi
-  if [ "$elapsed" -ge "$((TIMEOUT + 15))" ]; then
-    kill "$QPID" 2>/dev/null || true
-    qrc=124
-    break
-  fi
-  sleep 2
-  elapsed=$((elapsed + 2))
-done
-wait "$QPID" 2>/dev/null || qrc=$?
+log "host render node: ${RENDER_NODE:-none}"
+run_vm
+if [ "$qrc" -ne 0 ] && [ "$qrc" -ne 124 ] && ! grep -q 'FLUX_TEST_START' "$SERIAL" 2>/dev/null; then
+  log "QEMU GL display failed to start; retrying with 2D virtio-vga"
+  tail -5 "$QEMU_ERR" >&2 || true
+  GPU_ARGS=(-vga virtio -display none)
+  run_vm
+fi
 set -e
 log "QEMU exit code $qrc (124 means the timeout was reached)"
 

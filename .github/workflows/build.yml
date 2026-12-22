@@ -38,6 +38,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
+          # vkms gives a headless host a DRM device for QEMU virgl (egl-headless).
+          sudo modprobe vkms || true
+          ls -l /dev/dri || true
       - name: Build Flux ISO
         run: |
           set -o pipefail
