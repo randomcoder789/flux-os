@@ -115,6 +115,8 @@ cat > "$MNT/usr/local/bin/flux-qemu-desktop" <<'EOF'
 set -uo pipefail
 export HOME="${HOME:-/home/matt}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export LIBSEAT_BACKEND=seatd
+export SEATD_SOCK=/run/seatd.sock
 exec /usr/local/bin/flux-session >/tmp/flux-session-tty1.log 2>&1
 EOF
 chmod 755 "$MNT/usr/local/bin/flux-qemu-desktop"
@@ -136,6 +138,11 @@ sleep 40
 if ! pgrep -x niri >/dev/null 2>&1; then sleep 15; fi
 log "greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no) quickshell=$(pgrep -x quickshell >/dev/null && echo yes || echo no)"
 log "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
+log "seatd=$(systemctl is-active seatd 2>&1) seats: $(loginctl list-seats --no-legend 2>&1 | tr '\n' ' ')"
+log "sessions: $(loginctl list-sessions --no-legend 2>&1 | tr '\n' ' ')"
+log "meminfo: $(awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|KernelStack|PageTables|AnonPages|Mapped|VmallocUsed):/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
+log "swapused: $(free -m | awk '/^Swap:/ {print $3}') MiB; zram: $(zramctl --noheadings 2>&1 | tr '\n' ' ')"
+journalctl -b -u systemd-logind --no-pager 2>/dev/null | tail -8 | sed 's/^/LOGIND: /' | serial
 if [ -f /tmp/flux-session-tty1.log ]; then
   sed 's/^/NIRI_TTY1: /' /tmp/flux-session-tty1.log | tail -60 | serial
 else
@@ -168,6 +175,7 @@ systemctl set-default graphical.target >/dev/null
 systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/autovt@tty1.service /etc/systemd/system/getty.target.wants/getty@tty1.service
 systemctl enable greetd.service >/dev/null
+systemctl enable seatd.service >/dev/null 2>&1 || true
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 mkdir -p /home/matt
