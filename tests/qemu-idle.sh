@@ -52,6 +52,7 @@ MNT="$TMP/mnt"
 ROOT_IMG="$TMP/root.img"
 ESP_IMG="$TMP/esp.img"
 SERIAL="$OUT_DIR/idle-serial.log"
+QEMU_ERR="$OUT_DIR/qemu-idle-stderr.log"
 ROOT_LOOP=""
 ESP_LOOP=""
 CHROOT_MOUNTED=0
@@ -226,16 +227,16 @@ ACCEL=(-accel tcg -cpu max)
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
 log "booting QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
 set +e
-rm -f "$SERIAL"
+rm -f "$SERIAL" "$QEMU_ERR"
 timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" \
   -machine q35 \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
   -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
   -drive file="$ROOT_IMG",if=virtio,format=raw \
   -drive file="$ESP_IMG",if=virtio,format=raw \
-  -vga none -device virtio-gpu-pci \
+  -vga virtio \
   -nic none -display none -monitor none \
-  -serial "file:$SERIAL" -no-reboot >/dev/null 2>&1 &
+  -serial "file:$SERIAL" -no-reboot >/dev/null 2>"$QEMU_ERR" &
 QPID=$!
 qrc=0
 elapsed=0
@@ -259,6 +260,9 @@ log "QEMU exit code $qrc (124 means the timeout was reached)"
 
 if ! grep -q 'FLUX_IDLE_END' "$SERIAL" 2>/dev/null; then
   echo "qemu-idle: FAIL: no idle result on serial. See $SERIAL" >&2
+  echo "qemu-idle: QEMU stderr:" >&2
+  tail -20 "$QEMU_ERR" >&2 || true
+  echo "qemu-idle: serial tail:" >&2
   tail -40 "$SERIAL" >&2 || true
   exit 1
 fi
