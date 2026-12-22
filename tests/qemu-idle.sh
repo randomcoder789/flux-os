@@ -138,6 +138,13 @@ sleep 40
 if ! pgrep -x niri >/dev/null 2>&1; then sleep 15; fi
 log "greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no) quickshell=$(pgrep -x quickshell >/dev/null && echo yes || echo no)"
 log "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
+log "wayland: $(ls /run/user/$(id -u)/wayland-* 2>&1 | tr '\n' ' ') outputs: $(WAYLAND_DISPLAY=wayland-1 niri msg --json outputs 2>&1 | tr '\n' ' ' | cut -c1-400)"
+log "quickshell: $(pgrep -a quickshell 2>&1 | tr '\n' '|')"
+if [ -f "$HOME/.local/state/flux-shell.log" ]; then
+  tail -15 "$HOME/.local/state/flux-shell.log" | sed 's/^/SHELL_LOG: /' | serial
+else
+  log "no flux-shell.log"
+fi
 log "seatd=$(systemctl is-active seatd 2>&1) seats: $(loginctl list-seats --no-legend 2>&1 | tr '\n' ' ')"
 log "sessions: $(loginctl list-sessions --no-legend 2>&1 | tr '\n' ' ')"
 log "meminfo: $(awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|KernelStack|PageTables|AnonPages|Mapped|VmallocUsed):/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
@@ -152,6 +159,9 @@ else
   log "no /tmp/flux-session-tty1.log"
 fi
 journalctl -b -u greetd --no-pager 2>/dev/null | tail -15 | sed 's/^/GREETD: /' | serial
+# Drop the page cache so the idle RAM number shows real memory use, not file cache.
+sudo -n sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches' >/dev/null 2>&1 || true
+sleep 2
 /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
 /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
 sync
@@ -182,6 +192,9 @@ systemctl enable seatd.service >/dev/null 2>&1 || true
 # Newer systemd makes /run read-only under ProtectSystem=strict, which stops seatd from creating its socket.
 mkdir -p /etc/systemd/system/seatd.service.d
 printf '[Service]\nReadWritePaths=/run\n' > /etc/systemd/system/seatd.service.d/zz-flux-test.conf
+# Wait for the seatd socket before greetd starts the desktop session.
+mkdir -p /etc/systemd/system/greetd.service.d
+printf '[Unit]\nAfter=seatd.service\nWants=seatd.service\n' > /etc/systemd/system/greetd.service.d/zz-flux-test.conf
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 mkdir -p /home/matt
@@ -248,8 +261,8 @@ timeout "$TIMEOUT" qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS"
   -drive if=pflash,format=raw,file="$TMP/OVMF_VARS.fd" \
   -drive file="$ROOT_IMG",if=virtio,format=raw \
   -drive file="$ESP_IMG",if=virtio,format=raw \
-  -vga virtio \
-  -nic none -display none -monitor none \
+  -device virtio-vga-gl \
+  -nic none -display egl-headless -monitor none \
   -serial "file:$SERIAL" -no-reboot >/dev/null 2>"$QEMU_ERR" &
 QPID=$!
 qrc=0

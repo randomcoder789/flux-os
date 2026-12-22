@@ -37,7 +37,7 @@ jobs:
       - name: Install podman and QEMU tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs
+          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
       - name: Build Flux ISO
         run: |
           set -o pipefail
