@@ -16,7 +16,14 @@ done
 for unit in NetworkManager.service ModemManager.service wpa_supplicant.service; do
   systemctl disable "$unit" >/dev/null 2>&1 || true
 done
-ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+# arch-chroot bind-mounts /etc/resolv.conf while this script runs. Set the
+# symlink now if possible; otherwise systemd-tmpfiles sets it on first boot.
+if mountpoint -q /etc/resolv.conf 2>/dev/null; then
+  mkdir -p /etc/tmpfiles.d
+  printf 'L+ /etc/resolv.conf - - - - /run/systemd/resolve/stub-resolv.conf\n' > /etc/tmpfiles.d/flux-resolv.conf
+else
+  ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
 systemctl set-default multi-user.target >/dev/null 2>&1 || true
 
 # Locale for Calamares and the X11 session.

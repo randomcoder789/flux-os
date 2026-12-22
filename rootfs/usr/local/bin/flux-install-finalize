@@ -27,7 +27,10 @@ usermod -s /usr/bin/nologin root >/dev/null 2>&1 || true
 if command -v systemctl >/dev/null 2>&1; then
   systemctl preset keyd.service flux-firewall.service >/dev/null 2>&1 || true
 fi
-ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+# The installer chroot can bind-mount /etc/resolv.conf; do not replace it then.
+if ! mountpoint -q /etc/resolv.conf 2>/dev/null; then
+  ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
 
 # zram swap helps an 8 GB tablet. zram-generator reads this at boot.
 if [ -x /usr/lib/systemd/system-generators/zram-generator ]; then

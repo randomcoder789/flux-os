@@ -110,7 +110,10 @@ for unit in NetworkManager.service ModemManager.service wpa_supplicant.service \
 done
 
 # iwd + systemd-networkd use systemd-resolved for DNS.
-ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+# arch-chroot bind-mounts /etc/resolv.conf, so skip it while it is mounted.
+if ! mountpoint -q /etc/resolv.conf 2>/dev/null; then
+  ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+fi
 
 # Flux Browser is built from browser/ by build-aur.sh and installed from the
 # local repository. No external browser or Flatpak browser is in the image.
@@ -129,6 +132,8 @@ chmod 0755 "$ROOTFS/root/flux-build-setup.sh"
 
 log "running chroot setup"
 arch-chroot "$ROOTFS" /root/flux-build-setup.sh
+# The chroot had the host resolv.conf bind-mounted; set the real target symlink now.
+ln -sfn /run/systemd/resolve/stub-resolv.conf "$ROOTFS/etc/resolv.conf"
 
 # The setup script removes itself; make sure no build-only file survived.
 rm -f "$ROOTFS/root/flux-build-setup.sh"
