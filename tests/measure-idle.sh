@@ -13,12 +13,20 @@ if [ "$SAMPLE" -gt 0 ]; then
   sleep "$SAMPLE"
 fi
 
-used_mib="$(free -m | awk '/^Mem:/ {print $3}')"
-avail_mib="$(free -m | awk '/^Mem:/ {print $7}')"
-total_mib="$(free -m | awk '/^Mem:/ {print $2}')"
+# Memory used excludes page cache and buffers, so the number shows real app use.
+meminfo_kb() { awk -v k="$1:" '$1 == k {print $2; exit}' /proc/meminfo; }
+total_kb="$(meminfo_kb MemTotal)"
+free_kb="$(meminfo_kb MemFree)"
+buffers_kb="$(meminfo_kb Buffers)"
+cached_kb="$(meminfo_kb Cached)"
+avail_kb="$(meminfo_kb MemAvailable)"
+used_mib="$(( (total_kb - free_kb - buffers_kb - cached_kb) / 1024 ))"
+avail_mib="$(( avail_kb / 1024 ))"
+total_mib="$(( total_kb / 1024 ))"
+cache_mib="$(( (buffers_kb + cached_kb) / 1024 ))"
 zram="$(swapon --show=NAME,SIZE --noheadings 2>/dev/null | tr '\n' ' ' || true)"
 
-echo "Memory used: ${used_mib} MiB of ${total_mib} MiB (available ${avail_mib} MiB)"
+echo "Memory used: ${used_mib} MiB of ${total_mib} MiB (free $(( free_kb / 1024 )) MiB, cache ${cache_mib} MiB, available ${avail_mib} MiB)"
 echo "FLUX_IDLE_USED_MIB=${used_mib}"
 echo "Swap devices: ${zram:-none}"
 

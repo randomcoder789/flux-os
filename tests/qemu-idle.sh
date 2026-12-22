@@ -269,12 +269,21 @@ for c in /sys/class/drm/card[0-9]*; do
   drv="$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null || true)"
   log "host card $(basename "$c"): driver ${drv:-none}"
 done
-RENDER_NODE="$(ls /dev/dri/renderD* 2>/dev/null | head -1 || true)"
+RENDER_NODE=""
+if [ -s /tmp/flux-vkms-card ] && [ -e "$(cat /tmp/flux-vkms-card)" ]; then
+  RENDER_NODE="$(cat /tmp/flux-vkms-card)"
+fi
+if [ -z "$RENDER_NODE" ]; then
+  RENDER_NODE="$(ls /dev/dri/renderD* 2>/dev/null | head -1 || true)"
+fi
 if [ -z "$RENDER_NODE" ]; then
   for c in /sys/class/drm/card[0-9]*; do
     [ -e "$c/device/driver" ] || continue
     drv="$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null || true)"
-    if [ "$drv" = vkms ]; then RENDER_NODE="/dev/dri/$(basename "$c")"; break; fi
+    case "$drv" in
+      hyperv_drm|bochs|virtio_gpu|vmwgfx|none|'') ;;
+      *) RENDER_NODE="/dev/dri/$(basename "$c")"; break ;;
+    esac
   done
 fi
 GPU_ARGS=(-vga virtio -display none)

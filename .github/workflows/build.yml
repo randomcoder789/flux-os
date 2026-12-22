@@ -39,7 +39,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
           # vkms gives a headless host a DRM device for QEMU virgl (egl-headless).
+          before="$(ls /dev/dri/card* 2>/dev/null | sort | tr '\n' ' ')"
           sudo modprobe vkms || true
+          rm -f /tmp/flux-vkms-card
+          for c in /dev/dri/card*; do
+            [ -e "$c" ] || continue
+            case " $before " in *" $c "*) ;; *) echo "$c" | sudo tee /tmp/flux-vkms-card >/dev/null ;; esac
+          done
+          cat /tmp/flux-vkms-card 2>/dev/null || true
           ls -l /dev/dri || true
       - name: Build Flux ISO
         run: |
