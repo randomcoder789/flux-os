@@ -142,7 +142,10 @@ log "seatd=$(systemctl is-active seatd 2>&1) seats: $(loginctl list-seats --no-l
 log "sessions: $(loginctl list-sessions --no-legend 2>&1 | tr '\n' ' ')"
 log "meminfo: $(awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|KernelStack|PageTables|AnonPages|Mapped|VmallocUsed):/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
 log "swapused: $(free -m | awk '/^Swap:/ {print $3}') MiB; zram: $(zramctl --noheadings 2>&1 | tr '\n' ' ')"
+log "filecache: $(awk '/^(Active|Inactive)\((file|anon)\):|^Unevictable:|^Mlocked:/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
+log "mounts: $(df -h / /run /tmp /dev/shm 2>&1 | tr '\n' '|')"
 journalctl -b -u systemd-logind --no-pager 2>/dev/null | tail -8 | sed 's/^/LOGIND: /' | serial
+journalctl -b -u seatd --no-pager 2>/dev/null | tail -8 | sed 's/^/SEATD: /' | serial
 if [ -f /tmp/flux-session-tty1.log ]; then
   sed 's/^/NIRI_TTY1: /' /tmp/flux-session-tty1.log | tail -60 | serial
 else
@@ -176,6 +179,9 @@ systemctl disable getty@tty1.service >/dev/null 2>&1 || true
 rm -f /etc/systemd/system/autovt@tty1.service /etc/systemd/system/getty.target.wants/getty@tty1.service
 systemctl enable greetd.service >/dev/null
 systemctl enable seatd.service >/dev/null 2>&1 || true
+# Newer systemd makes /run read-only under ProtectSystem=strict, which stops seatd from creating its socket.
+mkdir -p /etc/systemd/system/seatd.service.d
+printf '[Service]\nReadWritePaths=/run\n' > /etc/systemd/system/seatd.service.d/zz-flux-test.conf
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 mkdir -p /home/matt
