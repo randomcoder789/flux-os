@@ -1,6 +1,7 @@
 import QtQuick
 import "../services/"
 import "../"
+import "../components"
 
 // Flux notification panel content. Same notification list as Rime, with the
 // Flux focus timer and Do Not Disturb row at the top.

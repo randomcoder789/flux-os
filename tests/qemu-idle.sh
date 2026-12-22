@@ -127,23 +127,23 @@ chmod 755 "$MNT/usr/local/bin/flux-qemu-desktop"
 cat > "$MNT/usr/local/bin/flux-qemu-test" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
-export HOME="${HOME:-/home/matt}"
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-serial() {
-  sudo -n tee /dev/ttyS0 >/dev/null 2>&1 || tee /dev/ttyS0 >/dev/null 2>&1 || true
-}
+DESKTOP_USER=matt
+DESKTOP_HOME=/home/matt
+RUNTIME="/run/user/$(id -u "$DESKTOP_USER")"
+serial() { tee /dev/ttyS0 >/dev/null 2>&1 || true; }
 log() { printf 'FLUX_TEST_LOG: %s\n' "$*" | serial; }
-log "started: user=$(id -un) runtime=${XDG_RUNTIME_DIR}"
+log "started: user=$(id -un) runtime=$RUNTIME"
 printf 'FLUX_TEST_START\n' | serial
 log "before wait: greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no)"
 sleep 40
 if ! pgrep -x niri >/dev/null 2>&1; then sleep 15; fi
 log "greetd=$(systemctl is-active greetd 2>&1) niri=$(pgrep -x niri >/dev/null && echo yes || echo no) quickshell=$(pgrep -x quickshell >/dev/null && echo yes || echo no)"
 log "dri: $(ls /dev/dri 2>&1 | tr '\n' ' ')"
-log "wayland: $(ls /run/user/$(id -u)/wayland-* 2>&1 | tr '\n' ' ') outputs: $(WAYLAND_DISPLAY=wayland-1 niri msg --json outputs 2>&1 | tr '\n' ' ' | cut -c1-400)"
+NIRI_SOCK="$(ls "$RUNTIME"/niri.*.sock 2>/dev/null | head -1)"
+log "wayland: $(ls "$RUNTIME"/wayland-* 2>&1 | tr '\n' ' ') outputs: $(XDG_RUNTIME_DIR="$RUNTIME" NIRI_SOCKET="$NIRI_SOCK" WAYLAND_DISPLAY=wayland-1 niri msg --json outputs 2>&1 | tr '\n' ' ' | cut -c1-400)"
 log "quickshell: $(pgrep -a quickshell 2>&1 | tr '\n' '|')"
-if [ -f "$HOME/.local/state/flux-shell.log" ]; then
-  tail -15 "$HOME/.local/state/flux-shell.log" | sed 's/^/SHELL_LOG: /' | serial
+if [ -f "$DESKTOP_HOME/.local/state/flux-shell.log" ]; then
+  tail -15 "$DESKTOP_HOME/.local/state/flux-shell.log" | sed 's/^/SHELL_LOG: /' | serial
 else
   log "no flux-shell.log"
 fi
@@ -162,15 +162,19 @@ else
 fi
 journalctl -b -u greetd --no-pager 2>/dev/null | tail -15 | sed 's/^/GREETD: /' | serial
 # Drop the page cache so the idle RAM number shows real memory use, not file cache.
-sudo -n sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches' >/dev/null 2>&1 || true
+drop_out="$(sync; echo 3 > /proc/sys/vm/drop_caches 2>&1)"
+drop_rc=$?
 sleep 2
-/usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
-/usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
+log "drop_caches rc=$drop_rc out=${drop_out:-none}"
+log "afterdrop meminfo: $(awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|AnonPages|Mapped|KernelStack|PageTables|VmallocUsed|KReclaimable):/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
+log "afterdrop free: $(free -m | tr '\n' '|')"
+runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
+runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
 sync
 { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | serial
 { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | serial
 sleep 1
-sudo -n poweroff || sudo -n systemctl poweroff || true
+poweroff || systemctl poweroff || true
 EOF
 chmod 755 "$MNT/usr/local/bin/flux-qemu-test"
 
@@ -200,19 +204,19 @@ printf '[Unit]\nAfter=seatd.service\nWants=seatd.service\n' > /etc/systemd/syste
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 mkdir -p /home/matt
-cat > /home/matt/.bash_profile <<'EOF'
+cat > /root/.bash_profile <<'EOF'
 if [ -t 1 ] && [ ! -e /tmp/.flux-qemu-test-done ]; then
   touch /tmp/.flux-qemu-test-done
   exec /usr/local/bin/flux-qemu-test
 fi
 EOF
-chown matt:matt /home/matt/.bash_profile
-# Autologin matt on the serial getty so the test reaches ttyS0.
+chmod 600 /root/.bash_profile
+# Autologin root on the serial getty so the test reaches ttyS0 and can drop caches.
 mkdir -p /etc/systemd/system/serial-getty@ttyS0.service.d
 cat > /etc/systemd/system/serial-getty@ttyS0.service.d/zz-flux-test.conf <<'EOF'
 [Service]
 ExecStart=
-ExecStart=-/sbin/agetty --autologin matt --keep-baud 115200,57600,38400 --noclear - $TERM
+ExecStart=-/sbin/agetty --autologin root --keep-baud 115200,57600,38400 --noclear - $TERM
 EOF
 # Virtio/AHCI modules so the test disk can boot in QEMU.
 cat > /etc/mkinitcpio.conf.d/zz-flux-qemu-test.conf <<'EOF'
