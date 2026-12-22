@@ -44,6 +44,27 @@ int main(int argc, char **argv)
     }
     check(sandboxMode(tools.first(), false) == QStringLiteral("net"), QStringLiteral("network tools use network sandbox"));
 
+    const Tool *hashid = nullptr;
+    const Tool *mitm = nullptr;
+    const Tool *msf = nullptr;
+    const Tool *tshark = nullptr;
+    const Tool *hydra = nullptr;
+    for (const Tool &t : tools) {
+        if (t.id == QStringLiteral("hashid")) hashid = &t;
+        if (t.id == QStringLiteral("mitmproxy")) mitm = &t;
+        if (t.id == QStringLiteral("msf")) msf = &t;
+        if (t.id == QStringLiteral("tshark")) tshark = &t;
+        if (t.id == QStringLiteral("hydra")) hydra = &t;
+    }
+    check(hashid && buildArgs(*hashid, QStringLiteral("5f4dcc3b5aa765d61d8327deb882cf99"), QString()).contains(QStringLiteral("5f4dcc3b5aa765d61d8327deb882cf99")), QStringLiteral("hashid passes the hash argument"));
+    check(mitm && sandboxMode(*mitm, false) == QStringLiteral("net"), QStringLiteral("mitmproxy can use the network"));
+    check(msf && sandboxMode(*msf, false) == QStringLiteral("net"), QStringLiteral("metasploit console can use the network"));
+    check(tshark && sandboxMode(*tshark, false) == QStringLiteral("root"), QStringLiteral("tshark runs as a privileged capture tool"));
+    if (hydra) {
+        const QStringList ha = buildArgs(*hydra, QStringLiteral("127.0.0.1"), QStringLiteral("-l lab -P /tmp/list.txt -s 12222"));
+        check(ha.contains(QStringLiteral("-l")) && ha.contains(QStringLiteral("lab")) && ha.contains(QStringLiteral("12222")) && ha.last() == QStringLiteral("ssh"), QStringLiteral("hydra builds flags, target and service"));
+    }
+
     const Tool *nmap = nullptr;
     for (const Tool &t : tools) if (t.id == QStringLiteral("nmap")) nmap = &t;
     check(nmap != nullptr, QStringLiteral("nmap exists"));

@@ -257,10 +257,23 @@ RedWindow::RedWindow(QWidget *parent) : QMainWindow(parent)
     connect(m_consoleTabs, &QTabWidget::tabCloseRequested, this, [this](int idx) {
         if (m_consoleTabs->count() <= 1) return;
         QWidget *w = m_consoleTabs->widget(idx);
+        if (m_running && m_console && m_console->property("runPage").value<QWidget *>() == w) return;
         m_consoleTabs->removeTab(idx);
+        if (m_console && m_console->property("runPage").value<QWidget *>() == w) {
+            m_console = nullptr;
+            if (m_consoleTabs->count() > 0) {
+                QWidget *next = m_consoleTabs->currentWidget();
+                m_console = next ? next->findChild<QPlainTextEdit *>() : nullptr;
+            }
+        }
         if (w) w->deleteLater();
     });
-    connect(clearConsole, &QPushButton::clicked, this, [this] { if (m_console) m_console->clear(); });
+    connect(clearConsole, &QPushButton::clicked, this, [this] {
+        QWidget *current = m_consoleTabs->currentWidget();
+        QPlainTextEdit *console = current ? current->findChild<QPlainTextEdit *>() : nullptr;
+        if (!console) console = m_console;
+        if (console) console->clear();
+    });
     connect(m_runner, &PtyRunner::output, this, &RedWindow::onOutput);
     connect(m_runner, &PtyRunner::finished, this, &RedWindow::onFinished);
 
@@ -412,8 +425,7 @@ void RedWindow::runTool()
         }
         m_risky->setChecked(false);
     }
-    if ((t->id == QStringLiteral("aircrack") || t->id == QStringLiteral("wifite")) &&
-        (m_fakeNetwork || !m_store->scopeAllows(target) == false)) {
+    if (t->id == QStringLiteral("aircrack") || t->id == QStringLiteral("wifite")) {
         const auto answer = QMessageBox::warning(this, QStringLiteral("Wi-Fi audit"),
             QStringLiteral("Monitor mode can drop Wi-Fi. Only use this on your own router. Flux will try to restore the Wi-Fi connection when the tool closes.\n\nContinue?"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
