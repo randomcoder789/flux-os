@@ -94,8 +94,8 @@ UUID=$ROOT_UUID / btrfs rw,noatime,subvol=@ 0 0
 UUID=$ESP_UUID /boot/efi vfat rw 0 2
 EOF
 mkdir -p "$MNT/etc/sudoers.d"
-printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/10-flux-test"
-chmod 440 "$MNT/etc/sudoers.d/10-flux-test"
+printf 'matt ALL=(ALL) NOPASSWD: ALL\n' > "$MNT/etc/sudoers.d/zz-flux-test"
+chmod 440 "$MNT/etc/sudoers.d/zz-flux-test"
 
 # Test-only autologin and measurement hook. This is never added to the image.
 mkdir -p "$MNT/etc/systemd/system/getty@tty1.service.d"
@@ -107,15 +107,16 @@ EOF
 cat > "$MNT/home/.bash_profile.test" <<'EOF'
 if [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ]; then
   export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=niri
+  echo "FLUX_TEST_START" | tee /dev/ttyS0 >/dev/null 2>&1 || true
   /usr/local/bin/flux-session >/tmp/flux-session.log 2>&1 &
   sleep 45
   /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
   /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
   sync
-  { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
-  { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | sudo tee /dev/ttyS0 >/dev/null 2>&1 || true
+  { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | tee /dev/ttyS0 >/dev/null 2>&1 || true
+  { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | tee /dev/ttyS0 >/dev/null 2>&1 || true
   sleep 1
-  sudo poweroff || true
+  sudo -n poweroff || true
 fi
 EOF
 
@@ -134,7 +135,7 @@ set -euo pipefail
 systemctl disable greetd.service >/dev/null 2>&1 || true
 systemctl mask greetd.service >/dev/null 2>&1 || true
 systemctl set-default multi-user.target >/dev/null 2>&1 || true
-id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input -s /bin/bash matt
+id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty -s /bin/bash matt
 cp /home/.bash_profile.test /home/matt/.bash_profile
 chown matt:matt /home/matt/.bash_profile
 systemctl enable getty@tty1.service >/dev/null 2>&1 || true
