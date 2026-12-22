@@ -117,8 +117,6 @@ export HOME="${HOME:-/home/matt}"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export LIBSEAT_BACKEND=seatd
 export SEATD_SOCK=/run/seatd.sock
-# Render the shell without a GPU in QEMU when virgl is not available.
-export QT_QUICK_BACKEND=software
 exec /usr/local/bin/flux-session >/tmp/flux-session-tty1.log 2>&1
 EOF
 chmod 755 "$MNT/usr/local/bin/flux-qemu-desktop"
@@ -162,14 +160,14 @@ else
   log "no /tmp/flux-session-tty1.log"
 fi
 journalctl -b -u greetd --no-pager 2>/dev/null | tail -15 | sed 's/^/GREETD: /' | serial
-# Drop the page cache so the idle RAM number shows real memory use, not file cache.
-drop_out="$(sync; echo 3 > /proc/sys/vm/drop_caches 2>&1)"
+# Drop the page cache right before the measurement so it shows real memory use.
+sync
+drop_out="$(echo 3 > /proc/sys/vm/drop_caches 2>&1)"
 drop_rc=$?
-sleep 2
 log "drop_caches rc=$drop_rc out=${drop_out:-none}"
+runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
 log "afterdrop meminfo: $(awk '/^(MemTotal|MemFree|MemAvailable|Buffers|Cached|Shmem|Slab|SReclaimable|SUnreclaim|AnonPages|Mapped|KernelStack|PageTables|VmallocUsed|KReclaimable):/ {printf "%s%s=%s", sep, $1, $2; sep=" "}' /proc/meminfo)"
 log "afterdrop free: $(free -m | tr '\n' '|')"
-runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tests/measure-idle.sh --no-sleep >/tmp/flux-idle.txt 2>&1 || true
 runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tests/measure-app-ram.sh >/tmp/flux-app-ram.txt 2>&1 || true
 sync
 { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | serial
@@ -266,12 +264,17 @@ ACCEL=(-accel tcg -cpu max)
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
 log "booting QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
 # Pick a host render node for virgl (egl-headless). Without one, use 2D virtio-vga.
+for c in /sys/class/drm/card[0-9]*; do
+  [ -e "$c" ] || continue
+  drv="$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null || true)"
+  log "host card $(basename "$c"): driver ${drv:-none}"
+done
 RENDER_NODE="$(ls /dev/dri/renderD* 2>/dev/null | head -1 || true)"
 if [ -z "$RENDER_NODE" ]; then
-  for c in /dev/dri/card*; do
-    [ -e "$c" ] || continue
+  for c in /sys/class/drm/card[0-9]*; do
+    [ -e "$c/device/driver" ] || continue
     drv="$(basename "$(readlink -f "$c/device/driver" 2>/dev/null)" 2>/dev/null || true)"
-    if [ "$drv" = vkms ]; then RENDER_NODE="$c"; break; fi
+    if [ "$drv" = vkms ]; then RENDER_NODE="/dev/dri/$(basename "$c")"; break; fi
   done
 fi
 GPU_ARGS=(-vga virtio -display none)
