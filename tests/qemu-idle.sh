@@ -148,6 +148,10 @@ mkinitcpio -P
 CHROOT
 chmod 755 "$MNT/root/flux-test-setup.sh"
 chroot "$MNT" /root/flux-test-setup.sh
+# The test kernel uses ttyS0 as its only console, so multi-user does not pull
+# getty.target or tty1. Add the test getty directly to multi-user.target.
+mkdir -p "$MNT/etc/systemd/system/multi-user.target.wants"
+ln -sfn /usr/lib/systemd/system/getty@.service "$MNT/etc/systemd/system/multi-user.target.wants/getty@tty1.service"
 rm -f "$MNT/root/flux-test-setup.sh" "$MNT/home/.bash_profile.test"
 
 log "installing systemd-boot and the test entry on the EFI partition"
