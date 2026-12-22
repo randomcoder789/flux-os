@@ -19,7 +19,7 @@ PanelWindow {
 
     DialogLifecycle { id: life; name: "command-palette"; open: Popups.commandPaletteOpen }
     visible: life.mapped
-    Component.onCompleted: Popups.commandPaletteOpen = true
+    Component.onCompleted: { Popups.commandPaletteOpen = true; runSearch() }
     function close() { Popups.commandPaletteOpen = false }
     Shortcut { sequence: "Escape"; enabled: life.open; onActivated: root.close() }
 
@@ -66,7 +66,6 @@ PanelWindow {
             }
         }
     }
-    Component.onCompleted: runSearch()
 
     Rectangle {
         anchors.fill: parent
