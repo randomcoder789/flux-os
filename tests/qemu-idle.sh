@@ -130,6 +130,7 @@ set -uo pipefail
 DESKTOP_USER=matt
 DESKTOP_HOME=/home/matt
 RUNTIME="/run/user/$(id -u "$DESKTOP_USER")"
+install -d -m 0700 -o "$DESKTOP_USER" -g "$DESKTOP_USER" "$RUNTIME" 2>/dev/null || true
 serial() { tee /dev/ttyS0 >/dev/null 2>&1 || true; }
 log() { printf 'FLUX_TEST_LOG: %s\n' "$*" | serial; }
 log "started: user=$(id -un) runtime=$RUNTIME"
@@ -201,6 +202,9 @@ printf '[Service]\nReadWritePaths=/run\n' > /etc/systemd/system/seatd.service.d/
 # Wait for the seatd socket before greetd starts the desktop session.
 mkdir -p /etc/systemd/system/greetd.service.d
 printf '[Unit]\nAfter=seatd.service\nWants=seatd.service\n' > /etc/systemd/system/greetd.service.d/zz-flux-test.conf
+# The test starts the desktop straight from greetd, so no logind session creates /run/user/1000.
+mkdir -p /etc/tmpfiles.d
+printf 'd /run/user/1000 0700 matt matt -\n' > /etc/tmpfiles.d/zz-flux-qemu-test.conf
 getent group seat >/dev/null 2>&1 || groupadd -r seat
 id matt >/dev/null 2>&1 || useradd -m -G wheel,video,render,input,tty,seat -s /bin/bash matt
 # Make sure root has a login shell for the serial test hook.
