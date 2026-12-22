@@ -69,6 +69,28 @@ stage_local() {
   chown -R builder:builder "$TMP/$pkg"
 }
 
+# Import validpgpkeys from an AUR PKGBUILD into the builder keyring before makepkg.
+import_aur_pgp_keys() {
+  local pkgbuild="$1"
+  mapfile -t keys < <(python - "$pkgbuild" <<'PY'
+import re
+import sys
+
+text = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+for match in re.finditer(r"validpgpkeys=\((.*?)\)", text, re.S):
+    for key in re.findall(r"[0-9A-Fa-f]{16,40}", match.group(1)):
+        print(key)
+PY
+)
+  local key
+  for key in "${keys[@]}"; do
+    log "importing AUR signing key $key"
+    runuser -u builder -- env HOME=/home/builder gpg --batch \
+      --keyserver hkps://keyserver.ubuntu.com --recv-keys "$key" >/dev/null 2>&1 || \
+      warn "could not import AUR signing key $key"
+  done
+}
+
 # Make packages built earlier in this loop available to makepkg --syncdeps.
 # Some AUR tools depend on other AUR packages from aur.list.
 publish_local_repo() {
@@ -118,6 +140,10 @@ prepare() {
   python3 "$FLUX_ROOT/installer/calamares/flux-calamares-safety.py"
 }
 EOF
+  fi
+
+  if [ -f "$TMP/$pkg/PKGBUILD" ]; then
+    import_aur_pgp_keys "$TMP/$pkg/PKGBUILD"
   fi
 
   runuser -u builder -- env HOME=/home/builder bash -lc \
