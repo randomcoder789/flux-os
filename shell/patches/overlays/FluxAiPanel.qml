@@ -52,6 +52,7 @@ PanelWindow {
         if (root.contextText !== "") cmd = cmd.concat(["--context-text", root.contextText])
         if (root.screenshotPath !== "") cmd = cmd.concat(["--image", root.screenshotPath])
         root.chatLog += "\n\nYou: " + (q === "" ? "[" + root.action + "]" : q) + "\n"
+        Quickshell.execDetached(["/usr/local/bin/flux-chats", "add", "You: " + (q === "" ? "[" + root.action + "]" : q)])
         askProc.command = cmd
         askProc.running = true
     }
@@ -95,6 +96,7 @@ PanelWindow {
             onStreamFinished: {
                 const text = String(this.text).trim()
                 if (text !== "") root.chatLog += "AI: " + text + "\n"
+                if (text !== "") Quickshell.execDetached(["/usr/local/bin/flux-chats", "add", "AI: " + text.slice(0, 1800)])
             }
         }
         stderr: StdioCollector {

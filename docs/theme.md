@@ -1,4 +1,11 @@
-# Flux theme and appearance
+# Flux theme
+
+> UI v2 (6 presets, midnight-blue default, radius 20, flat bottom taskbar,
+> soft borders, wallpaper per preset, per-app themes) is described in
+> [ui-v2.md](ui-v2.md). The `flux-theme preset <name>` command switches all of
+> it at once; `midnight-blue` is the default.
+
+## Appearance
 
 Flux looks like Rime (github.com/AndreNijman/rime-os) in spirit: a calm dark
 desktop, a top bar, tiling niri and AI first. Flux keeps its own identity:
@@ -33,7 +40,7 @@ No logout is needed. `flux-theme` applies changes as it saves them.
 | `appearance.panel` | `#141821` | Panel and window background colour |
 | `appearance.panel_opacity` | `0.94` | Opacity of Flux overlays (AI panel, palette, wheel) |
 | `appearance.blur` | `0` | Blur strength 0-100. 0 is off. Used by the lock screen and overlays only when above 0. |
-| `appearance.radius` | `14` | Corner radius in pixels (0-40) |
+| `appearance.radius` | `20` | Corner radius in pixels (0-40); 20 for every preset |
 | `appearance.bar_height` | `44` | Top bar height in pixels (28-80) |
 | `appearance.font_scale` | `1.0` | Font scale (0.8-1.5) |
 | `appearance.wallpaper` | `/usr/share/flux/wallpapers/flux-default.png` | Desktop wallpaper path |

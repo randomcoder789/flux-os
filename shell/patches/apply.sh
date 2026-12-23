@@ -50,6 +50,13 @@ cp -f "$SELF_DIR/overlays/FluxQuickNote.qml" "$DEST/src/windows/FluxQuickNote.qm
 cp -f "$SELF_DIR/overlays/FluxDecoy.qml" "$DEST/src/windows/FluxDecoy.qml"
 cp -f "$SELF_DIR/overlays/FluxSettingsPanel.qml" "$DEST/src/windows/FluxSettingsPanel.qml"
 cp -f "$SELF_DIR/overlays/FluxRamPill.qml" "$DEST/src/components/FluxRamPill.qml"
+# Flux UI v2: timer pill, bottom taskbar, quick settings, layouts, snap preview, shot editor.
+cp -f "$SELF_DIR/overlays/FluxTimerPill.qml" "$DEST/src/modules/Right/FluxTimerPill.qml"
+cp -f "$SELF_DIR/overlays/FluxTaskbar.qml" "$DEST/src/windows/FluxTaskbar.qml"
+cp -f "$SELF_DIR/overlays/FluxQuickSettings.qml" "$DEST/src/windows/FluxQuickSettings.qml"
+cp -f "$SELF_DIR/overlays/FluxLayoutPicker.qml" "$DEST/src/windows/FluxLayoutPicker.qml"
+cp -f "$SELF_DIR/overlays/FluxSnapPreview.qml" "$DEST/src/windows/FluxSnapPreview.qml"
+cp -f "$SELF_DIR/overlays/FluxShotEditor.qml" "$DEST/src/windows/FluxShotEditor.qml"
 
 python - "$DEST" <<'PY'
 from pathlib import Path
@@ -471,6 +478,12 @@ patch("src/state/Popups.qml", [
         '    property string decoyMode:        ""\n'
         '    property bool settingsOpen:       false\n'
         '    property string settingsTab:      ""\n'
+        '    // Flux UI v2: quick settings, window layouts, snap preview and shot editor.\n'
+        '    property bool quickSettingsOpen: false\n'
+        '    property bool layoutsOpen:       false\n'
+        '    property string snapPreviewZone: ""\n'
+        '    property bool shotsOpen:         false\n'
+        '    property string shotsPath:       ""\n'
         '    property bool cheatSheetOpen:    false\n',
     ),
     (
@@ -487,6 +500,11 @@ patch("src/state/Popups.qml", [
         '        decoyMode         = ""\n'
         '        settingsOpen      = false\n'
         '        settingsTab       = ""\n'
+        '        quickSettingsOpen = false\n'
+        '        layoutsOpen       = false\n'
+        '        snapPreviewZone   = ""\n'
+        '        shotsOpen         = false\n'
+        '        shotsPath         = ""\n'
         '        cheatSheetOpen    = false\n'
         '        notificationReplyId = null\n',
     ),
@@ -619,7 +637,72 @@ patch("src/state/IpcManager.qml", [
         '        }\n'
         '    }\n'
         '\n'
+        '    property var quickSettings: IpcHandler {\n'
+        '        target: "quick-settings"\n'
+        '        function toggle(): string {\n'
+        '            const next = !Popups.quickSettingsOpen\n'
+        '            Popups.closeAll()\n'
+        '            Popups.quickSettingsOpen = next\n'
+        '            return next ? "quick settings open" : "quick settings closed"\n'
+        '        }\n'
+        '        function open(): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.quickSettingsOpen = true\n'
+        '            return "quick settings open"\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.quickSettingsOpen = false\n'
+        '            return "quick settings closed"\n'
+        '        }\n'
+        '    }\n'
+        '    property var snapLayouts: IpcHandler {\n'
+        '        target: "snap-layouts"\n'
+        '        function toggle(): string {\n'
+        '            const next = !Popups.layoutsOpen\n'
+        '            Popups.closeAll()\n'
+        '            Popups.layoutsOpen = next\n'
+        '            return next ? "layouts open" : "layouts closed"\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.layoutsOpen = false\n'
+        '            return "layouts closed"\n'
+        '        }\n'
+        '    }\n'
+        '    property var snapPreview: IpcHandler {\n'
+        '        target: "snap-preview"\n'
+        '        function show(zone: string): string {\n'
+        '            Popups.snapPreviewZone = zone\n'
+        '            return "snap preview " + zone\n'
+        '        }\n'
+        '        function hide(): string {\n'
+        '            Popups.snapPreviewZone = ""\n'
+        '            return "snap preview off"\n'
+        '        }\n'
+        '    }\n'
+        '    property var shots: IpcHandler {\n'
+        '        target: "shots"\n'
+        '        function open(path: string): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.shotsPath = path\n'
+        '            Popups.shotsOpen = true\n'
+        '            return "shots open " + path\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.shotsOpen = false\n'
+        '            return "shots closed"\n'
+        '        }\n'
+        '    }\n'
         '    property var dashboardHome: IpcHandler {\n',
+    ),
+])
+
+# ── Flux UI v2: taskbar on every output ─────────────────────────────────────
+patch("shell.qml", [
+    (
+        '                        TopBar    { id: topBar;        screen: modelData }\n',
+        '                        TopBar    { id: topBar;        screen: modelData }\n'
+        '                        // Flux: bottom taskbar (start, icons, tray, RAM pill).\n'
+        '                        FluxTaskbar { screen: modelData }\n',
     ),
 ])
 
@@ -660,11 +743,25 @@ patch("shell.qml", [
         '                            active: Popups.settingsOpen\n'
         '                            FluxSettingsPanel { screen: modelData }\n'
         '                        }\n'
-        '                        // Flux desktop widget, only while widgets are on.\n'
+        '                        // Flux desktop widgets, only while widgets are on.\n'
         '                        LazyLoader {\n'
         '                            active: FluxTheme.widgets\n'
         '                            FluxWidgets {}\n'
-        '                        }\n',
+        '                        }\n'
+        '                        // Flux UI v2: quick settings, window layouts, shot editor and snap preview.\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.quickSettingsOpen\n'
+        '                            FluxQuickSettings { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.layoutsOpen\n'
+        '                            FluxLayoutPicker { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.shotsOpen\n'
+        '                            FluxShotEditor { screen: modelData }\n'
+        '                        }\n'
+        '                        FluxSnapPreview { screen: modelData }\n',
     ),
 ])
 
@@ -712,6 +809,29 @@ patch("src/windows/Lockscreen.qml", [
         '                    blurEnabled:  FluxTheme.blur > 0\n'
         '                    blur:         Math.min(1.0, FluxTheme.blur / 100)\n'
         '                    blurMax:      48\n',
+    ),
+])
+
+# ── Flux UI v2: wide horizontal centre pill, notification history capture ──
+patch("src/windows/TopBar.qml", [
+    (
+        '        target: root.osdHere ? theme.cNotchMaxWidth\n'
+        '              : Math.max(theme.cNotchMinWidth,\n'
+        '                         Math.min(theme.cNotchMaxWidth, centerContent.implicitWidth + theme.notchPadding * 2))\n',
+        '        target: root.osdHere ? theme.cNotchMaxWidth\n'
+        '              : Math.max(theme.cNotchMinWidth, FluxTheme.centerWidth,\n'
+        '                         Math.min(theme.cNotchMaxWidth, centerContent.implicitWidth + theme.notchPadding * 2))\n',
+    ),
+])
+
+patch("src/services/notifications/NotificationService.qml", [
+    (
+        '        if (ShellState.dnd) return\n',
+        '        // Flux: record every arrival in the notification history (last 200).\n'
+        '        Quickshell.execDetached(["/usr/local/bin/flux-notifs", "add",\n'
+        '            String(n.appName || n.app || n.desktopEntry || "app"),\n'
+        '            String(n.summary || n.body || "")])\n'
+        '        if (ShellState.dnd) return\n',
     ),
 ])
 

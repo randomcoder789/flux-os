@@ -41,6 +41,13 @@ PanelWindow {
         if (item && item.run && item.run.length) Quickshell.execDetached(item.run)
         root.close()
     }
+    // Tab runs the Flux AI action attached to the selected result.
+    function chooseAi(i) {
+        if (i < 0 || i >= root.results.length) return
+        const item = root.results[i]
+        if (item && item.ai && item.ai.run && item.ai.run.length) Quickshell.execDetached(item.ai.run)
+        root.close()
+    }
     function move(delta) {
         if (root.results.length === 0) return
         root.selected = (root.selected + delta + root.results.length) % root.results.length
@@ -115,6 +122,7 @@ PanelWindow {
                     Keys.onUpPressed: { root.move(-1); event.accepted = true }
                     Keys.onReturnPressed: root.choose(root.selected)
                     Keys.onEnterPressed: root.choose(root.selected)
+                    Keys.onTabPressed: { root.chooseAi(root.selected); event.accepted = true }
                     Text {
                         anchors.fill: parent
                         verticalAlignment: Text.AlignVCenter
@@ -130,7 +138,7 @@ PanelWindow {
             ListView {
                 id: list
                 width: parent.width
-                height: parent.height - root.theme.px(62)
+                height: parent.height - root.theme.px(86)
                 clip: true
                 spacing: 4
                 model: root.results
@@ -164,6 +172,14 @@ PanelWindow {
                         onClicked: root.choose(index)
                     }
                 }
+            }
+            Text {
+                width: parent.width
+                elide: Text.ElideRight
+                text: "Enter opens  •  Tab = " + (root.results.length > 0 && root.results[root.selected] && root.results[root.selected].ai ? root.results[root.selected].ai.label : "Flux AI action")
+                color: FluxTheme.muted
+                font.family: "JetBrainsMono Nerd Font"
+                font.pixelSize: root.theme.typeCaption
             }
         }
     }

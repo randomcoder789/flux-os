@@ -174,6 +174,12 @@ files = [
     "src/windows/FluxDecoy.qml",
     "src/windows/FluxSettingsPanel.qml",
     "src/components/FluxRamPill.qml",
+    "src/modules/Right/FluxTimerPill.qml",
+    "src/windows/FluxTaskbar.qml",
+    "src/windows/FluxQuickSettings.qml",
+    "src/windows/FluxLayoutPicker.qml",
+    "src/windows/FluxSnapPreview.qml",
+    "src/windows/FluxShotEditor.qml",
 ]
 for rel in files:
     p = root / rel
@@ -216,24 +222,32 @@ for rel in files:
 checks = {
     "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()", "FluxTheme.blur"],
     "src/windows/Border.qml": ["fluxRightSwipe", "fluxLeftSwipe", "fluxBottomSwipe", "keyboard-toggle"],
-    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"'],
-    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen"],
-    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }"],
-    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "Clock { screenName: root.screenName }", "Battery", "Network", '"ram"', "FluxRamPill {}"],
-    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction"],
+    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"', 'target: "quick-settings"', 'target: "snap-layouts"', 'target: "snap-preview"', 'target: "shots"'],
+    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen", "quickSettingsOpen", "layoutsOpen", "snapPreviewZone", "shotsOpen", "shotsPath"],
+    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }", "FluxTaskbar { screen: modelData }", "active: Popups.quickSettingsOpen", "FluxQuickSettings { screen: modelData }", "active: Popups.layoutsOpen", "FluxLayoutPicker { screen: modelData }", "active: Popups.shotsOpen", "FluxShotEditor { screen: modelData }", "FluxSnapPreview { screen: modelData }"],
+    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "FluxTimerPill {}", "FluxClock { screenName: root.screenName }", "case \"battery\"", "case \"network\"", "case \"ram\"", "FluxRamPill {}"],
+    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction", "presetName", "taskbarStyle", "centerWidth", "appThemes", "widgets"],
     "src/windows/FluxRadial.qml": ["radial", "flux-radial", "AI Shot", "Snap", "Popups.radialOpen"],
     "src/windows/FluxQuickNote.qml": ["quick-note", "flux-quicknote", "Send to Flux AI", "Popups.quickNoteOpen", "summarise"],
     "src/windows/FluxDecoy.qml": ["decoy", "FluxTheme.decoySecret", "WlrKeyboardFocus.Exclusive", "Quiet Economics of Attention", "flux-decoy"],
-    "src/windows/FluxSettingsPanel.qml": ["Designer Compact", "flux-keys", "decoy.mode", "decoy.file", "decoy.secret", "radial.action", "ephemeral", "flux-link", "focus.hosts"],
+    "src/windows/FluxSettingsPanel.qml": ["Designer Compact", "flux-keys", "decoy.mode", "decoy.file", "decoy.secret", "radial.action", "ephemeral", "flux-link", "focus.hosts", "midnight-blue", "terminal-green", "Widget gallery", "Per-app theme", "Search settings", "security.autolock", "battery.limit", "optimise.threshold", "notif.muted", "display.scale", "sound.master"],
     "src/components/FluxRamPill.qml": ["mm_stat", "Cached", "zram", "MemTotal"],
-    "src/modules/Right/Clock.qml": ["Timer {", "clock face", "FluxTheme.animation", "openCalendar"],
+    "src/modules/Right/Clock.qml": ["Timer {", "clock face", "FluxTheme.animation", "openCalendar", "quick-settings"],
     "src/components/FluxAiButton.qml": ["thinking", "control", "FluxTheme.accentColor", "FluxTheme.accent2Color"],
     "src/components/FluxSecurityDot.qml": ["updates-available", "control.state", "flux-settings"],
     "src/components/FluxFocusBar.qml": ["flux-focus", "flux-dnd", "Focus 25", "DND"],
-    "src/windows/FluxPalette.qml": ["command-palette", "flux-palette-search", "apps, files, settings", "Popups.commandPaletteOpen"],
+    "src/windows/FluxPalette.qml": ["command-palette", "flux-palette-search", "apps, files, settings", "Popups.commandPaletteOpen", "chooseAi", "Keys.onTabPressed"],
     "src/windows/FluxAiWheel.qml": ["ai-wheel", "flux-ai-client", "flux-ai-context", "Screenshot", "Explain", "Fix", "Summarise", "Rewrite"],
-    "src/windows/FluxWidgets.qml": ["FluxTheme.widgets", "focus.json", "FluxTheme.modeName"],
-    "src/popups/NotificationsPane.qml": ["FluxFocusBar", "NotificationList"],
+    "src/windows/FluxWidgets.qml": ["FluxTheme.widgets", "focus.json", "FluxTheme.modeName", "widgets.json", "flux-widgets", "ramHistory", "WidgetCard"],
+    "src/popups/NotificationsPane.qml": ["FluxFocusBar", "NotificationList", "notifications.jsonl", "flux-notifs", "Snooze 1h", "Mute app"],
+    "src/modules/Right/FluxTimerPill.qml": ["focus.json", "flux-focus", "25:00", "toggle"],
+    "src/windows/FluxTaskbar.qml": ["flux-taskbar", "taskbar.json", "DragHandler", "flux-monitor", "quick-settings", "step: 96", "iconSize: 64"],
+    "src/windows/FluxQuickSettings.qml": ["quick-settings", "Brightness", "Volume", "Wi-Fi", "Do Not Disturb", "Saver mode", "flux-saver", "flux-optimise trim"],
+    "src/windows/FluxLayoutPicker.qml": ["snap-layouts", "columns2", "columns3", "bigsmall", "flux-snap"],
+    "src/windows/FluxSnapPreview.qml": ["snapPreviewZone", "flux-snap-preview", "Release to snap"],
+    "src/windows/FluxShotEditor.qml": ["shots", "canvas.save", "flux-ai-client", "drawOne", "blur", "arrow"],
+    "src/services/notifications/NotificationService.qml": ["flux-notifs", "notification history"],
+    "src/windows/TopBar.qml": ["FluxTheme.centerWidth"],
     "src/theme/ThemeSet.qml": ["FluxTheme.radius", "FluxTheme.barHeight", "FluxTheme.fontScale", "FluxTheme.touchMode", "FluxTheme.animation"],
     "src/qmldir": ["singleton FluxTheme"],
     "src/windows/FluxAiPanel.qml": ["Read window", "SCREEN READING ON", "Send to OpenRouter only when you press Send", "flux-ai-client", "flux-ai-context"],
@@ -291,6 +305,7 @@ for p in entries + [root / "rootfs/usr/share/wayland-sessions/flux.desktop"]:
             "/usr/bin/flux-browser": "browser/CMakeLists.txt",
             "/usr/bin/flux-office": "office/CMakeLists.txt",
             "/usr/bin/flux-camera": "camera/CMakeLists.txt",
+            "/usr/bin/flux-monitor": "monitor/CMakeLists.txt",
         }
         if exe in local_exes and (root / local_exes[exe]).is_file():
             pass
@@ -393,7 +408,7 @@ required=(
   installer/calamares/branding/flux/branding.desc
   tools/build-iso.sh tools/build-aur.sh tools/build-rootfs.sh tools/lib.sh
   tests/check-packages.py tests/test-boot-entries.sh tests/test-flux-cli.sh tests/test-wifi.sh tests/measure-idle.sh
-  tests/test-features.sh tests/measure-load-ram.sh
+  tests/test-features.sh tests/measure-load-ram.sh tests/test-ui-v2.sh
   rootfs/usr/local/bin/flux-prefs rootfs/usr/local/bin/flux-keys rootfs/usr/local/bin/flux-hostblock
   rootfs/usr/local/bin/flux-ambient rootfs/usr/local/bin/flux-quicknote rootfs/usr/local/bin/flux-screenshot
   rootfs/usr/local/bin/flux-radial rootfs/usr/local/bin/flux-decoy rootfs/usr/local/bin/flux-panic
@@ -401,6 +416,16 @@ required=(
   rootfs/usr/local/bin/flux-link rootfs/etc/skel/.config/niri/flux-keys.kdl
   shell/patches/overlays/FluxRadial.qml shell/patches/overlays/FluxQuickNote.qml shell/patches/overlays/FluxDecoy.qml
   shell/patches/overlays/FluxSettingsPanel.qml shell/patches/overlays/FluxRamPill.qml
+  shell/patches/overlays/FluxTimerPill.qml shell/patches/overlays/FluxTaskbar.qml shell/patches/overlays/FluxQuickSettings.qml
+  shell/patches/overlays/FluxLayoutPicker.qml shell/patches/overlays/FluxSnapPreview.qml shell/patches/overlays/FluxShotEditor.qml
+  rootfs/usr/local/bin/flux-optimise rootfs/usr/local/bin/flux-taskbar rootfs/usr/local/bin/flux-widgets rootfs/usr/local/bin/flux-notifs
+  rootfs/usr/local/bin/flux-snap rootfs/usr/local/bin/flux-chats rootfs/usr/local/bin/flux-saver
+  rootfs/etc/systemd/system/flux-optimise.service rootfs/etc/systemd/system/flux-optimise.timer
+  rootfs/usr/share/flux/icons/flux-browser.svg rootfs/usr/share/flux/icons/flux-monitor.svg rootfs/usr/share/flux/icons/flux-shots.svg
+  rootfs/usr/share/flux/wallpapers/midnight-blue.png rootfs/usr/share/flux/wallpapers/terminal-green.png
+  monitor/CMakeLists.txt monitor/PKGBUILD monitor/src/main.cpp monitor/src/flux_theme.h
+  rootfs/usr/share/flux/applications/flux-monitor.desktop rootfs/usr/share/flux/applications/flux-shots.desktop
+  tests/test-ui-v2.sh docs/ui-v2.md
   docs/features.md docs/flux-link.md link/ios/FluxLink/FluxLinkApp.swift link/ios/FluxLink/Views.swift
   camera/CMakeLists.txt camera/PKGBUILD camera/src/main.cpp camera/src/flux_theme.h
   rootfs/usr/share/flux/applications/flux-camera.desktop
@@ -821,6 +846,34 @@ if grep -q 'Flux Link' docs/flux-link.md && grep -q 'RAM is not shared' docs/flu
   pass "feature docs cover the keyboard, camera, modes and Flux Link limits"
 else
   bad "feature docs incomplete"
+fi
+
+# ── 11d. UI v2: presets, taskbar, task manager, icons, extras ──────────────
+if bash tests/test-ui-v2.sh >"$TMP/uiv2.log" 2>&1; then
+  pass "UI v2 tests (presets, border, wallpapers, icons, taskbar, optimiser, widgets, notifications, chats, palette, modes, Monitor)"
+else
+  bad "UI v2 tests:"; cat "$TMP/uiv2.log" >&2
+fi
+if grep -q 'pkgname=flux-monitor' monitor/PKGBUILD && grep -q 'Qt6::Widgets' monitor/CMakeLists.txt && grep -q 'flux-optimise' monitor/src/main.cpp && grep -q 'flux-monitor' packages/aur.list profiles/flux/packages.x86_64 tools/check-aur.py tools/check-packages.py && grep -q 'stage_local monitor' tools/build-aur.sh && grep -q 'monitor flux-monitor' tools/check-app-sources.sh; then
+  pass "Flux Monitor is wired into build-aur, package lists and package checkers"
+else
+  bad "Flux Monitor build wiring missing"
+fi
+if grep -q 'FluxTaskbar' shell/patches/apply.sh && grep -q 'FluxQuickSettings' shell/patches/apply.sh && grep -q 'FluxShotEditor' shell/patches/apply.sh && grep -q 'FluxTimerPill' shell/patches/apply.sh && grep -q 'FluxLayoutPicker' shell/patches/apply.sh && grep -q 'FluxSnapPreview' shell/patches/apply.sh && grep -q 'quickSettingsOpen' shell/patches/apply.sh && grep -q 'target: \"quick-settings\"' shell/patches/apply.sh && grep -q 'target: \"snap-preview\"' shell/patches/apply.sh && grep -q 'target: \"shots\"' shell/patches/apply.sh && grep -q 'flux-notifs' shell/patches/apply.sh && grep -q 'FluxTheme.centerWidth' shell/patches/apply.sh; then
+  pass "UI v2 overlays, IPC and notification history are wired into apply.sh"
+else
+  bad "UI v2 apply.sh wiring missing"
+fi
+if grep -q 'flux-optimise' tools/build-rootfs.sh rootfs/usr/local/bin/flux-install-finalize && grep -q 'flux-optimise' packages/aur.list profiles/flux/packages.x86_64 2>/dev/null; then :; fi
+if grep -q 'flux-optimise.timer' tools/build-rootfs.sh rootfs/usr/local/bin/flux-install-finalize && [ -f rootfs/etc/systemd/system/flux-optimise.timer ] && [ -f rootfs/etc/systemd/system/flux-optimise.service ]; then
+  pass "flux-optimise service and timer are installed and enabled"
+else
+  bad "flux-optimise systemd units missing from enable loop"
+fi
+if grep -q 'UI v2' docs/ui-v2.md && grep -q 'midnight-blue' docs/ui-v2.md && grep -q '600 MiB' docs/ui-v2.md && grep -q 'Flux Monitor' docs/ui-v2.md && grep -q 'flux-optimise' docs/ui-v2.md && grep -q 'taskbar.json' docs/ui-v2.md && grep -q 'midnight-blue' docs/theme.md; then
+  pass "UI v2 and theme docs cover presets, taskbar, Monitor and optimiser"
+else
+  bad "UI v2 docs incomplete"
 fi
 
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────

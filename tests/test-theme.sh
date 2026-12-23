@@ -51,13 +51,17 @@ a = tomllib.loads(Path("theme/theme.toml").read_text(encoding="utf-8"))
 for rel in ["rootfs/etc/skel/.config/flux/theme.toml", "rootfs/usr/share/flux/theme.toml"]:
     b = tomllib.loads(Path(rel).read_text(encoding="utf-8"))
     assert a == b, rel
-assert a["appearance"]["accent"] == "#8b7cf6"
+assert a["appearance"]["accent"] == "#6ea8ff"
+assert a["appearance"]["preset"] == "midnight-blue"
+assert a["appearance"]["radius"] == 20
 assert a["appearance"]["animation"] is False
-assert a["bar"]["items"] == ["security", "ai", "clock", "battery", "network"]
+assert a["appearance"]["taskbar"] == "flat"
+assert a["bar"]["items"] == ["security", "ai", "timer", "clock"]
 PY
-pass "theme defaults parse and copies match"
+pass "theme defaults parse and copies match (midnight-blue, radius 20, flat taskbar)"
 
-[ "$("$THEME" get appearance.accent)" = "#8b7cf6" ] && pass "default accent is Flux violet" || bad "default accent"
+[ "$("$THEME" get appearance.accent)" = "#6ea8ff" ] && pass "default accent is Midnight Blue" || bad "default accent"
+[ "$("$THEME" presets | tr -d '\r')" = "midnight-blue, forest-night, ocean-deep, monochrome, nord-frost, terminal-green" ] && pass "six theme presets only" || bad "theme presets"
 "$THEME" set appearance.accent "#ff0000" >/dev/null
 "$THEME" set appearance.mode light >/dev/null
 "$THEME" set bar.items "clock,ai,security" >/dev/null
@@ -84,7 +88,7 @@ pass "set writes theme JSON, shell colours, niri colours and foot colours"
 if "$THEME" set bar.items "clock,bogus" >/dev/null 2>&1; then bad "invalid bar item accepted"; else pass "invalid bar item refused"; fi
 [ "$("$THEME" bar)" = "clock,ai,security" ] && pass "bar order round-trips" || bad "bar order"
 "$THEME" reset >/dev/null
-[ "$("$THEME" get appearance.accent)" = "#8b7cf6" ] && pass "reset returns to defaults" || bad "reset"
+[ "$("$THEME" get appearance.accent)" = "#6ea8ff" ] && pass "reset returns to defaults" || bad "reset"
 
 # Modes: Study changes accent, bar, wallpaper and mode shortcuts.
 FLUX_THEME_BIN="$THEME" "$ROOT/rootfs/usr/local/bin/flux-mode" study >/dev/null

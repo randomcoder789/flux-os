@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import "../../"
 import "../../components"
 import "../../services"
@@ -98,20 +99,15 @@ Item {
         }
     }
 
+    // Flux: clicking the top bar clock opens the Quick settings panel
+    // (brightness, volume, Wi-Fi, DND, modes, battery). Calendar stays in the
+    // dashboard via the notification panel.
     function openCalendar() {
-        const here = clock.screenName !== "" ? clock.screenName : IpcManager.focusedScreenName()
-        if (Popups.dashboardOpen && Popups.dashboardPage === "home" && Popups.dashboardScreen === here) {
-            Popups.dashboardOpen = false
-            return
-        }
-        Popups.closeAll()
-        Popups.dashboardScreen = here
-        Popups.dashboardPage = "home"
-        Popups.dashboardOpen = true
+        Quickshell.execDetached(["quickshell", "-c", Quickshell.shellDir, "ipc", "call", "quick-settings", "toggle"])
     }
 
     Accessible.role: Accessible.Button
-    Accessible.name: "Clock, " + clock.dateLine + ", " + clock.hh + " " + clock.mm + ". Open the calendar"
+    Accessible.name: "Clock, " + clock.dateLine + ", " + clock.hh + " " + clock.mm + ". Open quick settings"
     Accessible.onPressAction: clock.openCalendar()
 
     HoverHandler { id: clockHov; cursorShape: Qt.PointingHandCursor }
