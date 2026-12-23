@@ -138,7 +138,7 @@ Useful commands:
 Tap the centre notch to open the dashboard.
 Swipe up from the bottom centre, or run `flux keyboard`, for the on-screen keyboard.
 Press Super+A (AI key) or the emoji key for the Flux AI wheel. Press Super+Alt+A, or tap AI Start, to open OpenRouter chat and Freebuff together.
-Press Super+Space for the command palette. Press Super+Shift+A for the Flux AI panel. Press Super+Shift+X to stop AI control at once.
+Press Super+Space for the command palette. Press Super+Shift+A for the Flux AI panel. Press Super+Shift+X (or Super+Ctrl+Shift+X) to stop AI control at once.
 Open Flux Settings -> Appearance to change the look, bar layout, wallpaper and touch mode without logout.
 Tap Flux Office (or run `flux office`) for Word, Excel and PowerPoint files.
 Run `flux onedrive setup` to sync your OneDrive folder. Run `flux perf` to check memory and boot time.

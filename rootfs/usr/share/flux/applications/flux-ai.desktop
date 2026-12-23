@@ -2,7 +2,7 @@
 Type=Application
 Name=AI Start
 GenericName=AI Chat and Freebuff
-Comment=Open OpenRouter chat and Freebuff together (Super+A)
+Comment=Open OpenRouter chat and Freebuff together (Super+Alt+A)
 Exec=/usr/local/bin/flux-ai-start
 Icon=applications-science
 Terminal=false

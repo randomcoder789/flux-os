@@ -67,6 +67,18 @@ Item {
                 transformOrigin: Item.Bottom
                 rotation: clock.now.getMinutes() * 6
             }
+            // Thin second hand: one small tick each second, like a quiet timer.
+            Rectangle {
+                width: 1
+                height: parent.height * 0.44
+                radius: 0.5
+                color: FluxTheme.accentColor
+                antialiasing: true
+                x: parent.width / 2 - width / 2
+                y: parent.height / 2 - height
+                transformOrigin: Item.Bottom
+                rotation: clock.now.getSeconds() * 6
+            }
             Rectangle {
                 width: 4; height: 4; radius: 2
                 color: FluxTheme.text

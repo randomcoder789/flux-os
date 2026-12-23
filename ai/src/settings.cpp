@@ -118,7 +118,7 @@ int main(int argc, char *argv[])
         if (key == QLatin1String("accent")) return c.accent;
         if (key == QLatin1String("accent2")) return c.accent2;
         if (key == QLatin1String("panel")) return c.background;
-        if (key == QLatin1String("blur")) return QStringLiteral("0");
+        if (key == QLatin1String("blur")) return QString::number(c.blur);
         if (key == QLatin1String("radius")) return QString::number(c.radius);
         if (key == QLatin1String("bar_height")) return QString::number(c.barHeight);
         if (key == QLatin1String("font_scale")) return QString::number(c.fontScale);
@@ -201,7 +201,7 @@ int main(int argc, char *argv[])
     auto *animCheck = new QCheckBox(QStringLiteral("Animation on (off by default)"));
     auto *touchCheck = new QCheckBox(QStringLiteral("Touch mode (bigger buttons)"));
     auto *widgetCheck = new QCheckBox(QStringLiteral("Desktop widgets on"));
-    animCheck->setChecked(false);
+    animCheck->setChecked(flux::theme::load().animation);
     touchCheck->setChecked(flux::theme::load().touchMode);
     widgetCheck->setChecked(flux::theme::load().widgets);
     rightForm->addRow(QString(), animCheck);

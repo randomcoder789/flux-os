@@ -14,6 +14,9 @@ need() { grep -Fq -- "$2" "$ROOT/$1" || fail "$1: missing: $2"; }
 need ai/src/helper.cpp 'secret-tool'
 need ai/src/helper.cpp 'flux-ai'
 need ai/src/helper.cpp 'openrouter'
+need ai/src/helper.cpp 'The finished handler owns buf and done'
+need ai/src/client.cpp '--context-text'
+need rootfs/usr/share/flux/applications/flux-ai.desktop 'Super+Alt+A'
 ! grep -q 'OPENROUTER_API_KEY' "$ROOT/ai/src/helper.cpp" || fail "helper reads the key from an environment variable"
 ! grep -Rq 'ai\.env' "$ROOT/rootfs/usr/local/bin/flux-session" "$ROOT/rootfs/usr/local/bin/flux-autostart" "$ROOT/rootfs/etc/profile.d/flux-ai.sh" 2>/dev/null \
   || fail "session scripts still load a plain ai.env file"
@@ -33,6 +36,7 @@ need shell/patches/apply.sh 'target: "ai-panel"'
 need shell/patches/overlays/FluxAiBadge.qml 'AI CTRL'
 need rootfs/etc/skel/.config/niri/config.kdl 'Mod+Shift+A'
 need rootfs/etc/skel/.config/niri/config.kdl 'Mod+Shift+X'
+need rootfs/etc/skel/.config/niri/config.kdl 'Mod+Ctrl+Shift+X'
 need rootfs/usr/local/bin/flux-ai-panic 'flux-ai-inputd'
 need rootfs/usr/local/bin/flux-ai-panic 'flux-ai-helper'
 ok "panel reads only on Read window, previews before Send, and has a lazy loader, badge and kill switch"

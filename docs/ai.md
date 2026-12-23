@@ -4,7 +4,7 @@ Flux has a shared local AI helper, a side panel in the shell, and the existing *
 
 ## Existing entry points
 
-1. **AI Start** opens OpenRouter chat and Freebuff together. Use the **AI Start** launcher, **SUPER + A**, or `flux ai start`.
+1. **AI Start** opens OpenRouter chat and Freebuff together. Use the **AI Start** launcher, **SUPER + Alt + A**, or `flux ai start`. The AI wheel is on **SUPER + A** and the keyboard emoji key.
 2. **AI Chat** opens only OpenRouter's chat page in the current browser.
 3. **Freebuff** opens a terminal in `~/Projects` and runs the Freebuff coding agent.
 
@@ -72,7 +72,7 @@ flux-ai-control screenshot
 - Typing uses the current US layout; unsupported characters are refused. Absolute move-to-pixel is not promised as a mouse.
 - **On niri:** several named devices exist to the kernel, but niri merges all pointers into one cursor and all keyboards into the focused window. There is one cursor and one keyboard focus. AI cannot target a background window, bypass the lock screen or dialogs, or move two cursors at once. Simultaneous moves fight.
 - **Safety:** off by default and on every login. Only Matt can enable it, by typing `ENABLE`. AI processes are refused on the admin socket (`control.sock`). Matt approves a short plan. A red **AI CTRL** badge and panel bar show when it is on; `control.state` records `on:<action>` for the badge.
-- **Kill switch:** **SUPER+SHIFT+X** runs `flux-ai-panic`, which turns control off, stops the helper and broker, releases keys/buttons, destroys devices and removes state files.
+- **Kill switch:** **SUPER+SHIFT+X** (also **SUPER+CTRL+SHIFT+X**) runs `flux-ai-panic`, which turns control off, stops the helper and broker, releases keys/buttons, destroys devices and removes state files.
 - Auto-off on session lock, suspend or logout.
 - Delete, money, password and send actions always need Matt's yes. Browser reports only that a password or payment field has focus. Password default: Matt types it (the broker refuses typing into a reported password field). Payment clicks need a one-time approval for 60 seconds; there is no remember option and AI cannot approve. Detection is best effort; delete and send are not detected automatically, so Matt supervises. Every action, including refusals, is logged to `~/.local/share/flux/ai/control.log`.
 - `flux security` also checks the firewall, ports, updates, lock and encryption. See `docs/security.md`.
@@ -81,7 +81,7 @@ flux-ai-control screenshot
 
 | Entry | File | Action |
 |---|---|---|
-| AI Start | `/usr/share/flux/applications/flux-ai.desktop` | Open OpenRouter chat and Freebuff together (also **SUPER + A**, `flux ai start`) |
+| AI Start | `/usr/share/flux/applications/flux-ai.desktop` | Open OpenRouter chat and Freebuff together (also **SUPER + Alt + A**, `flux ai start`) |
 | AI Chat | `/usr/share/flux/applications/flux-ai-chat.desktop` | Open OpenRouter chat in the current Flux browser |
 | Freebuff | `/usr/share/flux/applications/flux-freebuff.desktop` | Open Freebuff in `~/Projects` in `foot` |
 | Flux AI Panel | `/usr/share/flux/applications/flux-ai-panel.desktop` | Open the side panel (also **SUPER + SHIFT + A**, `flux ai panel`) |
@@ -94,4 +94,4 @@ flux-ai-control screenshot
 
 ## UI context and theme
 
-The Flux AI context helper tells the model that the UI is Rime-inspired (github.com/AndreNijman/rime-os) with its own cozy, eccentric, futuristic Flux identity. It also says the look is user-customisable through `~/.config/flux/theme.toml` and Flux Settings -> Appearance, so the AI can suggest restyles when asked. The AI wheel (SUPER+A or the emoji key) runs Explain, Fix, Summarise, Rewrite or Screenshot to AI on what is on screen. `docs/theme.md` has the full theme details.
+The Flux AI context helper tells the model that the UI is Rime-inspired (github.com/AndreNijman/rime-os) with its own cozy, eccentric, futuristic Flux identity. It also says the look is user-customisable through `~/.config/flux/theme.toml` and Flux Settings -> Appearance, so the AI can suggest restyles when asked. The AI wheel (SUPER+A or the emoji key) runs Explain, Fix, Summarise, Rewrite or Screenshot to AI on what is on screen. `ai.wheel_actions` in `theme.toml` picks which actions show. `docs/theme.md` has the full theme details.

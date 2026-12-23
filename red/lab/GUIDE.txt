@@ -18,7 +18,9 @@ Guided walkthrough
 3. API: try the debug endpoint and find the weak token with ffuf or curl.
    Add a finding and suggest a fix: random per-user tokens.
 4. SSH: test the weak login with Hydra on 127.0.0.1 port 12222 with a small
-   wordlist. This is a risky tool, so tick the fresh on switch first.
+   wordlist. Target is 127.0.0.1. Options hold the flags and wordlist, for
+   example: -l lab -P /path/to/list.txt -s 12222. This is a risky tool, so
+   tick the fresh on switch first.
 5. Hashes: make a test hash file with:  echo 'lab' | openssl passwd -6 -stdin > hashes.txt
    Save it under ~/.local/share/flux/red/files/. Run john against it.
 6. Report: go to Findings and add what you found. Open Report, preview it,

@@ -85,10 +85,12 @@ if "$THEME" set bar.items "clock,bogus" >/dev/null 2>&1; then bad "invalid bar i
 FLUX_THEME_BIN="$THEME" "$ROOT/rootfs/usr/local/bin/flux-mode" study >/dev/null
 [ "$(cat "$XDG_CONFIG_HOME/flux/mode")" = "study" ] && pass "mode file written" || bad "mode file"
 [ "$("$THEME" get appearance.accent)" = "#f5b971" ] && pass "Study mode accent" || bad "Study mode accent"
+[ "$("$THEME" get mode.name)" = "study" ] && pass "Study mode name is stored in the theme" || bad "Study mode name"
 [ "$("$THEME" get bar.items)" = "clock,network,ai,security" ] && pass "Study mode bar items" || bad "Study mode bar items"
 grep -q 'flux-palette' "$XDG_CONFIG_HOME/niri/flux-mode.kdl" && pass "Study mode shortcuts" || bad "Study mode shortcuts"
 FLUX_THEME_BIN="$THEME" "$ROOT/rootfs/usr/local/bin/flux-mode" focus >/dev/null
 [ "$("$THEME" get appearance.widgets)" = "false" ] && pass "Focus mode turns widgets off" || bad "Focus widgets"
+[ "$("$THEME" get mode.name)" = "focus" ] && pass "Focus mode name is stored in the theme" || bad "Focus mode name"
 [ "$("$THEME" get bar.items)" = "clock" ] && pass "Focus mode bar items" || bad "Focus bar"
 
 # Focus timer and DND.
@@ -127,9 +129,13 @@ PY
 grep -q 'compose = f20' rootfs/etc/keyd/default.conf && pass "keyd emoji-key remap present" || bad "keyd remap"
 grep -q 'flux-keycode' rootfs/usr/local/bin/flux-keycode && pass "keycode helper present" || bad "keycode helper"
 grep -q 'Appearance' ai/src/settings.cpp && grep -q 'live preview' docs/theme.md && pass "Appearance page and docs present" || bad "Appearance docs"
+grep -q 'c.blur' ai/src/settings.cpp && grep -q 'load().animation' ai/src/settings.cpp && pass "Appearance keeps blur and animation values" || bad "Appearance blur/animation"
+grep -q 'getSeconds' shell/patches/overlays/FluxClock.qml && pass "Bar clock has a ticking second hand" || bad "Clock second hand"
+grep -q 'enabledActions' shell/patches/overlays/FluxAiWheel.qml && grep -q 'FluxTheme.wheelActions' shell/patches/overlays/FluxAiWheel.qml && pass "AI wheel follows ai.wheel_actions" || bad "AI wheel actions"
 grep -q 'Rime-inspired' ai/src/context.cpp && pass "AI context tells the model about the Rime-inspired Flux UI" || bad "AI UI context"
 if grep -q 'libwacom-surface' packages/aur.list profiles/flux/packages.x86_64; then bad "pen package still listed"; else pass "no Surface pen package"; fi
 grep -q 'flux-theme.kdl' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'Mod+Space' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'F20' rootfs/etc/skel/.config/niri/config.kdl && pass "niri theme/mode includes and palette/AI keys" || bad "niri keys"
+grep -q 'Mod+Alt+A' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'Mod+Ctrl+Shift+X' rootfs/etc/skel/.config/niri/config.kdl && pass "niri AI Start and Ctrl+Shift panic keys" || bad "niri AI Start and panic keys"
 
 if [ "$fail" -eq 0 ]; then echo "All theme tests passed."; else echo "Theme tests FAILED." >&2; fi
 exit "$fail"

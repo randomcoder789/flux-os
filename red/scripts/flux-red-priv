@@ -8,7 +8,7 @@ set -euo pipefail
 
 name="$(basename "$1")"
 case "$name" in
-  tcpdump|bettercap|responder|hydra|flux-red-keylogger|wifite|aircrack-ng) ;;
+  tcpdump|tshark|bettercap|responder|hydra|flux-red-keylogger|wifite|aircrack-ng) ;;
   *) echo "flux-red-priv: '$name' is not an allowed privileged tool" >&2; exit 1 ;;
 esac
 shift

@@ -230,7 +230,7 @@ Only Matt can run this. First do the **Try it from the USB first** checks above,
 - [ ] **Volume buttons:** the physical volume up/down and mute buttons work after a cold boot (`pinctrl_tigerlake` in the initramfs).
 - [ ] **Sleep:** power key and closing the Type Cover suspend the tablet; power or opening the Type Cover wakes it. Check Wi-Fi, touch and keyboard after resume, and battery drain after one hour asleep.
 - [ ] **Type Cover:** keyboard, tap to click, two-finger scroll, right-click and drag all work; detach and reattach works; trackpad works after suspend.
-- [ ] **AI Start:** **SUPER + A**, the **AI Start** launcher, and `flux ai start` each open OpenRouter chat and Freebuff together.
+- [ ] **AI Start:** **SUPER + ALT + A**, the **AI Start** launcher, and `flux ai start` each open OpenRouter chat and Freebuff together. **SUPER + A** opens the AI wheel.
 - [ ] **Setup checklist:** `flux setup` shows the four groups with short descriptions; tapping two and pressing Install installs exactly those two, each after a snapshot.
 - [ ] **Office:** Flux Office is in the launcher from first boot and `flux office` opens it. It opens and saves `.docx`, `.xlsx` and `.pptx`, and is the default app for those files. No ONLYOFFICE or LibreOffice is installed. The schoolwork group does not remove Flux Office.
 - [ ] **OneDrive:** `flux onedrive setup` signs in, chooses a folder, starts the service, and syncs a test file both ways. `status`, `pause` and `resume` work; pause survives logout. Files marked online only sync down first.

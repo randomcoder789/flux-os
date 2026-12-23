@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStringConverter>
 #include <QStringList>
 #include <QTextStream>
@@ -83,12 +84,18 @@ bool domainInRule(const QSet<QString> &domains, const QString &host)
     }
     return false;
 }
+
+QString browserConfigPath()
+{
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
+        .filePath(QStringLiteral("flux/flux-browser.conf"));
+}
 } // namespace
 
 AdBlock::AdBlock(QObject *parent)
     : QWebEngineUrlRequestInterceptor(parent)
 {
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    QSettings settings(browserConfigPath(), QSettings::IniFormat);
     const QStringList disabled = settings.value(QStringLiteral("adblock/disabledSites")).toStringList();
     for (const QString &s : disabled) m_disabledSites.insert(cleanHost(s));
 }
@@ -113,7 +120,9 @@ void AdBlock::setSiteEnabled(const QString &host, bool enabled)
     else m_disabledSites.insert(h);
     QStringList disabledList;
     for (const QString &site : m_disabledSites) disabledList << site;
-    QSettings settings(QStringLiteral("Flux"), QStringLiteral("flux-browser"));
+    const QString configPath = browserConfigPath();
+    QDir().mkpath(QFileInfo(configPath).absolutePath());
+    QSettings settings(configPath, QSettings::IniFormat);
     settings.setValue(QStringLiteral("adblock/disabledSites"), disabledList);
 }
 

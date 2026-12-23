@@ -735,6 +735,24 @@ else
   bad "foot theme include or keyd service missing"
 fi
 
+# ── 11b. Flux app behaviour fixes ──────────────────────────────────────────
+if grep -q 'setUrlRequestInterceptor(&adblock)' browser/src/main.cpp    && grep -q 'm_ownsProfile && m_adblock' browser/src/browserwindow.cpp    && grep -q 'flux/flux-browser.conf' browser/src/browserwindow.cpp    && grep -q 'browserConfigPath(), QSettings::IniFormat' browser/src/adblock.cpp    && grep -q 'DownloadRequested' browser/src/browserwindow.cpp; then
+  pass "browser ad block interceptor registration, config path and download guard"
+else
+  bad "browser ad block interceptor, config path or download guard missing"
+fi
+if grep -q 'Hash to identify' red/src/catalog.cpp && grep -q 'QStringLiteral("{options}"), QStringLiteral("{target}"), QStringLiteral("ssh")' red/src/catalog.cpp && grep -q 'QStringLiteral("tshark").*false, true, true' red/src/catalog.cpp && grep -q 'QStringLiteral("mitmproxy")' red/src/catalog.cpp && grep -q 'QStringLiteral("msf"), QStringLiteral("Metasploit console")' red/src/catalog.cpp && grep -q 'tcpdump|tshark|bettercap' red/scripts/flux-red-priv && ! grep -q 'scopeAllows(target) == false' red/src/redwindow.cpp && grep -q 'current->findChild<QPlainTextEdit' red/src/redwindow.cpp; then
+  pass "Red catalog arguments, privileged tshark allowlist, Wi-Fi warning and console tabs"
+else
+  bad "Red catalog, allowlist or console fixes missing"
+fi
+
+if grep -q 'c.blur' ai/src/settings.cpp && grep -q 'int blur = 0;' theme/flux_theme.h    && grep -q 'int blur = 0;' browser/src/flux_theme.h && grep -q 'int blur = 0;' office/src/flux_theme.h    && grep -q 'int blur = 0;' red/src/flux_theme.h && grep -q 'int blur = 0;' ai/src/flux_theme.h    && grep -q 'int blur = 0;' files/src/flux_theme.h; then
+  pass "theme blur value shared across apps and Settings"
+else
+  bad "theme blur value missing from an app copy"
+fi
+
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────
 crlf=()
 while IFS= read -r -d '' f; do

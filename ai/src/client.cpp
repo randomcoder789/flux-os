@@ -89,7 +89,7 @@ int main(int argc, char *argv[])
     }
 
     if (cmd != QStringLiteral("ask")) {
-        QTextStream(stderr) << "usage: flux-ai-client ping|status|ask --action <explain|summarise|draft|fix|ask> [--prompt TEXT] [--context FILE] [--image PNG] [--model ID]\n";
+        QTextStream(stderr) << "usage: flux-ai-client ping|status|ask --action <explain|summarise|draft|fix|ask> [--prompt TEXT] [--context FILE] [--context-text TEXT] [--image PNG] [--model ID]\n";
         return 2;
     }
 
