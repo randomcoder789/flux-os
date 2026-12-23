@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""flux-chats - small past-chat store for Flux AI, searched by the palette.
+
+File: ~/.local/state/flux/ai-chats.jsonl (last 500 lines).
+usage: flux-chats [add TEXT | list [N] | search QUERY | clear]
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+LIMIT = 500
+
+
+def store_path() -> Path:
+    base = os.environ.get("FLUX_CHATS_FILE")
+    if base:
+        return Path(base)
+    state = os.environ.get("XDG_STATE_HOME")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return (Path(state) if state else home / ".local" / "state") / "flux" / "ai-chats.jsonl"
+
+
+def load() -> list[dict]:
+    p = store_path()
+    out = []
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            try:
+                o = json.loads(line)
+                if isinstance(o, dict) and o.get("text"):
+                    out.append(o)
+            except Exception:
+                continue
+    return out[-LIMIT:]
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
+    rest = argv[2:]
+    if cmd == "add":
+        text = " ".join(rest).strip()
+        if not text:
+            return 0
+        p = store_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        items = load()
+        items.append({"time": int(time.time()), "text": text[:2000]})
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in items[-LIMIT:]) + "\n",
+                       encoding="utf-8", newline="\n")
+        tmp.replace(p)
+        print("saved")
+        return 0
+    if cmd == "list":
+        n = int(rest[0]) if rest and rest[0].isdigit() else 20
+        for item in load()[-n:]:
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(item.get("time", 0))))
+            print(f"{stamp}\t{item['text']}")
+        return 0
+    if cmd == "search":
+        q = " ".join(rest).lower()
+        for item in reversed(load()):
+            if q in item["text"].lower():
+                stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(item.get("time", 0))))
+                print(f"{stamp}\t{item['text']}")
+        return 0
+    if cmd == "clear":
+        store_path().unlink(missing_ok=True)
+        print("chats cleared")
+        return 0
+    print("usage: flux-chats [add TEXT | list [N] | search QUERY | clear]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

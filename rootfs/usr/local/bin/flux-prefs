@@ -51,6 +51,48 @@ DEFAULTS = {
     # Flux Link LAN service.
     "link.enabled": False,
     "link.port": 8765,
+    # UI v2: mode looks (each mode can pick a theme preset and wallpaper).
+    "mode.focus.theme": "",
+    "mode.focus.wallpaper": "",
+    "mode.build.theme": "",
+    "mode.build.wallpaper": "",
+    "mode.red.theme": "",
+    "mode.red.wallpaper": "",
+    "mode.study.theme": "",
+    "mode.study.wallpaper": "",
+    # Flux Optimise (always-on memory care) and power.
+    "optimise.auto": True,
+    "optimise.threshold": 75,
+    "optimise.paused": False,
+    "battery.limit": 80,
+    "battery.saver": False,
+    "battery.limit_supported": "",
+    # Notifications: what shows, muted apps and snoozes.
+    "notif.dnd": False,
+    "notif.history": True,
+    "notif.muted": "",
+    "notif.snooze": "",
+    # Security centre.
+    "security.autolock": 5,
+    "security.dot_rules": "vpn,firewall,updates",
+    "security.login_lock": True,
+    "security.ai_control": True,
+    # Displays and sound.
+    "display.scale": "1.0",
+    "display.refresh": "auto",
+    "display.night": False,
+    "sound.output": "",
+    "sound.input": "",
+    "sound.master": 60,
+    # Apps.
+    "apps.default_browser": "flux-browser",
+    "apps.default_terminal": "foot",
+    "apps.autostart": "",
+    # Taskbar.
+    "taskbar.compact": False,
+    "taskbar.show_labels": False,
+    # Widgets.
+    "widgets.enabled": False,
 }
 
 CHOICES = {
@@ -60,6 +102,17 @@ CHOICES = {
     "study.ambient": ["off", "brown", "rain", "lofi"],
     "ambient.kind": ["off", "brown", "rain", "lofi"],
     "decoy.mode": ["decoy", "blank"],
+    "mode.focus.theme": ["", "midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green"],
+    "mode.build.theme": ["", "midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green"],
+    "mode.red.theme": ["", "midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green"],
+    "mode.study.theme": ["", "midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green"],
+    "display.refresh": ["auto", "60", "90", "120"],
+    "battery.limit": ["60", "70", "80", "90", "100"],
+    "security.autolock": ["1", "5", "10", "30", "60"],
+    "optimise.threshold": ["60", "70", "75", "80", "85", "90"],
+    "sound.master": ["0", "25", "50", "60", "75", "100"],
+    "apps.default_browser": ["flux-browser", "google-chrome", "firefox"],
+    "apps.default_terminal": ["foot", "kitty", "alacritty"],
 }
 
 BOOL_KEYS = {k for k, v in DEFAULTS.items() if isinstance(v, bool)}

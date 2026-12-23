@@ -89,7 +89,7 @@ fi
 usermod -aG video,render,input greeter
 
 log "enabling the minimal service set"
-for unit in keyd.service iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
+for unit in keyd.service iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer flux-firewall.service flux-update-check.timer flux-red-netns-clean.service flux-optimise.timer tmp.mount dev-shm.mount; do
   if systemctl list-unit-files "$unit" 2>/dev/null | grep -q "^$unit"; then
     systemctl enable "$unit"
   else

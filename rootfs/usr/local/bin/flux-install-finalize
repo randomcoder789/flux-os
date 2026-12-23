@@ -13,7 +13,7 @@ mkdir -p /etc/iptsd.d
 
 # Services needed on first boot: iwd + systemd-networkd for Wi-Fi/Ethernet,
 # systemd-resolved for DNS.
-for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer keyd.service flux-firewall.service flux-update-check.timer flux-red-netns-clean.service tmp.mount dev-shm.mount; do
+for unit in iwd.service systemd-networkd.service systemd-resolved.service bluetooth.service iptsd.service greetd.service systemd-timesyncd.service earlyoom.service flux-browser-filters.timer keyd.service flux-firewall.service flux-update-check.timer flux-red-netns-clean.service flux-optimise.timer tmp.mount dev-shm.mount; do
   if systemctl list-unit-files "$unit" >/dev/null 2>&1; then
     systemctl enable "$unit" >/dev/null 2>&1 || log "could not enable $unit"
   fi

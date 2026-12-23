@@ -18,8 +18,17 @@ def match(text: str) -> bool:
     return QUERY == "" or QUERY in text.lower()
 
 
-def emit(kind, title, detail, run):
-    print(json.dumps({"kind": kind, "title": title, "detail": detail, "run": run}, ensure_ascii=False))
+SHELL_DIR = os.environ.get("FLUX_SHELL_DIR", "/usr/share/rime-shell")
+AI_ACTION = {
+    "label": "Explain with Flux AI",
+    "run": ["quickshell", "-c", SHELL_DIR, "ipc", "call", "ai-wheel", "run", "explain"],
+}
+
+
+def emit(kind, title, detail, run, ai=None):
+    item = {"kind": kind, "title": title, "detail": detail, "run": run}
+    item["ai"] = ai or AI_ACTION
+    print(json.dumps(item, ensure_ascii=False))
 
 
 def apps():
@@ -85,6 +94,16 @@ def settings():
         ("Vault", "Passwords in the system keyring", ["/usr/local/bin/flux", "settings", "vault"]),
         ("Updates", "Check or install signed updates", ["/usr/local/bin/flux", "settings", "updates"]),
         ("AI control", "Turn AI mouse and keyboard control on or off", ["/usr/local/bin/flux", "settings", "ai"]),
+        ("Appearance and themes", "Six presets, accent colours, radius, wallpaper, widgets, per-app themes", ["/usr/local/bin/flux", "settings", "appearance"]),
+        ("Security centre", "Firewall, AI control, auto lock, security dot, MAC and hostname", ["/usr/local/bin/flux", "settings", "security"]),
+        ("Displays", "Scale, night light, refresh rate, wallpaper", ["/usr/local/bin/flux", "settings", "displays"]),
+        ("Sound", "Output, input, master volume, ambient defaults", ["/usr/local/bin/flux", "settings", "sound"]),
+        ("Power and memory", "Zram, swappiness, auto-trim, battery limit and saver", ["/usr/local/bin/flux", "settings", "power"]),
+        ("Notifications", "DND, focus timer length, what shows, muted apps", ["/usr/local/bin/flux", "settings", "notifications"]),
+        ("Apps", "Default apps, autostart, per-app theme", ["/usr/local/bin/flux", "settings", "apps"]),
+        ("System", "Updates, storage, recovery, about Flux", ["/usr/local/bin/flux", "settings", "system"]),
+        ("Widget gallery", "Add, remove and place desktop widgets", ["/usr/local/bin/flux", "settings", "appearance"]),
+        ("Taskbar", "Flat bottom taskbar order and tray", ["/usr/local/bin/flux", "settings", "appearance"]),
     ]
     for title, detail, cmd in pages:
         if match(title + " " + detail + " settings"):
@@ -119,6 +138,12 @@ def tools():
         ("Ephemeral identity", "Random MAC and hostname toggle", ["/usr/local/bin/flux-ephemeral", "toggle"]),
         ("Flux Red report", "Engagement report from subfinder, ffuf and dnsrecon", ["/usr/bin/flux", "red", "report", ""]),
         ("Flux Link devices", "Pair and list iPad and iPhone devices", ["/usr/local/bin/flux-link", "devices"]),
+        ("Flux Monitor", "Task manager: processes, Trim RAM, per-app volume", ["/usr/bin/flux-monitor"]),
+        ("Flux Shots", "Screenshot editor: arrows, blur, text, copy, AI", ["/usr/local/bin/flux-screenshot", "editor"]),
+        ("Trim RAM now", "Safe trim: clean cache, compact memory, zram", ["/usr/local/bin/flux-optimise", "trim"]),
+        ("Snap layouts", "Two columns, three columns, big plus small, full screen", ["/usr/local/bin/flux-snap", "picker"]),
+        ("Quick settings", "Brightness, volume, Wi-Fi, DND, modes, battery", ["quickshell", "-c", os.environ.get("FLUX_SHELL_DIR", "/usr/share/rime-shell"), "ipc", "call", "quick-settings", "toggle"]),
+        ("Notification history", "Last 200 notifications, mute and snooze", ["/usr/local/bin/flux", "settings", "notifications"]),
     ]
     for label, detail, cmd in acts:
         if match(label + " " + detail):
@@ -141,6 +166,41 @@ def ai_actions():
             else:
                 run = ["quickshell", "-c", os.environ.get("FLUX_SHELL_DIR", "/usr/share/rime-shell"), "ipc", "call", "ai-wheel", "run", action]
             emit("ai", label, detail, run)
+
+
+def chats():
+    if QUERY == "":
+        return
+    state = os.environ.get("XDG_STATE_HOME") or (str(HOME / ".local" / "state"))
+    path = Path(os.environ.get("FLUX_CHATS_FILE") or (Path(state) / "flux" / "ai-chats.jsonl"))
+    if not path.is_file():
+        return
+    shown = 0
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    for line in reversed(lines):
+        if shown >= 5:
+            break
+        try:
+            item = json.loads(line)
+        except Exception:
+            continue
+        text = str(item.get("text", ""))
+        if not text or QUERY not in text.lower():
+            continue
+        snippet = text if len(text) <= 90 else text[:87] + "..."
+        emit("chat", "Chat: " + snippet, "Past Flux AI chat",
+             ["quickshell", "-c", SHELL_DIR, "ipc", "call", "ai-panel", "open"],
+             {"label": "Summarise this chat", "run": ["quickshell", "-c", SHELL_DIR, "ipc", "call", "ai-wheel", "run", "summarise"]})
+        shown += 1
+
+
+def web():
+    if QUERY == "":
+        return
+    q = QUERY.replace(" ", "+")
+    emit("web", 'Search the web for "' + QUERY + '"', "Opens Flux Browser on DuckDuckGo",
+         ["/usr/bin/flux-browser", "https://duckduckgo.com/?q=" + q],
+         {"label": "Ask Flux AI about this", "run": ["quickshell", "-c", SHELL_DIR, "ipc", "call", "ai-wheel", "run", "explain"]})
 
 
 def files():
@@ -172,4 +232,6 @@ settings()
 modes()
 tools()
 ai_actions()
+chats()
 files()
+web()

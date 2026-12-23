@@ -91,37 +91,44 @@ PY
 }
 
 save_state() {
-  local accent accent2 items widgets wall brightness_max brightness
+  local accent accent2 items widgets wall brightness_max brightness preset
   accent="$("$THEME" get appearance.accent)"
   accent2="$("$THEME" get appearance.accent2)"
   items="$("$THEME" get bar.items)"
   widgets="$("$THEME" get appearance.widgets)"
   wall="$("$THEME" get appearance.wallpaper)"
+  preset="$("$THEME" get appearance.preset)"
   brightness=""
   if command -v brightnessctl >/dev/null 2>&1; then
     brightness="$(brightnessctl -m 2>/dev/null | awk -F, '{print $2 ":" $4}' || true)"
   fi
-  python3 - "$STATE" "$accent" "$accent2" "$items" "$widgets" "$wall" "$brightness" <<'PY'
+  python3 - "$STATE" "$accent" "$accent2" "$items" "$widgets" "$wall" "$brightness" "$preset" <<'PY'
 import json, sys
 from pathlib import Path
 p = Path(sys.argv[1])
 p.parent.mkdir(parents=True, exist_ok=True)
 d = {"accent": sys.argv[2], "accent2": sys.argv[3], "items": sys.argv[4],
-     "widgets": sys.argv[5], "wallpaper": sys.argv[6], "brightness": sys.argv[7]}
+     "widgets": sys.argv[5], "wallpaper": sys.argv[6], "brightness": sys.argv[7],
+     "preset": sys.argv[8]}
 p.write_text(json.dumps(d, indent=2))
 PY
 }
 
 restore_theme() {
   [ -f "$STATE" ] || return 0
-  local accent accent2 items widgets wall
+  local accent accent2 items widgets wall preset
   accent="$(read_json "$STATE" accent)"
   accent2="$(read_json "$STATE" accent2)"
   items="$(read_json "$STATE" items)"
   widgets="$(read_json "$STATE" widgets)"
   wall="$(read_json "$STATE" wallpaper)"
-  [ -n "$accent" ] && set_theme accent "$accent"
-  [ -n "$accent2" ] && set_theme accent2 "$accent2"
+  preset="$(read_json "$STATE" preset)"
+  if [ -n "$preset" ] && [ "$preset" != "custom" ]; then
+    "$THEME" preset "$preset" >/dev/null 2>&1 || true
+  else
+    [ -n "$accent" ] && set_theme accent "$accent"
+    [ -n "$accent2" ] && set_theme accent2 "$accent2"
+  fi
   [ -n "$items" ] && set_theme bar.items "$items"
   [ -n "$widgets" ] && set_theme widgets "$widgets"
   [ -n "$wall" ] && set_theme wallpaper "$wall"
@@ -313,32 +320,40 @@ mode_exit() {
 case "${1:-status}" in
   study|build|red|focus)
     [ -f "$STATE" ] || save_state
+    # Mode look: each mode can pick its own theme preset and wallpaper (Settings).
+    look="$(prefs_get "mode.$1.theme")"
+    lookwall="$(prefs_get "mode.$1.wallpaper")"
     case "$1" in
       study)
-        set_theme accent "#f5b971"; set_theme accent2 "#e88b6a"
+        if [ -n "$look" ]; then "$THEME" preset "$look" >/dev/null
+        else set_theme accent "#f5b971"; set_theme accent2 "#e88b6a"; fi
         set_theme bar.items "clock,network,ai,security"
         set_theme widgets true; set_theme animation false
         "$WALL" set >/dev/null 2>&1 || true
         ;;
       build)
-        set_theme accent "#8b7cf6"; set_theme accent2 "#2dd4bf"
+        if [ -n "$look" ]; then "$THEME" preset "$look" >/dev/null
+        else set_theme accent "#8b7cf6"; set_theme accent2 "#2dd4bf"; fi
         set_theme bar.items "security,ai,clock,battery,network"
         set_theme widgets true
         set_theme wallpaper /usr/share/flux/wallpapers/flux-default.png
         ;;
       red)
-        set_theme accent "#ff5d6c"; set_theme accent2 "#ffb86b"
+        if [ -n "$look" ]; then "$THEME" preset "$look" >/dev/null
+        else set_theme accent "#ff5d6c"; set_theme accent2 "#ffb86b"; fi
         set_theme bar.items "security,ai,clock"
         set_theme widgets true
         "$WALL" set >/dev/null 2>&1 || true
         ;;
       focus)
-        set_theme accent "#6fd6a8"; set_theme accent2 "#4fb3c9"
+        if [ -n "$look" ]; then "$THEME" preset "$look" >/dev/null
+        else set_theme accent "#6fd6a8"; set_theme accent2 "#4fb3c9"; fi
         set_theme bar.items "clock"
         set_theme widgets false
         "$WALL" set >/dev/null 2>&1 || true
         ;;
     esac
+    [ -n "$lookwall" ] && set_theme wallpaper "$lookwall"
     "$THEME" set mode.name "$1" >/dev/null
     printf '%s\n' "$1" > "$CFG_DIR/mode"
     write_shortcuts "$1"

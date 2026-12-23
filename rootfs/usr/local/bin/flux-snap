@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# flux-snap - window layouts and snap preview for Flux.
+#
+#   flux-snap layouts                       list saved layouts
+#   flux-snap apply columns2|columns3|bigsmall|fullscreen|custom
+#   flux-snap picker                        open the layout picker (shell IPC)
+#   flux-snap preview left|right|top|max|off translucent drop preview (shell IPC)
+#
+# Layouts rearrange the columns on the focused niri workspace with
+# `niri msg action`. When niri is not running the command says so and stops.
+set -euo pipefail
+
+LAYOUTS=(columns2 columns3 bigsmall fullscreen custom)
+NIRI="${FLUX_NIRI_BIN:-niri}"
+SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+
+ipc() {
+  if command -v quickshell >/dev/null 2>&1; then
+    quickshell -c "$SHELL_DIR" ipc call "$1" "${@:2}" >/dev/null 2>&1 || true
+  fi
+}
+
+need_niri() {
+  command -v "$NIRI" >/dev/null 2>&1 || { echo "flux-snap: niri is not available" >&2; return 1; }
+}
+
+act() { "$NIRI" msg action "$@" >/dev/null 2>&1 || true; }
+
+apply_layout() {
+  local layout="$1"
+  need_niri || return 1
+  case "$layout" in
+    columns2)
+      act focus-column-first
+      act set-column-width "50%"
+      act focus-column-right
+      act set-column-width "50%"
+      ;;
+    columns3)
+      act focus-column-first
+      act set-column-width "33.33%"
+      act focus-column-right
+      act set-column-width "33.33%"
+      act focus-column-right
+      act set-column-width "33.33%"
+      ;;
+    bigsmall)
+      act focus-column-first
+      act set-column-width "66.67%"
+      act focus-column-right
+      act set-column-width "33.33%"
+      ;;
+    custom)
+      act focus-column-first
+      act set-column-width "60%"
+      act focus-column-right
+      act set-column-width "40%"
+      ;;
+    fullscreen)
+      act focus-column-first
+      act set-column-width "100%"
+      act fullscreen-window
+      ;;
+    *)
+      echo "usage: flux-snap apply columns2|columns3|bigsmall|fullscreen|custom" >&2
+      return 2
+      ;;
+  esac
+  printf 'Flux layout applied: %s\n' "$layout"
+}
+
+cmd="${1:-layouts}"
+case "$cmd" in
+  layouts)
+    printf '%s\n' "${LAYOUTS[@]}"
+    ;;
+  apply)
+    apply_layout "${2:-columns2}"
+    ;;
+  picker)
+    ipc snap-layouts toggle
+    ;;
+  preview)
+    zone="${2:-off}"
+    case "$zone" in
+      left|right|top|max)
+        ipc snap-preview show "$zone"
+        ;;
+      off|hide|clear)
+        ipc snap-preview hide
+        ;;
+      *)
+        echo "usage: flux-snap preview left|right|top|max|off" >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  help|-h|--help)
+    echo "usage: flux-snap [layouts | apply columns2|columns3|bigsmall|fullscreen|custom | picker | preview left|right|top|max|off]"
+    ;;
+  *)
+    echo "flux-snap: unknown command $cmd" >&2
+    exit 2
+    ;;
+esac

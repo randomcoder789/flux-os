@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""flux-notifs - notification history, mute and snooze store.
+
+History: ~/.local/state/flux/notifications.jsonl (last 200 entries).
+Mute and snooze lists live in flux-prefs (notif.muted, notif.snooze).
+
+usage: flux-notifs [add APP TEXT | list [N] | clear | mute APP | unmute APP |
+                    snooze APP 15m|1h|tomorrow | unmute-all | blocked APP]
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+LIMIT = 200
+
+
+def history_path() -> Path:
+    base = os.environ.get("FLUX_NOTIF_FILE")
+    if base:
+        return Path(base)
+    state = os.environ.get("XDG_STATE_HOME")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return (Path(state) if state else home / ".local" / "state") / "flux" / "notifications.jsonl"
+
+
+def prefs_bin() -> str:
+    return os.environ.get("FLUX_PREFS_BIN", "/usr/local/bin/flux-prefs")
+
+
+def pref_get(key: str, fallback: str = "") -> str:
+    exe = prefs_bin()
+    if os.name != "nt" and not (Path(exe).is_file() or shutil.which(exe)):
+        return fallback
+    if os.name == "nt":
+        argv = [shutil.which("bash") or "bash", "-c", 'exec "$0" "$@"', exe, "get", key]
+    else:
+        argv = [exe, "get", key]
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=5, check=False)
+        return out.stdout.strip() or fallback
+    except Exception:
+        return fallback
+
+
+def pref_set(key: str, value: str) -> None:
+    exe = prefs_bin()
+    if os.name != "nt" and not (Path(exe).is_file() or shutil.which(exe)):
+        return
+    if os.name == "nt":
+        argv = [shutil.which("bash") or "bash", "-c", 'exec "$0" "$@"', exe, "set", key, value]
+    else:
+        argv = [exe, "set", key, value]
+    subprocess.run(argv, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=5, check=False)
+
+
+def split_list(raw: str) -> list[str]:
+    return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def load() -> list[dict]:
+    p = history_path()
+    items: list[dict] = []
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+                if isinstance(obj, dict):
+                    items.append(obj)
+            except Exception:
+                continue
+    return items[-LIMIT:]
+
+
+def save(items: list[dict]) -> None:
+    p = history_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in items[-LIMIT:]) + "\n",
+                   encoding="utf-8", newline="\n")
+    tmp.replace(p)
+
+
+def snoozed_until(app: str) -> int:
+    now = int(time.time())
+    raw = pref_get("notif.snooze", "")
+    changed = []
+    until = 0
+    for part in split_list(raw):
+        if "=" not in part:
+            continue
+        name, _, ts = part.partition("=")
+        try:
+            val = int(ts)
+        except ValueError:
+            continue
+        if val > now:
+            changed.append(f"{name}={val}")
+            if name == app:
+                until = val
+    if ",".join(changed) != raw:
+        pref_set("notif.snooze", ",".join(changed))
+    return until
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
+    rest = argv[2:]
+    if cmd == "add":
+        if len(rest) < 2:
+            print("usage: flux-notifs add APP TEXT", file=sys.stderr)
+            return 2
+        app, text = rest[0], " ".join(rest[1:])
+        if app in split_list(pref_get("notif.muted", "")) or snoozed_until(app):
+            print(f"suppressed: {app} is muted or snoozed")
+            return 0
+        items = load()
+        items.append({"app": app, "text": text, "time": int(time.time())})
+        save(items)
+        print(f"noted: {app}")
+        return 0
+    if cmd == "list":
+        n = int(rest[0]) if rest and rest[0].isdigit() else 200
+        for item in reversed(load()[-n:]):
+            stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(item.get("time", 0))))
+            print(f"{stamp}\t{item.get('app', '')}\t{item.get('text', '')}")
+        return 0
+    if cmd == "json":
+        print(json.dumps(load(), ensure_ascii=False))
+        return 0
+    if cmd == "clear":
+        save([])
+        print("Notification history cleared")
+        return 0
+    if cmd in ("mute", "unmute"):
+        if not rest:
+            print(f"usage: flux-notifs {cmd} APP", file=sys.stderr)
+            return 2
+        app = rest[0]
+        muted = split_list(pref_get("notif.muted", ""))
+        if cmd == "mute" and app not in muted:
+            muted.append(app)
+        if cmd == "unmute" and app in muted:
+            muted.remove(app)
+        pref_set("notif.muted", ",".join(muted))
+        print(f"{app} {'muted' if cmd == 'mute' else 'unmuted'}")
+        return 0
+    if cmd == "unmute-all":
+        pref_set("notif.muted", "")
+        pref_set("notif.snooze", "")
+        print("All apps unmuted")
+        return 0
+    if cmd == "snooze":
+        if len(rest) < 2:
+            print("usage: flux-notifs snooze APP 15m|1h|tomorrow", file=sys.stderr)
+            return 2
+        app, how = rest[0], rest[1]
+        now = int(time.time())
+        if how == "15m":
+            until = now + 15 * 60
+        elif how == "1h":
+            until = now + 3600
+        elif how == "tomorrow":
+            until = now + 24 * 3600
+        else:
+            print("flux-notifs: use 15m, 1h or tomorrow", file=sys.stderr)
+            return 2
+        keep = []
+        for part in split_list(pref_get("notif.snooze", "")):
+            name, _, ts = part.partition("=")
+            try:
+                if int(ts) > now and name != app:
+                    keep.append(part)
+            except ValueError:
+                continue
+        keep.append(f"{app}={until}")
+        pref_set("notif.snooze", ",".join(keep))
+        print(f"{app} snoozed until {time.strftime('%H:%M', time.localtime(until))}")
+        return 0
+    if cmd == "blocked":
+        if not rest:
+            print("usage: flux-notifs blocked APP", file=sys.stderr)
+            return 2
+        app = rest[0]
+        if app in split_list(pref_get("notif.muted", "")):
+            print("muted")
+        elif snoozed_until(app):
+            print("snoozed")
+        else:
+            print("ok")
+        return 0
+    if cmd == "muted":
+        print(pref_get("notif.muted", ""))
+        return 0
+    if cmd == "snoozed":
+        raw = pref_get("notif.snooze", "")
+        now = int(time.time())
+        live = []
+        for part in split_list(raw):
+            name, _, ts = part.partition("=")
+            try:
+                if int(ts) > now:
+                    live.append(part)
+            except ValueError:
+                continue
+        print(",".join(live))
+        return 0
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(f"flux-notifs: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

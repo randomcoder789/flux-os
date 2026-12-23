@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# flux-saver - battery saver mode for Flux.
+#
+#   flux-saver on       dim to 35%, stop shell animations, pause auto trim
+#   flux-saver off      restore brightness, animations and auto trim
+#   flux-saver status   print on/off and the charge limit
+#
+# The switch is stored in flux-prefs (battery.saver) so Quick settings,
+# Flux Settings and the task manager agree. Everything is best effort: a
+# missing brightnessctl or flux-theme never makes `on` fail.
+set -euo pipefail
+
+PREF="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+THEME="${FLUX_THEME_BIN:-/usr/local/bin/flux-theme}"
+
+pref_get() { "$PREF" get "$1" 2>/dev/null || true; }
+pref_set() { "$PREF" set "$1" "$2" >/dev/null 2>&1 || true; }
+
+case "${1:-status}" in
+  on)
+    pref_set battery.saver true
+    pref_set optimise.paused true
+    "$THEME" set animation false >/dev/null 2>&1 || true
+    brightnessctl -s set 35% >/dev/null 2>&1 || true
+    echo "Saver mode on: brightness 35%, animations off, auto trim paused"
+    ;;
+  off)
+    pref_set battery.saver false
+    pref_set optimise.paused false
+    "$THEME" set animation true >/dev/null 2>&1 || true
+    brightnessctl -r >/dev/null 2>&1 || true
+    echo "Saver mode off"
+    ;;
+  status)
+    echo "saver: $(pref_get battery.saver | grep -q true && echo on || echo off)"
+    echo "charge limit: $(pref_get battery.limit)%"
+    ;;
+  *)
+    echo "usage: flux-saver on|off|status" >&2
+    exit 2
+    ;;
+esac

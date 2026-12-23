@@ -22,6 +22,7 @@ LOCAL_DIRS = {
     "flux-ai": "ai",
     "flux-red": "red",
     "flux-camera": "camera",
+    "flux-monitor": "monitor",
 }
 
 

@@ -126,6 +126,8 @@ for pkg in "${AUR_PKGS[@]}"; do
     stage_local red
   elif [ "$pkg" = "flux-camera" ]; then
     stage_local camera
+  elif [ "$pkg" = "flux-monitor" ]; then
+    stage_local monitor
   else
     runuser -u builder -- git clone --depth 1 "https://aur.archlinux.org/$pkg.git" "$TMP/$pkg"
   fi

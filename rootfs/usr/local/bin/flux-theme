@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """flux-theme - read, edit and apply the shared Flux theme.
 
-One file (~/.config/flux/theme.toml) drives the shell bar, niri colours,
-Flux Browser, Flux Office, Flux Red, Flux Files, Flux AI, Flux Settings
-and foot terminal colours. A change is written to disk and applied to every
-running app without logout.
+One file (~/.config/flux/theme.toml) drives the shell bar, taskbar, widgets,
+niri colours, foot terminal and every Flux app (browser, office, files, AI,
+Red, camera, settings, monitor, shots, link).
+
+Six presets ship, Midnight Blue is the default:
+  midnight-blue (default), forest-night, ocean-deep, monochrome, nord-frost,
+  terminal-green.
+Every preset uses radius 20, a flat taskbar and a soft border (the border
+colour is mixed with 60% panel colour). Each preset has its own wallpaper.
+Apps follow the system theme, or can be pinned to a preset:
+  flux theme app browser forest-night
+Modes can pick a theme and wallpaper in flux-prefs (mode.<name>.theme).
 """
 from __future__ import annotations
 
@@ -16,29 +24,85 @@ import sys
 import tomllib
 from pathlib import Path
 
-DEFAULT_ITEMS = ["security", "ai", "clock", "battery", "network"]
-VALID_ITEMS = set(DEFAULT_ITEMS) | {"ram"}
+PRESET_ORDER = ["midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green"]
+WALL_DIR = "/usr/share/flux/wallpapers"
+PRESETS = {
+    "midnight-blue": {
+        "mode": "dark", "panel": "#101624", "surface": "#161e30", "surface_high": "#1e2840",
+        "border": "#2c3a58", "text": "#eaf0fb", "subtext": "#aab8d4", "muted": "#7f8db0",
+        "accent": "#6ea8ff", "accent2": "#8b7cf6", "on_accent": "#0c1220",
+        "panel_opacity": 0.94, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/midnight-blue.png",
+    },
+    "forest-night": {
+        "mode": "dark", "panel": "#101a14", "surface": "#17261d", "surface_high": "#1f3227",
+        "border": "#2f4a3a", "text": "#e9f5ea", "subtext": "#aec9b4", "muted": "#7f9c88",
+        "accent": "#7bd88f", "accent2": "#d9c35a", "on_accent": "#0d1a12",
+        "panel_opacity": 0.94, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/forest-night.png",
+    },
+    "ocean-deep": {
+        "mode": "dark", "panel": "#081a24", "surface": "#0e2634", "surface_high": "#143346",
+        "border": "#1f4a60", "text": "#e6f6fb", "subtext": "#a4c6d4", "muted": "#7396a8",
+        "accent": "#35d0d8", "accent2": "#4f9cff", "on_accent": "#06151d",
+        "panel_opacity": 0.93, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/ocean-deep.png",
+    },
+    "monochrome": {
+        "mode": "dark", "panel": "#141414", "surface": "#1e1e1e", "surface_high": "#2a2a2a",
+        "border": "#3f3f3f", "text": "#f2f2f2", "subtext": "#bdbdbd", "muted": "#8a8a8a",
+        "accent": "#f2f2f2", "accent2": "#a8a8a8", "on_accent": "#111111",
+        "panel_opacity": 0.96, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/monochrome.png",
+    },
+    "nord-frost": {
+        "mode": "dark", "panel": "#2e3440", "surface": "#3b4252", "surface_high": "#434c5e",
+        "border": "#4c566a", "text": "#eceff4", "subtext": "#c8cedb", "muted": "#8f9aad",
+        "accent": "#88c0d0", "accent2": "#a3be8c", "on_accent": "#1b2029",
+        "panel_opacity": 0.95, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/nord-frost.png",
+    },
+    "terminal-green": {
+        "mode": "dark", "panel": "#060d08", "surface": "#0c1a10", "surface_high": "#122618",
+        "border": "#1f4a2c", "text": "#d8ffe2", "subtext": "#9ad8ab", "muted": "#6a9e7a",
+        "accent": "#39ff88", "accent2": "#b6ff5c", "on_accent": "#04160a",
+        "panel_opacity": 0.96, "radius": 20, "animation": False,
+        "wallpaper": WALL_DIR + "/terminal-green.png",
+    },
+}
+DEFAULT_PRESET = "midnight-blue"
+APPS = ["browser", "office", "files", "ai", "red", "camera", "settings", "monitor", "shots", "link", "terminal"]
+TASKBAR_STYLES = ["flat", "floating", "pill"]
+
+DEFAULT_ITEMS = ["security", "ai", "timer", "clock"]
+VALID_ITEMS = set(DEFAULT_ITEMS) | {"battery", "network", "ram"}
 DEFAULT_TOML = Path("/usr/share/flux/theme.toml")
 DEFAULTS = {
     "appearance": {
+        "preset": DEFAULT_PRESET,
         "mode": "dark",
-        "accent": "#8b7cf6",
-        "accent2": "#2dd4bf",
-        "panel": "#141821",
-        "panel_opacity": 0.94,
+        "accent": PRESETS[DEFAULT_PRESET]["accent"],
+        "accent2": PRESETS[DEFAULT_PRESET]["accent2"],
+        "panel": PRESETS[DEFAULT_PRESET]["panel"],
+        "panel_opacity": PRESETS[DEFAULT_PRESET]["panel_opacity"],
         "blur": 0,
-        "radius": 14,
+        "radius": 20,
         "bar_height": 44,
         "font_scale": 1.0,
-        "wallpaper": "/usr/share/flux/wallpapers/flux-default.png",
+        "wallpaper": PRESETS[DEFAULT_PRESET]["wallpaper"],
         "animation": False,
         "touch_mode": False,
-        "widgets": True,
+        "widgets": False,
+        "taskbar": "flat",
+        "center_width": 300,
+        "border_softness": 0.60,
     },
     "bar": {"items": DEFAULT_ITEMS.copy()},
     "mode": {"name": "default"},
     "ai": {"wheel_actions": ["explain", "fix", "summarise", "rewrite", "screenshot"]},
+    "apps": {app: "system" for app in APPS},
 }
+SECTIONS = ("appearance", "bar", "mode", "ai", "apps")
 ALIASES = {
     "mode": "appearance.mode", "accent": "appearance.accent",
     "accent2": "appearance.accent2", "panel": "appearance.panel",
@@ -49,6 +113,10 @@ ALIASES = {
     "animation": "appearance.animation", "touch_mode": "appearance.touch_mode",
     "widgets": "appearance.widgets", "items": "bar.items",
     "bar_items": "bar.items", "name": "mode.name",
+    "preset": "appearance.preset", "theme": "appearance.preset",
+    "taskbar": "appearance.taskbar", "taskbar_style": "appearance.taskbar",
+    "center_width": "appearance.center_width",
+    "border_softness": "appearance.border_softness",
 }
 
 
@@ -105,7 +173,7 @@ def toml_value(v) -> str:
 
 def write_toml(data: dict) -> None:
     lines = ["# Flux theme file. Edited by Flux Settings and flux-theme.", ""]
-    for sec in ("appearance", "bar", "mode", "ai"):
+    for sec in SECTIONS:
         lines.append(f"[{sec}]")
         for key, val in data.get(sec, {}).items():
             lines.append(f"{key} = {toml_value(val)}")
@@ -122,11 +190,11 @@ def hex_to_rgb(c: str) -> tuple[int, int, int]:
     if len(c) == 3:
         c = "".join(ch * 2 for ch in c)
     if len(c) != 6:
-        return (139, 124, 246)
+        return (110, 168, 255)
     try:
         return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
     except ValueError:
-        return (139, 124, 246)
+        return (110, 168, 255)
 
 
 def rgb_to_hex(rgb) -> str:
@@ -161,72 +229,116 @@ def resolve_system() -> str:
     return "dark"
 
 
+def preset_colors(name: str, mode_choice: str, accent: str, accent2: str, panel: str, softness: float) -> dict:
+    """Build the colour set for one preset (or custom colours)."""
+    base = PRESETS.get(name, PRESETS[DEFAULT_PRESET])
+    actual = resolve_system() if mode_choice == "system" else mode_choice
+    if actual not in ("dark", "light"):
+        actual = "dark"
+    raw_border = base["border"]
+    if name != "custom":
+        surface, surface_high = base["surface"], base["surface_high"]
+        text, subtext, muted = base["text"], base["subtext"], base["muted"]
+        on_accent = base["on_accent"]
+    else:
+        surface = mix(panel, "#ffffff", 0.07)
+        surface_high = mix(panel, "#ffffff", 0.12)
+        text, subtext, muted = "#f0e9dd", "#b9b1a5", "#8d877f"
+        on_accent = "#ffffff" if lightness(accent) < 0.62 else "#17131f"
+    if actual == "light" and base.get("mode") != "light":
+        surface = mix(panel, "#ffffff", 0.45)
+        surface_high = mix(panel, "#d8e4f2", 0.25)
+        raw_border = mix(panel, "#5a4a3a", 0.25)
+        text, subtext, muted = "#1c2a3c", "#4a5d74", "#7a8ba0"
+        on_accent = "#ffffff" if lightness(accent) < 0.75 else "#1b1520"
+    # Matt wants the bubble outline to be faint: mix the panel colour into it.
+    border = mix(raw_border, panel, max(0.0, min(0.9, softness)))
+    return {
+        "background": panel, "panel": panel,
+        "surface": surface, "surface_high": surface_high, "border": border,
+        "text": text, "subtext": subtext, "muted": muted,
+        "accent": accent, "accent2": accent2, "on_accent": on_accent,
+        "terminal_bg": darken(panel, 0.15) if actual == "dark" else mix(panel, "#fff8ee", 0.35),
+        "terminal_fg": "#efe8dc" if actual == "dark" else "#2a1d33",
+        "selection_bg": mix(panel, accent, 0.45),
+        "selection_fg": "#ffffff",
+    }
+
+
 def resolved(data: dict) -> dict:
     a = data["appearance"]
+    preset = str(a.get("preset", DEFAULT_PRESET))
+    if preset not in PRESETS:
+        preset = "custom"
     choice = str(a.get("mode", "dark")).lower()
     if choice not in ("dark", "light", "system"):
         choice = "dark"
     actual = resolve_system() if choice == "system" else choice
-    accent = a.get("accent", "#8b7cf6")
-    accent2 = a.get("accent2", "#2dd4bf")
-    panel = a.get("panel", "#141821")
-    default_panel = DEFAULTS["appearance"]["panel"]
-    if actual == "light" and panel.lower() == default_panel.lower():
-        panel = "#f4ede2"
-    if actual == "light":
-        colors = {
-            "background": panel, "panel": panel,
-            "surface": mix(panel, "#ffffff", 0.45),
-            "surface_high": mix(panel, "#5a4a3a", 0.12),
-            "border": mix(panel, "#5a4a3a", 0.25),
-            "text": "#2a231c", "subtext": "#665b50", "muted": "#8b7f73",
-            "accent": accent, "accent2": accent2,
-            "on_accent": "#ffffff" if lightness(accent) < 0.6 else "#1b1520",
-            "terminal_bg": mix(panel, "#fff8ee", 0.35),
-            "terminal_fg": "#2a231c",
-            "selection_bg": mix(panel, accent, 0.35),
-            "selection_fg": "#2a231c",
-        }
+    if preset in PRESETS:
+        base = PRESETS[preset]
+        accent, accent2, panel = base["accent"], base["accent2"], base["panel"]
+        radius = 20
+        opacity = float(base["panel_opacity"])
+        anim = bool(base["animation"])
+        softness = float(a.get("border_softness", 0.60))
+        # Explicit colour edits switch the preset to custom in `set`.
     else:
-        colors = {
-            "background": panel, "panel": panel,
-            "surface": mix(panel, "#fff4e4", 0.07),
-            "surface_high": mix(panel, "#fff4e4", 0.12),
-            "border": mix(panel, "#fff4e4", 0.22),
-            "text": "#f0e9dd", "subtext": "#b9b1a5", "muted": "#8d877f",
-            "accent": accent, "accent2": accent2,
-            "on_accent": "#ffffff" if lightness(accent) < 0.62 else "#17131f",
-            "terminal_bg": darken(panel, 0.15),
-            "terminal_fg": "#efe8dc",
-            "selection_bg": mix(panel, accent, 0.45),
-            "selection_fg": "#ffffff",
-        }
+        accent = a.get("accent", PRESETS[DEFAULT_PRESET]["accent"])
+        accent2 = a.get("accent2", PRESETS[DEFAULT_PRESET]["accent2"])
+        panel = a.get("panel", PRESETS[DEFAULT_PRESET]["panel"])
+        radius = int(a.get("radius", 20))
+        opacity = float(a.get("panel_opacity", 0.94))
+        anim = bool(a.get("animation", False))
+        softness = float(a.get("border_softness", 0.60))
+    colors = preset_colors(preset, choice, accent, accent2, panel, softness)
+    # A pinned preset always keeps its own look even when system mode is light.
     items = [str(x) for x in data["bar"].get("items", DEFAULT_ITEMS) if str(x) in VALID_ITEMS]
     seen = []
     for item in items:
         if item not in seen:
             seen.append(item)
-    out = {
+    app_themes = {}
+    app_palettes = {}
+    for app in APPS:
+        want = str(data.get("apps", {}).get(app, "system"))
+        app_themes[app] = want if want in PRESETS else "system"
+        if app_themes[app] == "system":
+            app_palettes[app] = colors
+        else:
+            pb = PRESETS[app_themes[app]]
+            app_palettes[app] = preset_colors(app_themes[app], "dark", pb["accent"], pb["accent2"],
+                                              pb["panel"], softness)
+    taskbar = str(a.get("taskbar", "flat"))
+    if taskbar not in TASKBAR_STYLES:
+        taskbar = "flat"
+    wallpaper = str(a.get("wallpaper", PRESETS[DEFAULT_PRESET]["wallpaper"]))
+    return {
+        "preset": preset,
+        "presets": PRESET_ORDER,
         "mode_choice": choice,
         "mode": actual,
         "accent": accent,
         "accent2": accent2,
-        "panel": panel,
-        "panel_opacity": float(a.get("panel_opacity", 0.94)),
+        "panel": colors["panel"],
+        "panel_opacity": opacity,
         "blur": int(a.get("blur", 0)),
-        "radius": int(a.get("radius", 14)),
+        "radius": radius,
         "bar_height": int(a.get("bar_height", 44)),
         "font_scale": float(a.get("font_scale", 1.0)),
-        "wallpaper": str(a.get("wallpaper", DEFAULTS["appearance"]["wallpaper"])),
-        "animation": bool(a.get("animation", False)),
+        "wallpaper": wallpaper,
+        "animation": anim,
         "touch_mode": bool(a.get("touch_mode", False)),
-        "widgets": bool(a.get("widgets", True)),
+        "widgets": bool(a.get("widgets", False)),
+        "taskbar": taskbar,
+        "center_width": int(a.get("center_width", 300)),
+        "border_softness": softness,
         "bar_items": seen,
         "mode_name": str(data["mode"].get("name", "default")),
         "wheel_actions": list(data["ai"].get("wheel_actions", DEFAULTS["ai"]["wheel_actions"])),
         "colors": colors,
+        "app_themes": app_themes,
+        "apps": app_palettes,
     }
-    return out
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -253,7 +365,7 @@ def apply(data: dict, quiet: bool = False) -> dict:
     base_cfg = Path(os.environ["XDG_CONFIG_HOME"]) if os.environ.get("XDG_CONFIG_HOME") else home() / ".config"
     base_cache = Path(os.environ["XDG_CACHE_HOME"]) if os.environ.get("XDG_CACHE_HOME") else home() / ".cache"
 
-    # Apps read this JSON. A watcher in each app repaints on change.
+    # Apps read this JSON and repaint live when it changes.
     write_atomic(json_path(), json.dumps(r, indent=2) + "\n")
 
     # Rime Shell watches ~/.cache/rime-shell/colors.json live.
@@ -283,21 +395,22 @@ def apply(data: dict, quiet: bool = False) -> dict:
     )
     write_atomic(base_cfg / "niri" / "flux-theme.kdl", niri)
 
-    # foot terminal colours.
+    # foot terminal colours (follows the terminal app theme when pinned).
+    tc = r["apps"].get("terminal", c)
     foot = (
         "# Generated by flux-theme.\n"
         "[colors]\n"
-        f'background={c["terminal_bg"]}\n'
-        f'foreground={c["terminal_fg"]}\n'
-        f'selection-background={c["selection_bg"]}\n'
-        f'selection-foreground={c["selection_fg"]}\n'
-        f'cursor={c["accent"]}\n'
-        f'regular0={c["terminal_bg"]}\n'
+        f'background={tc["terminal_bg"]}\n'
+        f'foreground={tc["terminal_fg"]}\n'
+        f'selection-background={tc["selection_bg"]}\n'
+        f'selection-foreground={tc["selection_fg"]}\n'
+        f'cursor={tc["accent"]}\n'
+        f'regular0={tc["terminal_bg"]}\n'
         f'regular1=#e06c75\nregular2=#98c379\nregular3=#e5c07b\n'
-        f'regular4={c["accent"]}\nregular5=#c678dd\nregular6={c["accent2"]}\nregular7={c["terminal_fg"]}\n'
+        f'regular4={tc["accent"]}\nregular5=#c678dd\nregular6={tc["accent2"]}\nregular7={tc["terminal_fg"]}\n'
         'bright0=#5c6370\nbright1=#ff7b86\nbright2=#b5e890\nbright3=#f5d48f\n'
-        f'bright4={mix(c["accent"], "#ffffff", 0.2)}\nbright5=#d99bec\n'
-        f'bright6={mix(c["accent2"], "#ffffff", 0.2)}\nbright7=#ffffff\n'
+        f'bright4={mix(tc["accent"], "#ffffff", 0.2)}\nbright5=#d99bec\n'
+        f'bright6={mix(tc["accent2"], "#ffffff", 0.2)}\nbright7=#ffffff\n'
     )
     write_atomic(base_cfg / "foot" / "flux-theme.ini", foot)
     run_quiet(["pkill", "-USR1", "-x", "foot"])
@@ -319,7 +432,7 @@ def apply(data: dict, quiet: bool = False) -> dict:
                     run_quiet(cmd)
                 break
     if not quiet:
-        print(f"Flux theme: {r['mode']} mode, accent {r['accent']}, mode {r['mode_name']}")
+        print(f"Flux theme: {r['preset']} ({r['mode']} mode), radius {r['radius']}, taskbar {r['taskbar']}")
     return r
 
 
@@ -328,7 +441,7 @@ def normalize_key(key: str) -> str:
     if key in ALIASES:
         key = ALIASES[key]
     if "." not in key:
-        for sec in ("appearance", "bar", "mode", "ai"):
+        for sec in SECTIONS:
             if key in DEFAULTS[sec]:
                 key = f"{sec}.{key}"
                 break
@@ -367,28 +480,44 @@ def parse_value(key: str, raw: str):
 
 def clamp(data: dict) -> None:
     a = data["appearance"]
-    a["accent"] = str(a.get("accent", "#8b7cf6"))
-    a["accent2"] = str(a.get("accent2", "#2dd4bf"))
-    a["panel"] = str(a.get("panel", "#141821"))
-    try:
-        a["accent"] = rgb_to_hex(hex_to_rgb(a["accent"]))
-        a["accent2"] = rgb_to_hex(hex_to_rgb(a["accent2"]))
-        a["panel"] = rgb_to_hex(hex_to_rgb(a["panel"]))
-    except Exception:
-        pass
+    if str(a.get("preset", DEFAULT_PRESET)) not in PRESETS and str(a.get("preset")) != "custom":
+        a["preset"] = DEFAULT_PRESET
+    for key, fallback in (("accent", "#6ea8ff"), ("accent2", "#8b7cf6"), ("panel", "#101624")):
+        a[key] = rgb_to_hex(hex_to_rgb(str(a.get(key, fallback))))
     if str(a.get("mode", "dark")).lower() not in ("dark", "light", "system"):
         a["mode"] = "dark"
+    if str(a.get("taskbar", "flat")) not in TASKBAR_STYLES:
+        a["taskbar"] = "flat"
     a["panel_opacity"] = max(0.4, min(1.0, float(a.get("panel_opacity", 0.94))))
     a["blur"] = max(0, min(100, int(a.get("blur", 0))))
-    a["radius"] = max(0, min(40, int(a.get("radius", 14))))
+    a["radius"] = max(0, min(40, int(a.get("radius", 20))))
     a["bar_height"] = max(28, min(80, int(a.get("bar_height", 44))))
     a["font_scale"] = max(0.8, min(1.5, float(a.get("font_scale", 1.0))))
+    a["center_width"] = max(120, min(900, int(a.get("center_width", 300))))
+    a["border_softness"] = max(0.0, min(0.9, float(a.get("border_softness", 0.60))))
+    for app in APPS:
+        data.setdefault("apps", {})
+        if str(data["apps"].get(app, "system")) not in PRESETS and str(data["apps"].get(app)) != "system":
+            data["apps"][app] = "system"
     items = [str(x) for x in data["bar"].get("items", DEFAULT_ITEMS) if str(x) in VALID_ITEMS]
     data["bar"]["items"] = list(dict.fromkeys(items)) or DEFAULT_ITEMS.copy()
 
 
 def emit_json(r: dict) -> None:
     print(json.dumps(r, indent=2))
+
+
+def apply_preset(data: dict, name: str) -> None:
+    if name not in PRESETS:
+        raise ValueError(f"unknown preset: {name}. Choose one of: {', '.join(PRESET_ORDER)}")
+    p = PRESETS[name]
+    a = data["appearance"]
+    a["preset"] = name
+    for key in ("mode", "accent", "accent2", "panel", "panel_opacity", "radius", "animation", "wallpaper"):
+        a[key] = p[key]
+    a.setdefault("taskbar", "flat")
+    a.setdefault("widgets", False)
+    a.setdefault("blur", 0)
 
 
 def main(argv: list[str]) -> int:
@@ -418,6 +547,41 @@ def main(argv: list[str]) -> int:
     if cmd == "apply":
         apply(data)
         return 0
+    if cmd == "presets":
+        print(", ".join(PRESET_ORDER))
+        return 0
+    if cmd == "preset":
+        if not rest:
+            print(f"preset: {data['appearance'].get('preset', DEFAULT_PRESET)} (available: {', '.join(PRESET_ORDER)})")
+            return 0
+        try:
+            apply_preset(data, rest[0])
+        except ValueError as exc:
+            print(f"flux-theme: {exc}", file=sys.stderr)
+            return 2
+        clamp(data)
+        write_toml(data)
+        r = apply(data, quiet=True)
+        print(f"Flux theme preset: {r['preset']} (radius {r['radius']})")
+        return 0
+    if cmd == "app":
+        if not rest:
+            for app in APPS:
+                print(f"{app}={data.get('apps', {}).get(app, 'system')}")
+            return 0
+        if len(rest) < 2 or rest[0] not in APPS:
+            print(f"usage: flux-theme app <{'|'.join(APPS)}> <system|{'|'.join(PRESET_ORDER)}>", file=sys.stderr)
+            return 2
+        want = rest[1]
+        if want != "system" and want not in PRESETS:
+            print(f"flux-theme: unknown app theme {want}", file=sys.stderr)
+            return 2
+        data.setdefault("apps", {})[rest[0]] = want
+        clamp(data)
+        write_toml(data)
+        apply(data, quiet=True)
+        print(f"{rest[0]} theme: {want}")
+        return 0
     if cmd == "reset":
         data = {k: (v.copy() if isinstance(v, dict) else v) for k, v in DEFAULTS.items()}
         clamp(data)
@@ -433,8 +597,15 @@ def main(argv: list[str]) -> int:
         if sec not in DEFAULTS or name not in DEFAULTS[sec]:
             print(f"flux-theme: unknown key {rest[0]}", file=sys.stderr)
             return 2
+        value = " ".join(rest[1:])
         try:
-            data[sec][name] = parse_value(key, " ".join(rest[1:]))
+            if key == "appearance.preset":
+                apply_preset(data, value.strip())
+            else:
+                data[sec][name] = parse_value(key, value)
+                # A hand-edited colour leaves the preset and becomes custom colour.
+                if key in ("appearance.accent", "appearance.accent2", "appearance.panel"):
+                    data["appearance"]["preset"] = "custom"
         except ValueError as exc:
             print(f"flux-theme: {exc}", file=sys.stderr)
             return 2
@@ -456,7 +627,8 @@ def main(argv: list[str]) -> int:
         apply(data, quiet=True)
         return 0
     if cmd == "help" or cmd == "--help":
-        print("usage: flux-theme [get [key] | set <key> <value> | bar [items] | apply | reset | path]")
+        print("usage: flux-theme [get [key] | set <key> <value> | preset [name] | presets | app [app] [system|preset] | bar [items] | apply | reset | path]")
+        print("presets: " + ", ".join(PRESET_ORDER))
         return 0
     print(f"flux-theme: unknown command {cmd}", file=sys.stderr)
     return 2

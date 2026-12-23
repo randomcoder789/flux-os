@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff5d6c"/>
+      <stop offset="0.55" stop-color="#ff5d6c" stop-opacity="0.78"/>
+      <stop offset="1" stop-color="#101624"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0.28" cy="0.22" r="0.62">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <rect x="34" y="34" width="444" height="444" rx="92" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="4"/>
+  <g filter="url(#glow)" fill="#ffffff" stroke="#ffffff" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M256 82 L390 128 V250 Q390 356 256 430 Q122 356 122 250 V128 Z" fill="url(#tile)" fill-opacity="0.45" stroke-width="18"/>
+    <circle cx="256" cy="226" r="34" fill="none" stroke-width="16"/>
+    <path d="M256 258 V318" fill="none" stroke-width="18"/>
+    <path d="M256 46 V82 M256 430 V466 M88 256 H122 M390 256 H424" fill="none" stroke-width="14"/>
+  </g>
+</svg>

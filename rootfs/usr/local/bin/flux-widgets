@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+"""flux-widgets - desktop widget gallery store (widgets.json).
+
+File: ~/.config/flux/widgets.json. Each widget has id, type, x, y, w, h and
+on. Types: clock, calendar, music, weather, ram, timer. Widgets draw on the
+desktop layer, can be dragged, and sleep when they are off or the desktop
+widget layer is off (appearance.widgets).
+
+usage: flux-widgets [list | add TYPE | remove ID | toggle ID | move ID X Y | resize ID W H | on | off | reset]
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+TYPES = ["clock", "calendar", "music", "weather", "ram", "timer"]
+DEFAULT_SIZES = {"clock": (240, 120), "calendar": (280, 240), "music": (280, 120),
+                 "weather": (240, 120), "ram": (260, 140), "timer": (220, 110)}
+
+
+def state_path() -> Path:
+    base = os.environ.get("FLUX_WIDGETS_FILE")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_CONFIG_HOME")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return (Path(root) if root else home / ".config") / "flux" / "widgets.json"
+
+
+def prefs_bin() -> str:
+    return os.environ.get("FLUX_PREFS_BIN", "/usr/local/bin/flux-prefs")
+
+
+def default_widget(wid: str, kind: str, slot: int) -> dict:
+    w, h = DEFAULT_SIZES[kind]
+    return {"id": wid, "type": kind, "x": 40 + (slot % 3) * 300, "y": 90 + (slot // 3) * 170,
+            "w": w, "h": h, "on": False}
+
+
+def load() -> dict:
+    data = {"widgets": [default_widget(k, k, i) for i, k in enumerate(TYPES)]}
+    p = state_path()
+    if p.is_file():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and isinstance(loaded.get("widgets"), list):
+                data["widgets"] = [w for w in loaded["widgets"] if isinstance(w, dict) and w.get("type") in TYPES]
+        except Exception as exc:
+            print(f"flux-widgets: could not read {p}: {exc}", file=sys.stderr)
+    known = {w["id"] for w in data["widgets"]}
+    for i, k in enumerate(TYPES):
+        if k not in known:
+            data["widgets"].append(default_widget(k, k, i))
+    return data
+
+
+def save(data: dict) -> None:
+    p = state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(p)
+    sync_prefs(data)
+
+
+def sync_prefs(data: dict) -> None:
+    exe = prefs_bin()
+    any_on = any(w.get("on") for w in data["widgets"])
+    value = "true" if any_on else "false"
+    if os.name != "nt" and not (Path(exe).is_file() or shutil.which(exe)):
+        return
+    import subprocess
+    try:
+        if os.name == "nt":
+            # Git Bash on Windows: let bash resolve the shebang script.
+            argv = [shutil.which("bash") or "bash", "-c", 'exec "$0" "$@"', exe, "set", "widgets.enabled", value]
+        else:
+            argv = [exe, "set", "widgets.enabled", value]
+        subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+    except Exception:
+        pass
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
+    rest = argv[2:]
+    data = load()
+    if cmd == "list":
+        for w in data["widgets"]:
+            print(f"{w['id']} type={w['type']} on={'true' if w.get('on') else 'false'} pos={w.get('x', 0)},{w.get('y', 0)} size={w.get('w', 0)}x{w.get('h', 0)}")
+        return 0
+    if cmd == "json":
+        print(json.dumps(data, indent=2))
+        return 0
+    if cmd == "add":
+        if not rest or rest[0] not in TYPES:
+            print(f"usage: flux-widgets add <{'|'.join(TYPES)}>", file=sys.stderr)
+            return 2
+        kind = rest[0]
+        for w in data["widgets"]:
+            if w["type"] == kind:
+                w["on"] = True
+                save(data)
+                print(f"{kind} widget on")
+                return 0
+        slot = len(data["widgets"])
+        wid = kind
+        data["widgets"].append({**default_widget(wid, kind, slot), "on": True})
+        save(data)
+        print(f"{kind} widget added")
+        return 0
+    if cmd in ("remove", "toggle"):
+        if not rest:
+            print(f"usage: flux-widgets {cmd} ID", file=sys.stderr)
+            return 2
+        wid = rest[0]
+        for w in data["widgets"]:
+            if w["id"] == wid:
+                if cmd == "remove":
+                    data["widgets"].remove(w)
+                    save(data)
+                    print(f"{wid} widget removed")
+                else:
+                    w["on"] = not w.get("on")
+                    save(data)
+                    print(f"{wid} widget {'on' if w['on'] else 'off'}")
+                return 0
+        print(f"flux-widgets: unknown widget {wid}", file=sys.stderr)
+        return 2
+    if cmd == "move":
+        if len(rest) < 3:
+            print("usage: flux-widgets move ID X Y", file=sys.stderr)
+            return 2
+        wid = rest[0]
+        try:
+            x, y = int(float(rest[1])), int(float(rest[2]))
+        except ValueError:
+            print("flux-widgets: X and Y must be numbers", file=sys.stderr)
+            return 2
+        for w in data["widgets"]:
+            if w["id"] == wid:
+                w["x"], w["y"] = max(0, x), max(0, y)
+                save(data)
+                print(f"{wid} at {w['x']},{w['y']}")
+                return 0
+        print(f"flux-widgets: unknown widget {wid}", file=sys.stderr)
+        return 2
+    if cmd == "resize":
+        if len(rest) < 3:
+            print("usage: flux-widgets resize ID W H", file=sys.stderr)
+            return 2
+        wid = rest[0]
+        try:
+            ww, hh = int(float(rest[1])), int(float(rest[2]))
+        except ValueError:
+            print("flux-widgets: W and H must be numbers", file=sys.stderr)
+            return 2
+        for w in data["widgets"]:
+            if w["id"] == wid:
+                w["w"], w["h"] = max(80, min(900, ww)), max(60, min(700, hh))
+                save(data)
+                print(f"{wid} {w['w']}x{w['h']}")
+                return 0
+        print(f"flux-widgets: unknown widget {wid}", file=sys.stderr)
+        return 2
+    if cmd in ("on", "off"):
+        for w in data["widgets"]:
+            w["on"] = cmd == "on"
+        save(data)
+        print(f"all widgets {cmd}")
+        return 0
+    if cmd == "reset":
+        data = {"widgets": [default_widget(k, k, i) for i, k in enumerate(TYPES)]}
+        save(data)
+        print("widgets reset")
+        return 0
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(f"flux-widgets: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

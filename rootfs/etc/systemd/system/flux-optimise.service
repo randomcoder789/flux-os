@@ -1,0 +1,11 @@
+[Unit]
+Description=Flux Optimise memory care (one tick: safe trim above threshold, zram and swappiness upkeep)
+Documentation=file:/usr/share/flux/docs/features.md
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/flux-optimise tick
+# Root only for the /proc and /sys writes. The script never kills apps.
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# flux-optimise - small memory-care helper and the Flux Optimise service.
+#
+#   flux-optimise trim            safe trim now, prints how much RAM was freed
+#   flux-optimise tick            one timer tick (auto trim above threshold)
+#   flux-optimise auto on|off     turn automatic trim on or off
+#   flux-optimise threshold N     used-RAM percent that triggers auto trim
+#   flux-optimise pause on|off    pause/resume automatic trim (saver mode)
+#   flux-optimise status          settings and last log lines
+#   flux-optimise log [N]         show the run log
+#   flux-optimise upkeep          make sure swappiness and zram values are tuned
+#
+# Safe trim only touches clean cache. It never kills apps and never touches
+# program memory. Writing to /proc and /sys needs root: the systemd service
+# runs as root, and the button asks through sudo -n.
+set -euo pipefail
+
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+STATE_DIR="${FLUX_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/flux}"
+LOG="$STATE_DIR/optimise.log"
+MEMINFO="${FLUX_MEMINFO:-/proc/meminfo}"
+DROP="${FLUX_DROP_CACHES:-/proc/sys/vm/drop_caches}"
+COMPACT="${FLUX_COMPACT_MEMORY:-/proc/sys/vm/compact_memory}"
+SWAPPINESS="${FLUX_SWAPPINESS:-/proc/sys/vm/swappiness}"
+ZRAM_DIR="${FLUX_ZRAM_DIR:-/sys/block/zram0}"
+TUNE_SWAPPINESS="${FLUX_TUNE_SWAPPINESS:-10}"
+mkdir -p "$STATE_DIR"
+
+pref() { "$PREFS" get "$1" 2>/dev/null || true; }
+
+used_mib() {
+  awk '/^MemTotal:/{t=$2} /^MemFree:/{f=$2} /^Buffers:/{b=$2} /^Cached:/{c=$2} /^SReclaimable:/{s=$2} END{printf "%d", (t-f-b-c-s)/1024}' "$MEMINFO"
+}
+total_mib() {
+  awk '/^MemTotal:/{printf "%d", $2/1024}' "$MEMINFO"
+}
+
+# write_value FILE VALUE: write directly if allowed, else through sudo -n, else fail quietly.
+write_value() {
+  local file="$1" value="$2"
+  if [ -w "$file" ]; then
+    printf '%s\n' "$value" > "$file" 2>/dev/null && return 0
+  fi
+  if [ "${FLUX_OPTIMISE_NO_ROOT:-0}" = "1" ]; then return 1; fi
+  if command -v sudo >/dev/null 2>&1; then
+    sudo -n sh -c "printf '%s\\n' '$value' > '$file'" >/dev/null 2>&1 && return 0
+  fi
+  return 1
+}
+
+log_line() {
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$3" "$4" >> "$LOG"
+}
+
+do_trim() {
+  local before after freed
+  before="$(used_mib)"
+  sync || true
+  local dropped=0 compacted=0
+  write_value "$DROP" 1 && dropped=1 || true
+  write_value "$COMPACT" 1 && compacted=1 || true
+  if [ -w "$ZRAM_DIR/compact" ]; then printf '1\n' > "$ZRAM_DIR/compact" 2>/dev/null || true; fi
+  sleep 0.2
+  after="$(used_mib)"
+  freed=$((before - after))
+  if [ "$freed" -lt 0 ]; then freed=0; fi
+  log_line "trim" "$freed" "$after" "cache=$dropped compact=$compacted"
+  printf 'Trimmed RAM: freed %s MB (used %s -> %s MB, zram %s)\n' "$freed" "$before" "$after" "$(zram_line)"
+}
+
+zram_line() {
+  if [ -r "$ZRAM_DIR/mm_stat" ]; then
+    awk '{ if ($2 > 0) printf "%.1fx", $1/$2; else printf "idle" }' "$ZRAM_DIR/mm_stat" 2>/dev/null || printf 'idle'
+  else
+    printf 'not present'
+  fi
+}
+
+do_upkeep() {
+  local changed=""
+  local swap_now
+  swap_now="$(cat "$SWAPPINESS" 2>/dev/null || echo '')"
+  if [ -n "$swap_now" ] && [ "$swap_now" -gt "$TUNE_SWAPPINESS" ] 2>/dev/null; then
+    if write_value "$SWAPPINESS" "$TUNE_SWAPPINESS"; then changed="${changed}swappiness=$TUNE_SWAPPINESS "; fi
+  fi
+  if [ -r "$ZRAM_DIR/disksize" ] && [ -r "$ZRAM_DIR/mm_stat" ]; then
+    local disksize total half
+    disksize="$(cat "$ZRAM_DIR/disksize" 2>/dev/null || echo 0)"
+    total="$(total_mib)"
+    half=$((total * 1024 * 1024 / 2))
+    if [ "$disksize" -gt 0 ] && [ "$half" -gt 0 ] && [ "$disksize" -lt $((half * 9 / 10)) ]; then
+      changed="${changed}zram-small "
+    fi
+  fi
+  if [ -n "$changed" ]; then
+    log_line "upkeep" "0" "$(used_mib)" "$changed"
+  fi
+}
+
+do_tick() {
+  [ "$(pref optimise.paused)" = "true" ] && exit 0
+  [ "$(pref optimise.auto)" = "false" ] && exit 0
+  local threshold used total pct
+  threshold="$(pref optimise.threshold)"; threshold="${threshold:-75}"
+  used="$(used_mib)"; total="$(total_mib)"
+  [ "$total" -gt 0 ] || exit 0
+  pct=$((used * 100 / total))
+  if [ "$pct" -ge "$threshold" ]; then
+    do_trim
+  fi
+  do_upkeep
+}
+
+show_log() {
+  local n="${1:-10}"
+  [ -f "$LOG" ] || { echo "No optimiser runs yet."; return 0; }
+  tail -n "$n" "$LOG" | awk -F'\t' '{
+      if ($2 == "trim") printf "%s  trim: freed %s MB, used %s MB (%s)\n", $1, $3, $4, $5;
+      else printf "%s  %s: %s\n", $1, $2, $5
+    }'
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  trim)
+    do_trim
+    ;;
+  tick)
+    do_tick
+    ;;
+  upkeep)
+    do_upkeep
+    ;;
+  auto)
+    "$PREFS" set optimise.auto "${2:?usage: flux-optimise auto on|off}" >/dev/null
+    echo "Auto trim: ${2}"
+    ;;
+  threshold)
+    "$PREFS" set optimise.threshold "${2:?usage: flux-optimise threshold N}" >/dev/null
+    echo "Auto trim threshold: ${2}%"
+    ;;
+  pause)
+    case "${2:-}" in
+      on) "$PREFS" set optimise.paused true >/dev/null; echo "Optimiser paused" ;;
+      off) "$PREFS" set optimise.paused false >/dev/null; echo "Optimiser resumed" ;;
+      *) echo "usage: flux-optimise pause on|off" >&2; exit 2 ;;
+    esac
+    ;;
+  log)
+    show_log "${2:-10}"
+    ;;
+  status)
+    used="$(used_mib)"; total="$(total_mib)"
+    pct=0; [ "$total" -gt 0 ] && pct=$((used * 100 / total))
+    echo "RAM: ${used} of ${total} MiB (${pct}%)"
+    echo "zram: $(zram_line)  swappiness: $(cat "$SWAPPINESS" 2>/dev/null || echo 'n/a')"
+    echo "Auto trim: $(pref optimise.auto) above $(pref optimise.threshold)%  paused: $(pref optimise.paused)"
+    echo "Last runs:"
+    show_log 5
+    ;;
+  help|-h|--help)
+    echo "usage: flux-optimise [trim|tick|upkeep|auto on|off|threshold N|pause on|off|status|log [N]]"
+    ;;
+  *)
+    echo "flux-optimise: unknown command $cmd" >&2
+    exit 2
+    ;;
+esac

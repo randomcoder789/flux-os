@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Flux Optimise every 15 seconds (watches RAM, auto trim above threshold)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=15s
+AccuracySec=5s
+Unit=flux-optimise.service
+
+[Install]
+WantedBy=timers.target

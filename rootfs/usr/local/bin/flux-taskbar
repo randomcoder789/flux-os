@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""flux-taskbar - save and edit the Flux bottom taskbar order.
+
+File: ~/.config/flux/taskbar.json (or $XDG_CONFIG_HOME/flux/taskbar.json).
+The taskbar, Settings and the tests use this one small store. Start stays
+fixed on the left; the app icons and tray items can be reordered.
+
+usage: flux-taskbar [list | order A,B,C | move APP left|right | pin APP | unpin APP | reset | catalog]
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+CATALOG = {
+    "browser": {"label": "Flux Browser", "icon": "/usr/share/flux/icons/flux-browser.svg", "cmd": ["/usr/bin/flux-browser"]},
+    "office": {"label": "Flux Office", "icon": "/usr/share/flux/icons/flux-office.svg", "cmd": ["/usr/bin/flux-office"]},
+    "files": {"label": "Flux Files", "icon": "/usr/share/flux/icons/flux-files.svg", "cmd": ["/usr/bin/flux-files"]},
+    "ai": {"label": "Flux AI", "icon": "/usr/share/flux/icons/flux-ai.svg", "cmd": ["/usr/local/bin/flux-ai-start"]},
+    "red": {"label": "Flux Red", "icon": "/usr/share/flux/icons/flux-red.svg", "cmd": ["/usr/bin/flux-red"]},
+    "terminal": {"label": "Terminal", "icon": "/usr/share/flux/icons/flux-terminal.svg", "cmd": ["foot"]},
+    "settings": {"label": "Flux Settings", "icon": "/usr/share/flux/icons/flux-settings.svg", "cmd": ["/usr/local/bin/flux", "settings"]},
+    "freebuff": {"label": "Freebuff", "icon": "/usr/share/flux/icons/flux-ai.svg", "cmd": ["/usr/bin/flux-freebuff"]},
+    "camera": {"label": "Flux Camera", "icon": "/usr/share/flux/icons/flux-camera.svg", "cmd": ["/usr/bin/flux-camera"]},
+    "monitor": {"label": "Flux Monitor", "icon": "/usr/share/flux/icons/flux-monitor.svg", "cmd": ["/usr/bin/flux-monitor"]},
+    "shots": {"label": "Flux Shots", "icon": "/usr/share/flux/icons/flux-shots.svg", "cmd": ["/usr/local/bin/flux-screenshot", "editor"]},
+    "link": {"label": "Flux Link", "icon": "/usr/share/flux/icons/flux-link.svg", "cmd": ["/usr/local/bin/flux", "settings", "link"]},
+}
+DEFAULT_ORDER = ["browser", "office", "files", "ai", "red", "terminal", "settings", "freebuff", "camera", "monitor", "shots"]
+DEFAULT_TRAY = ["network", "volume", "battery", "notifications", "ram"]
+
+
+def state_path() -> Path:
+    base = os.environ.get("FLUX_TASKBAR_FILE")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_CONFIG_HOME")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return (Path(root) if root else home / ".config") / "flux" / "taskbar.json"
+
+
+def load() -> dict:
+    data = {"order": DEFAULT_ORDER.copy(), "tray": DEFAULT_TRAY.copy(), "pinned": ["browser", "office", "files", "ai", "red", "terminal", "settings", "freebuff"]}
+    p = state_path()
+    if p.is_file():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                if isinstance(loaded.get("order"), list):
+                    data["order"] = [str(x) for x in loaded["order"] if str(x) in CATALOG]
+                if isinstance(loaded.get("tray"), list):
+                    data["tray"] = [str(x) for x in loaded["tray"]]
+                if isinstance(loaded.get("pinned"), list):
+                    data["pinned"] = [str(x) for x in loaded["pinned"]]
+        except Exception as exc:
+            print(f"flux-taskbar: could not read {p}: {exc}", file=sys.stderr)
+    # Keep every known app once, then drop unknown names.
+    seen, order = set(), []
+    for app in data["order"]:
+        if app in CATALOG and app not in seen:
+            seen.add(app); order.append(app)
+    for app in DEFAULT_ORDER:
+        if app not in seen:
+            order.append(app)
+    data["order"] = order
+    data["pinned"] = [str(x) for x in data["pinned"] if str(x) in CATALOG]
+    return data
+
+
+def save(data: dict) -> None:
+    p = state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(p)
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
+    rest = argv[2:]
+    data = load()
+    if cmd == "list":
+        print(",".join(data["order"]))
+        return 0
+    if cmd == "json":
+        print(json.dumps(data, indent=2))
+        return 0
+    if cmd == "catalog":
+        print(json.dumps({k: {"label": v["label"], "icon": v["icon"]} for k, v in CATALOG.items()}, indent=2))
+        return 0
+    if cmd == "order":
+        if not rest:
+            print("usage: flux-taskbar order app1,app2,...", file=sys.stderr)
+            return 2
+        wanted = [x.strip() for x in " ".join(rest).split(",") if x.strip()]
+        bad = [x for x in wanted if x not in CATALOG]
+        if bad:
+            print(f"flux-taskbar: unknown app(s): {', '.join(bad)}", file=sys.stderr)
+            return 2
+        if len(set(wanted)) != len(wanted):
+            print("flux-taskbar: duplicate app in order", file=sys.stderr)
+            return 2
+        order = [x for x in wanted if x in CATALOG] + [x for x in data["order"] if x not in wanted]
+        data["order"] = order
+        save(data)
+        print(",".join(order))
+        return 0
+    if cmd == "move":
+        if len(rest) < 2 or rest[0] not in CATALOG or rest[1] not in ("left", "right"):
+            print("usage: flux-taskbar move APP left|right", file=sys.stderr)
+            return 2
+        app, direction = rest[0], rest[1]
+        order = data["order"]
+        idx = order.index(app)
+        j = idx - 1 if direction == "left" else idx + 1
+        if 0 <= j < len(order):
+            order[idx], order[j] = order[j], order[idx]
+        data["order"] = order
+        save(data)
+        print(",".join(order))
+        return 0
+    if cmd in ("pin", "unpin"):
+        if not rest or rest[0] not in CATALOG:
+            print(f"usage: flux-taskbar {cmd} APP", file=sys.stderr)
+            return 2
+        app = rest[0]
+        if cmd == "pin" and app not in data["pinned"]:
+            data["pinned"].append(app)
+        if cmd == "unpin" and app in data["pinned"]:
+            data["pinned"].remove(app)
+        save(data)
+        print(f"{app} {'pinned' if cmd == 'pin' else 'unpinned'}")
+        return 0
+    if cmd == "reset":
+        save({"order": DEFAULT_ORDER.copy(), "tray": DEFAULT_TRAY.copy(), "pinned": load()["pinned"]})
+        print(",".join(DEFAULT_ORDER))
+        return 0
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(f"flux-taskbar: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
