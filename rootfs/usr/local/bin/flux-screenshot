@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
-# flux-screenshot - Flux Shots: screenshot capture, editor, OCR and recorder.
+# flux-screenshot - Flux Shots: screenshots, editor, recorder and Flux Shots Studio.
 #
-#   flux-screenshot area            pick a region and save a PNG
-#   flux-screenshot full            whole screen
-#   flux-screenshot window          focused window (needs niri), falls back to area
+#   flux-screenshot area|full|window     capture a region, the screen or the focused window
 #   flux-screenshot delayed N area|full|window   count down N seconds, then capture
-#   flux-screenshot editor [FILE]   open the Flux Shots editor (latest shot if no FILE)
-#   flux-screenshot copy FILE       copy an image to the clipboard
-#   flux-screenshot ocr FILE        copy text from an image (tesseract)
-#   flux-screenshot ai [full|area]  screenshot and send it to Flux AI
-#   flux-screenshot record start [full|area] | record stop   screen recording
-#   flux-screenshot last            print the newest shot path
+#   flux-screenshot scroll [N]           scrolling capture: N frames stitched into one tall PNG
+#   flux-screenshot editor [FILE]        open the Flux Shots editor (latest shot if no FILE)
+#   flux-screenshot studio [FILE]        open Flux Shots Studio (video editor); FILE is a video or project
+#   flux-screenshot pin [FILE]           pin a shot on top of every window
+#   flux-screenshot pick                 colour picker: read the pixel under the cursor
+#   flux-screenshot ruler                drag to measure a region in pixels
+#   flux-screenshot copy [FILE]          copy an image to the clipboard
+#   flux-screenshot ocr [FILE]           copy text from an image (tesseract)
+#   flux-screenshot qr [FILE]            read a QR code from an image (zbarimg)
+#   flux-screenshot redact FILE X Y W H  black out a rectangle and save an -edited.png
+#   flux-screenshot crop FILE X Y W H    crop and save an -edited.png
+#   flux-screenshot resize FILE W H      resize and save an -edited.png
+#   flux-screenshot watermark FILE [TEXT] add a watermark and save an -edited.png
+#   flux-screenshot share FILE [copy|link|mail|ai|folder]   quick share row
+#   flux-screenshot ai [full|area]       screenshot and send it to Flux AI
+#   flux-screenshot record start [full|area|window] [--mic] [--system] [--webcam] [--clicks] [--fps N]
+#   flux-screenshot record pause|resume|stop|status      screen recording controls
+#   flux-screenshot last                  print the newest shot path
 #
-# Shots are saved in ~/Pictures/Flux Shots with a dated name.
+# Shots are saved in ~/Pictures/Flux Shots with a dated name. Everything is local.
 set -euo pipefail
 
 DIR="${FLUX_SHOT_DIR:-$HOME/Pictures/Flux Shots}"
@@ -20,19 +30,32 @@ mkdir -p "$DIR"
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/flux"
 mkdir -p "$STATE_DIR"
 SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+STUDIO_BIN="${FLUX_STUDIO_BIN:-/usr/local/bin/flux-studio}"
 STAMP="$(date +%Y-%m-%d-%H-%M-%S)"
 OUT="$DIR/Flux Shot $STAMP.png"
 
 last_shot() { ls -1t "$DIR"/*.png 2>/dev/null | head -1 || true; }
+shot_base() { local f="$1"; printf '%s' "${f%.*}-edited.png"; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
 copy_file() {
   local f="$1"
   [ -f "$f" ] || return 0
-  if command -v wl-copy >/dev/null 2>&1; then
+  if have wl-copy; then
     wl-copy < "$f" 2>/dev/null || true
-  elif command -v xclip >/dev/null 2>&1; then
+  elif have xclip; then
     xclip -selection clipboard -t image/png -i "$f" 2>/dev/null || true
   fi
+}
+
+copy_text() {
+  local t="$1"
+  if have wl-copy; then printf '%s' "$t" | wl-copy 2>/dev/null || true
+  elif have xclip; then printf '%s' "$t" | xclip -selection clipboard 2>/dev/null || true; fi
+}
+
+notify() {
+  have notify-send && notify-send "Flux Shots" "$1" 2>/dev/null || true
 }
 
 open_editor() {
@@ -42,15 +65,33 @@ open_editor() {
     echo "flux-screenshot: no shot yet" >&2
     return 1
   fi
-  if command -v quickshell >/dev/null 2>&1 && quickshell -c "$SHELL_DIR" ipc call shots open "$f" >/dev/null 2>&1; then
+  if have quickshell && quickshell -c "$SHELL_DIR" ipc call shots open "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "$f"
+}
+
+open_studio() {
+  local f="${1:-}"
+  if have quickshell && quickshell -c "$SHELL_DIR" ipc call studio open "$f" >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "${f:-studio}"
+}
+
+pin_shot() {
+  local f="${1:-$(last_shot)}"
+  [ -n "$f" ] && [ -f "$f" ] || { echo "flux-screenshot: no image to pin" >&2; return 1; }
+  if have quickshell && quickshell -c "$SHELL_DIR" ipc call shots pin "$f" >/dev/null 2>&1; then
+    echo "Pinned: $f"
     return 0
   fi
   echo "$f"
 }
 
 grab_area() {
-  command -v grim >/dev/null 2>&1 || { echo "flux-screenshot: grim is missing" >&2; return 1; }
-  if command -v slurp >/dev/null 2>&1; then
+  have grim || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  if have slurp; then
     geom="$(slurp 2>/dev/null || true)"
     [ -n "$geom" ] || return 0
     grim -g "$geom" "$OUT"
@@ -60,65 +101,318 @@ grab_area() {
 }
 
 grab_full() {
-  command -v grim >/dev/null 2>&1 || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  have grim || { echo "flux-screenshot: grim is missing" >&2; return 1; }
   grim "$OUT"
 }
 
 grab_window() {
-  if command -v niri >/dev/null 2>&1; then
+  if have niri; then
     geom="$(niri msg --json focused-window 2>/dev/null | python3 -c 'import json,sys
 try:
  d=json.load(sys.stdin); r=d.get("window_rect",{})
  x,y,w,h=r.get("x"),r.get("y"),r.get("w"),r.get("h")
  print(f"{x},{y} {w}x{h}" if None not in (x,y,w,h) else "")
 except Exception: print("")' 2>/dev/null || true)"
-    if [ -n "$geom" ] && command -v grim >/dev/null 2>&1; then
+    if [ -n "$geom" ] && have grim; then
       grim -g "$geom" "$OUT"; return 0
     fi
   fi
   grab_area
 }
 
+# Scrolling capture: take N full-screen frames a moment apart and let the studio
+# engine stitch the overlapping rows into one tall PNG.
+grab_scroll() {
+  local n="${1:-4}"
+  case "$n" in ''|*[!0-9]*) echo "usage: flux-screenshot scroll [N]" >&2; return 2 ;; esac
+  have grim || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  local tmp; tmp="$(mktemp -d)"
+  local i=0
+  while [ "$i" -lt "$n" ]; do
+    grim "$tmp/frame-$i.png" 2>/dev/null || true
+    i=$((i + 1))
+    [ "$i" -lt "$n" ] && sleep 0.6
+  done
+  if [ "$(ls "$tmp"/frame-*.png 2>/dev/null | wc -l)" -eq 0 ]; then
+    rm -rf "$tmp"; echo "flux-screenshot: capture failed" >&2; return 1
+  fi
+  local tall="$DIR/Flux Shot $STAMP-scroll.png"
+  if [ -x "$STUDIO_BIN" ] && "$STUDIO_BIN" image stitch --out "$tall" "$tmp"/frame-*.png >/dev/null 2>&1; then
+    rm -rf "$tmp"; echo "$tall"; return 0
+  fi
+  # fallback: keep the frames when the stitcher is not available
+  cp "$tmp/frame-0.png" "$tall" 2>/dev/null || true
+  rm -rf "$tmp"
+  echo "$tall"
+}
+
+pick_colour() {
+  have grim || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  [ -x "$STUDIO_BIN" ] || { echo "flux-screenshot: flux-studio is missing" >&2; return 1; }
+  local geom="" x=0 y=0 tmp hex=""
+  if have slurp; then
+    geom="$(slurp -p 2>/dev/null || true)"
+    [ -n "$geom" ] || { echo "colour picker cancelled" >&2; return 1; }
+    # slurp -p prints WxH+X+Y (usually 1x1+X+Y)
+    x="$(printf '%s' "$geom" | sed -n 's/.*+\([0-9]*\)+[0-9]*$/\1/p')"
+    y="$(printf '%s' "$geom" | sed -n 's/.*+[0-9]*+\([0-9]*\)$/\1/p')"
+    x="${x:-0}"; y="${y:-0}"
+  else
+    echo "flux-screenshot: slurp is missing (needed to aim the picker)" >&2; return 1
+  fi
+  tmp="$(mktemp -d)"
+  local gx=$((x - 8)) gy=$((y - 8))
+  [ "$gx" -lt 0 ] && gx=0
+  [ "$gy" -lt 0 ] && gy=0
+  if ! grim -g "17x17+${gx}+${gy}" "$tmp/pick.png" 2>/dev/null; then
+    grim "$tmp/pick.png" 2>/dev/null || { rm -rf "$tmp"; return 1; }
+    gx=0; gy=0
+  fi
+  local px=$((x - gx)) py=$((y - gy))
+  hex="$("$STUDIO_BIN" image sample "$tmp/pick.png" "$px" "$py" 1 1 2>/dev/null | sed -n 's/.*"hex": "\(#[0-9a-f]*\)".*/\1/p' || true)"
+  rm -rf "$tmp"
+  [ -n "$hex" ] || { echo "flux-screenshot: could not read the pixel" >&2; return 1; }
+  copy_text "$hex"
+  notify "Copied $hex"
+  echo "$hex"
+}
+
+measure_region() {
+  have slurp || { echo "flux-screenshot: slurp is missing" >&2; return 1; }
+  local geom; geom="$(slurp 2>/dev/null || true)"
+  [ -n "$geom" ] || return 0
+  echo "$geom"
+}
+
+read_qr() {
+  local f="${1:-$(last_shot)}"
+  [ -f "$f" ] || { echo "flux-screenshot: no image" >&2; return 1; }
+  if ! have zbarimg; then echo "flux-screenshot: zbar is missing (install zbar)" >&2; return 1; fi
+  local out; out="$(zbarimg --quiet --raw "$f" 2>/dev/null || true)"
+  [ -n "$out" ] && copy_text "$out"
+  printf '%s\n' "$out"
+}
+
+read_ocr() {
+  local f="${1:-$(last_shot)}"
+  [ -f "$f" ] || { echo "flux-screenshot: no image" >&2; return 1; }
+  have tesseract || { echo "flux-screenshot: tesseract is missing" >&2; return 1; }
+  local txt; txt="$(tesseract "$f" stdout 2>/dev/null || true)"
+  copy_text "$txt"
+  printf '%s\n' "$txt"
+}
+
+image_op() {
+  local op="$1"; shift
+  [ -x "$STUDIO_BIN" ] || { echo "flux-screenshot: flux-studio is missing" >&2; return 1; }
+  local f=""
+  case "$op" in
+    redact|crop)
+      f="${1:-}"; shift || true
+      [ -n "$f" ] && [ -f "$f" ] || { echo "flux-screenshot: usage: $op FILE X Y W H" >&2; return 2; }
+      [ "$#" -ge 4 ] || { echo "flux-screenshot: usage: $op FILE X Y W H" >&2; return 2; }
+      local out; out="$(shot_base "$f")"
+      "$STUDIO_BIN" image "$op" "$f" "$1" "$2" "$3" "$4" --out "$out"
+      ;;
+    resize)
+      f="${1:-}"; shift || true
+      [ -n "$f" ] && [ -f "$f" ] || { echo "flux-screenshot: usage: resize FILE W H" >&2; return 2; }
+      [ "$#" -ge 2 ] || { echo "flux-screenshot: usage: resize FILE W H" >&2; return 2; }
+      local out; out="$(shot_base "$f")"
+      "$STUDIO_BIN" image resize "$f" --w "$1" --h "$2" --out "$out"
+      ;;
+    watermark)
+      f="${1:-}"; shift || true
+      [ -n "$f" ] && [ -f "$f" ] || { echo "flux-screenshot: usage: watermark FILE [TEXT]" >&2; return 2; }
+      local out; out="$(shot_base "$f")"
+      local text="${1:-${FLUX_WATERMARK:-Flux Shots}}"
+      "$STUDIO_BIN" image watermark "$f" --out "$out" --text "$text" ${FLUX_WATERMARK_SIZE:+--size "$FLUX_WATERMARK_SIZE"}
+      ;;
+    *) echo "flux-screenshot: unknown image op $op" >&2; return 2 ;;
+  esac
+}
+
+share_file() {
+  local f="${1:-$(last_shot)}" via="${2:-copy}"
+  [ -f "$f" ] || { echo "flux-screenshot: no file to share" >&2; return 1; }
+  case "$via" in
+    copy|save) copy_file "$f"; echo "Copied: $f" ;;
+    link)
+      # Flux Link: a local file link that stays on this machine.
+      local uri; uri="file://$(printf '%s' "$f" | sed 's/ /%20/g')"
+      copy_text "$uri"; echo "$uri"
+      ;;
+    mail)
+      if have xdg-email; then xdg-email --attach "$f" >/dev/null 2>&1 &
+      elif have thunderbird; then thunderbird -compose "attachment='file://$f'" >/dev/null 2>&1 &
+      else echo "flux-screenshot: no mail app found; file is at $f" >&2; return 1; fi
+      echo "Mail draft with: $f"
+      ;;
+    ai)
+      exec /usr/bin/flux-ai-client ask --action ask --prompt "Look at this screenshot and explain what matters." --image "$f"
+      ;;
+    folder)
+      if have xdg-open; then xdg-open "$(dirname "$f")" >/dev/null 2>&1 & fi
+      echo "$(dirname "$f")"
+      ;;
+    *) echo "flux-screenshot: usage: share FILE [copy|link|mail|ai|folder]" >&2; return 2 ;;
+  esac
+}
+
+# ── Screen recording ────────────────────────────────────────────────────────
+# State lives in $STATE_DIR/recording.* so the top-bar timer pill can read it:
+#   recording.pid    recorder process
+#   recording.file   output video
+#   recording.start  epoch seconds when recording began
+#   recording.paused 1 while paused
+#   recording.opts   flags in use (mic, system, webcam, clicks, fps, mode)
+rec_pid() { cat "$STATE_DIR/recording.pid" 2>/dev/null || true; }
+rec_alive() {
+  local pid; pid="$(rec_pid)"
+  case "${pid:-}" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
 record_start() {
-  local mode="${1:-full}"
+  local mode="full" mic=0 system=0 webcam=0 clicks=0 fps=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      full|area|window) mode="$1" ;;
+      --mic) mic=1 ;;
+      --system) system=1 ;;
+      --webcam) webcam=1 ;;
+      --clicks) clicks=1 ;;
+      --fps) fps="${2:-}"; shift || true ;;
+      *) echo "flux-screenshot: unknown record option: $1" >&2; return 2 ;;
+    esac
+    shift
+  done
   local file="$DIR/Flux Recording $STAMP.mp4"
   local pidfile="$STATE_DIR/recording.pid"
-  if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile" 2>/dev/null || echo 0)" 2>/dev/null; then
-    echo "flux-screenshot: already recording" >&2
-    return 1
+  if rec_alive; then echo "flux-screenshot: already recording" >&2; return 1; fi
+  local geom=""
+  if [ "$mode" = "area" ] && have slurp; then
+    geom="$(slurp 2>/dev/null || true)"
+    [ -n "$geom" ] || return 0
+  elif [ "$mode" = "window" ] && have niri; then
+    geom="$(niri msg --json focused-window 2>/dev/null | python3 -c 'import json,sys
+try:
+ d=json.load(sys.stdin); r=d.get("window_rect",{})
+ x,y,w,h=r.get("x"),r.get("y"),r.get("w"),r.get("h")
+ print(f"{w}x{h}+{x}+{y}" if None not in (x,y,w,h) else "")
+except Exception: print("")' 2>/dev/null || true)"
   fi
-  if command -v wl-screenrec >/dev/null 2>&1; then
-    if [ "$mode" = "area" ] && command -v slurp >/dev/null 2>&1; then
-      geom="$(slurp 2>/dev/null || true)"
-      [ -n "$geom" ] || return 0
-      setsid wl-screenrec -g "$geom" -f "$file" >/dev/null 2>&1 &
-    else
-      setsid wl-screenrec -f "$file" >/dev/null 2>&1 &
+  if have wl-screenrec; then
+    local args=(-f "$file")
+    [ -n "$fps" ] && args+=(--framerate "$fps")
+    [ "$mode" != "full" ] && [ -n "$geom" ] && args+=(-g "$geom")
+    if [ "$system" -eq 1 ] || [ "$mic" -eq 1 ]; then
+      args+=(--audio)
+      if [ "$mic" -eq 1 ] && [ "$system" -eq 0 ]; then
+        args+=(--audio-device "${FLUX_MIC_DEVICE:-@DEFAULT_AUDIO_SOURCE@}")
+      fi
     fi
-  elif command -v wf-recorder >/dev/null 2>&1; then
-    setsid wf-recorder -f "$file" >/dev/null 2>&1 &
+    setsid wl-screenrec "${args[@]}" >"$STATE_DIR/recording.log" 2>&1 &
+  elif have wf-recorder; then
+    local args=(-f "$file")
+    [ -n "$fps" ] && args+=(-r "$fps")
+    [ "$mode" != "full" ] && [ -n "$geom" ] && args+=(-g "$geom")
+    if [ "$mic" -eq 1 ] && [ "$system" -eq 0 ]; then
+      args+=("--audio=${FLUX_MIC_DEVICE:-}")
+    elif [ "$system" -eq 1 ] || [ "$mic" -eq 1 ]; then
+      args+=(--audio)
+    fi
+    setsid wf-recorder "${args[@]}" >"$STATE_DIR/recording.log" 2>&1 &
   else
     echo "flux-screenshot: screen recorder missing (install wl-screenrec or wf-recorder)" >&2
     return 1
   fi
-  echo "$!" > "$pidfile"
+  local rpid=$!
+  echo "$rpid" > "$pidfile"
   echo "$file" > "$STATE_DIR/recording.file"
+  date +%s > "$STATE_DIR/recording.start"
+  echo 0 > "$STATE_DIR/recording.paused"
+  rm -f "$STATE_DIR/recording.webcam.pid"
+  echo "mode=$mode mic=$mic system=$system webcam=$webcam clicks=$clicks fps=${fps:-auto}" > "$STATE_DIR/recording.opts"
+  # optional webcam bubble (a small always-on-top mpv window) and click highlight flag
+  if [ "$webcam" -eq 1 ] && have mpv; then
+    local dev="${FLUX_WEBCAM_DEVICE:-/dev/video0}"
+    if [ -e "$dev" ]; then
+      setsid mpv --no-config --really-quiet --no-border --ontop --geometry=280x210+40+40 \
+        --title=flux-webcam "av://v4l2:$dev" >/dev/null 2>&1 &
+      echo "$!" > "$STATE_DIR/recording.webcam.pid"
+    fi
+  fi
+  if [ "$clicks" -eq 1 ]; then
+    if have flux-clickd; then setsid flux-clickd >/dev/null 2>&1 & echo "$!" > "$STATE_DIR/recording.clickd.pid"; fi
+  fi
   echo "Recording: $file"
+}
+
+record_pause() {
+  local pid; pid="$(rec_pid)"
+  if ! rec_alive; then echo "flux-screenshot: not recording" >&2; return 1; fi
+  kill -STOP "$pid" 2>/dev/null || true
+  echo 1 > "$STATE_DIR/recording.paused"
+  echo "Paused"
+}
+
+record_resume() {
+  local pid; pid="$(rec_pid)"
+  if ! rec_alive; then echo "flux-screenshot: not recording" >&2; return 1; fi
+  kill -CONT "$pid" 2>/dev/null || true
+  echo 0 > "$STATE_DIR/recording.paused"
+  echo "Recording"
 }
 
 record_stop() {
   local pidfile="$STATE_DIR/recording.pid"
+  local saved=""
   if [ -f "$pidfile" ]; then
-    pid="$(cat "$pidfile" 2>/dev/null || true)"
-    case "${pid:-}" in ''|*[!0-9]*) ;; *) kill -INT "$pid" 2>/dev/null || true ;; esac
+    local pid; pid="$(cat "$pidfile" 2>/dev/null || true)"
+    case "${pid:-}" in
+      ''|*[!0-9]*) ;;
+      *)
+        kill -CONT "$pid" 2>/dev/null || true
+        kill -INT "$pid" 2>/dev/null || true
+        local i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 20 ]; do sleep 0.1; i=$((i + 1)); done
+        ;;
+    esac
     rm -f "$pidfile"
   fi
+  for extra in webcam clickd; do
+    local of="$STATE_DIR/recording.$extra.pid"
+    if [ -f "$of" ]; then
+      local op; op="$(cat "$of" 2>/dev/null || true)"
+      case "${op:-}" in ''|*[!0-9]*) ;; *) kill "$op" 2>/dev/null || true ;; esac
+      rm -f "$of"
+    fi
+  done
   if [ -f "$STATE_DIR/recording.file" ]; then
-    echo "Saved: $(cat "$STATE_DIR/recording.file")"
+    saved="$(cat "$STATE_DIR/recording.file")"
     rm -f "$STATE_DIR/recording.file"
+  fi
+  rm -f "$STATE_DIR/recording.start" "$STATE_DIR/recording.paused" "$STATE_DIR/recording.opts"
+  if [ -n "$saved" ]; then
+    echo "Saved: $saved"
+    if [ -x "$STUDIO_BIN" ]; then
+      "$STUDIO_BIN" import-auto "$saved" >/dev/null 2>&1 || true
+    fi
   else
     echo "flux-screenshot: not recording"
   fi
+}
+
+record_status() {
+  if ! rec_alive; then echo "idle"; return 0; fi
+  local paused start now file opts
+  paused="$(cat "$STATE_DIR/recording.paused" 2>/dev/null || echo 0)"
+  start="$(cat "$STATE_DIR/recording.start" 2>/dev/null || date +%s)"
+  now="$(date +%s)"
+  file="$(cat "$STATE_DIR/recording.file" 2>/dev/null || true)"
+  opts="$(cat "$STATE_DIR/recording.opts" 2>/dev/null || true)"
+  echo "recording elapsed=$((now - start)) paused=$paused file=\"$file\" $opts"
 }
 
 mode="${1:-area}"
@@ -129,7 +423,7 @@ case "$mode" in
   delayed)
     secs="${2:-3}"; what="${3:-area}"
     case "$secs" in ''|*[!0-9]*) echo "usage: flux-screenshot delayed N [area|full|window]" >&2; exit 2 ;; esac
-    command -v notify-send >/dev/null 2>&1 && notify-send "Flux Shots" "Taking a shot in ${secs}s" || true
+    notify "Taking a shot in ${secs}s"
     sleep "$secs"
     OUT="$DIR/Flux Shot $(date +%Y-%m-%d-%H-%M-%S).png"
     case "$what" in
@@ -139,25 +433,49 @@ case "$mode" in
     esac
     [ -f "$OUT" ] && echo "$OUT"
     ;;
+  scroll)
+    grab_scroll "${2:-4}"
+    ;;
   editor)
     open_editor "${2:-}"
+    ;;
+  studio)
+    open_studio "${2:-}"
+    ;;
+  pin)
+    pin_shot "${2:-}"
+    ;;
+  pick)
+    pick_colour
+    ;;
+  ruler)
+    measure_region
     ;;
   copy)
     if [ -n "${2:-}" ]; then copy_file "$2"; echo "Copied: $2"; else f="$(last_shot)"; copy_file "$f"; echo "Copied: $f"; fi
     ;;
   ocr)
-    f="${2:-$(last_shot)}"
-    [ -f "$f" ] || { echo "flux-screenshot: no image" >&2; exit 1; }
-    command -v tesseract >/dev/null 2>&1 || { echo "flux-screenshot: tesseract is missing" >&2; exit 1; }
-    txt="$(tesseract "$f" stdout 2>/dev/null || true)"
-    if command -v wl-copy >/dev/null 2>&1; then printf '%s' "$txt" | wl-copy 2>/dev/null || true; fi
-    printf '%s\n' "$txt"
+    read_ocr "${2:-}"
+    ;;
+  qr)
+    read_qr "${2:-}"
+    ;;
+  redact|crop|resize|watermark)
+    image_op "$mode" "${@:2}"
+    ;;
+  share)
+    share_file "${2:-}" "${3:-copy}"
     ;;
   record)
-    case "${2:-start}" in
-      start) record_start "${3:-full}" ;;
+    sub="${2:-start}"
+    shift 2 2>/dev/null || shift $# 
+    case "$sub" in
+      start) record_start "$@" ;;
+      pause) record_pause ;;
+      resume) record_resume ;;
       stop) record_stop ;;
-      *) echo "usage: flux-screenshot record start [full|area] | record stop" >&2; exit 2 ;;
+      status) record_status ;;
+      *) echo "usage: flux-screenshot record start [full|area|window] [--mic] [--system] [--webcam] [--clicks] [--fps N] | pause | resume | stop | status" >&2; exit 2 ;;
     esac
     ;;
   ai)
@@ -168,5 +486,8 @@ case "$mode" in
   last)
     last_shot
     ;;
-  *) echo "usage: flux-screenshot [area|full|window|delayed N [area|full|window]|editor [FILE]|copy [FILE]|ocr [FILE]|ai [full|area]|record start|stop|last]" >&2; exit 2 ;;
+  *)
+    echo "usage: flux-screenshot [area|full|window|delayed N [area|full|window]|scroll [N]|editor [FILE]|studio [FILE]|pin [FILE]|pick|ruler|copy [FILE]|ocr [FILE]|qr [FILE]|redact|crop|resize|watermark FILE ...|share FILE [copy|link|mail|ai|folder]|ai [full|area]|record start|pause|resume|stop|status|last]" >&2
+    exit 2
+    ;;
 esac

@@ -36,6 +36,15 @@ cliphist
 grim
 slurp
 wf-recorder
+# Flux Shots Studio: video editor, capture extras and OCR.
+ffmpeg
+wl-screenrec
+python-pillow
+tesseract
+tesseract-data-eng
+zbar
+mpv
+rubberband
 wtype
 sox
 gammastep

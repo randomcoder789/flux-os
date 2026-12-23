@@ -21,6 +21,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: theme.spaceS
 
+        FluxRecPill {}
         Repeater {
             model: FluxTheme.barItems
             delegate: Loader {
@@ -34,6 +35,7 @@ Item {
                         case "battery": return batteryComp
                         case "network": return networkComp
                         case "ram": return ramComp
+                        case "rec": return recComp
                         default: return null
                     }
                 }
@@ -48,4 +50,5 @@ Item {
     Component { id: batteryComp; Battery { showPercentage: SettingsService.showBatteryPercent } }
     Component { id: networkComp; Network {} }
     Component { id: ramComp; FluxRamPill {} }
+    Component { id: recComp; FluxRecPill {} }
 }

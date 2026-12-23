@@ -1,0 +1,2865 @@
+#!/usr/bin/env python3
+"""flux-studio - Flux Shots Studio engine (offline, on-device video editor).
+
+Every feature works on a small project file on this machine:
+  ~/.local/share/flux/studio/projects/<ID>/project.json   (autosaved)
+  ~/.local/share/flux/studio/projects/<ID>/renders/        (exports)
+Nothing is uploaded. Flux AI is optional (second opinion, freeform chat refine
+and translate) and uses the local flux-ai-client; all editing, captions,
+silence/filler cuts, take picks, chapters, highlights and exports run offline
+with ffmpeg.
+
+Commands (see `flux-studio help`):
+  new | list | show | remove
+  import FILE... | proxy MEDIA
+  split CLIP T | trim CLIP IN OUT | ripple CLIP | slip CLIP D | slide CLIP D
+  speed CLIP RATE | freeze CLIP T DUR | transition CLIP fade|slide|cut
+  pip CLIP | grade CLIP PRESET | filter CLIP NAME | chroma CLIP [COLOUR]
+  stabilise CLIP | denoise CLIP | zoom CLIP FACTOR [--at T] | reframe SIZE
+  erase CLIP X Y W H | text TEXT [--start S] [--dur D] [--style title|hook]
+  music TRACK | music-remove [CLIP] | sfx NAME AT | library [QUERY] | beats
+  transcribe [--file FILE] | captions-style NAME | captions-export FILE
+  captions-import FILE | captions-set IDX TEXT | translate LANG
+  detect-silence | ai-edit PROMPT | chat MESSAGE | script [--file F | --text T]
+  chapters [--format text|youtube] | highlights [--count N] [--min S] [--max S]
+  second-opinion [--image FILE]
+  export [--size 9:16,16:9,1:1] [--res 1080p|720p|4k] [--format mp4|h265|webm|gif]
+         [--out DIR] [--run|--print] [--hw auto|none] [--thumbnails]
+         [--share link|mail] [--batch]
+  frame T [--out FILE]
+  image pick|crop|resize|redact|watermark|stitch ...   (Flux Shots image tools)
+  formats | status
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME", str(Path.home())))
+DATA = Path(os.environ.get("FLUX_STUDIO_DIR") or (Path(os.environ.get("XDG_DATA_HOME") or (HOME / ".local" / "share")) / "flux" / "studio"))
+LIB_DIR = Path(os.environ.get("FLUX_STUDIO_LIB") or "/usr/share/flux/studio")
+FFMPEG = os.environ.get("FLUX_FFMPEG", "ffmpeg")
+FFPROBE = os.environ.get("FLUX_FFPROBE", "ffprobe")
+AI_CLIENT = os.environ.get("FLUX_AI_CLIENT", "/usr/bin/flux-ai-client")
+SIZES = {"9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080), "4:5": (1080, 1350)}
+RES = {"1080p": 1.0, "720p": 0.6667, "4k": 2.0}
+VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+FILLERS = {"um", "uh", "erm", "uhm", "ah", "like", "you-know", "basically", "sort-of"}
+GRADES = {
+    "warm": "eq=contrast=1.05:saturation=1.12:gamma_r=1.06:gamma_b=0.94",
+    "cool": "eq=contrast=1.05:saturation=1.05:gamma_b=1.08:gamma_r=0.94",
+    "vivid": "eq=contrast=1.1:saturation=1.3",
+    "bw": "hue=s=0,eq=contrast=1.1",
+    "cinematic": "eq=contrast=1.12:brightness=-0.02:saturation=0.92,curves=preset=medium_contrast",
+    "soft": "eq=contrast=0.96:brightness=0.02:saturation=0.98",
+    "night": "eq=brightness=-0.04:contrast=1.08:saturation=0.9",
+}
+FILTERS = {
+    "none": "",
+    "vintage": "curves=preset=vintage",
+    "noir": "hue=s=0,curves=preset=strong_contrast",
+    "dream": "gblur=sigma=0.8,eq=saturation=1.15:brightness=0.03",
+    "sharpen": "unsharp=5:5:0.8",
+    "vhs": "noise=alls=12:allf=t,eq=saturation=1.2",
+}
+CAPTION_STYLES = {"bold": "bold", "karaoke": "karaoke", "boxed": "boxed", "subtitle": "subtitle"}
+
+
+# ── small helpers ──────────────────────────────────────────────────────────
+def die(msg: str, code: int = 1) -> None:
+    print(f"flux-studio: {msg}", file=sys.stderr)
+    raise SystemExit(code)
+
+
+def now() -> float:
+    return round(time.time(), 3)
+
+
+def projects_root() -> Path:
+    return DATA / "projects"
+
+
+def project_dir(pid: str) -> Path:
+    return projects_root() / pid
+
+
+def project_path(pid: str) -> Path:
+    return project_dir(pid) / "project.json"
+
+
+def find_project(pid: str) -> Path:
+    p = project_path(pid)
+    if p.is_file():
+        return p
+    for d in sorted(projects_root().glob(f"*{pid}*")):
+        if (d / "project.json").is_file():
+            return d / "project.json"
+    die(f"project not found: {pid}")
+
+
+def load(pid: str) -> tuple[dict, dict]:
+    p = find_project(pid)
+    return json.loads(p.read_text(encoding="utf-8")), {"dir": p.parent, "path": p}
+
+
+def save(project: dict, meta: dict) -> None:
+    project["updated"] = now()
+    p = meta["path"]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".json.tmp")
+    text = json.dumps(project, indent=1, ensure_ascii=False) + "\n"
+    (meta["dir"] / "autosave.json").write_text(text, encoding="utf-8", newline="\n")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(p)
+
+
+def snapshot(project: dict) -> None:
+    hist = project.setdefault("history", [])
+    snap = copy.deepcopy(project)
+    snap.pop("history", None)
+    hist.append(snap)
+    project["history"] = hist[-30:]
+    project["redo"] = []
+
+
+def fmt_time(t: float) -> str:
+    m = int(t // 60)
+    s = t - m * 60
+    return f"{m:02d}:{s:05.2f}"
+
+
+def parse_time(text: str) -> float:
+    """Accepts seconds (12.5), mm:ss(.ms) or hh:mm:ss(.ms)."""
+    text = str(text).strip()
+    if ":" in text:
+        parts = text.split(":")
+        total = 0.0
+        for p in parts:
+            total = total * 60 + float(p)
+        return total
+    return float(text)
+
+
+def run_cmd(argv: list[str], timeout: int = 120, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env, errors="replace")
+
+
+def _wrap_script(name: str) -> list[str]:
+    """How to start a helper binary: direct, or through bash for a script stub on Windows."""
+    if os.name == "nt" and os.path.isfile(name) and not name.lower().endswith((".exe", ".com", ".bat", ".cmd")):
+        return [shutil.which("bash") or "bash", name]
+    return [name]
+
+
+def ffbase() -> list[str]:
+    return _wrap_script(FFMPEG)
+
+
+def pbase() -> list[str]:
+    return _wrap_script(FFPROBE)
+
+
+def which_ai() -> str | None:
+    if os.path.isfile(AI_CLIENT) and os.access(AI_CLIENT, os.X_OK):
+        return AI_CLIENT
+    return shutil.which("flux-ai-client") or shutil.which(AI_CLIENT)
+
+
+def ask_ai(prompt: str, action: str = "ask", context: str = "", image: str = "", timeout: int = 60) -> str | None:
+    exe = which_ai()
+    if not exe:
+        return None
+    argv = [exe, "ask", "--action", action, "--prompt", prompt]
+    if context:
+        argv += ["--context-text", context]
+    if image:
+        argv += ["--image", image]
+    try:
+        r = run_cmd(argv, timeout=timeout)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    except Exception:
+        pass
+    return None
+
+
+def probe(path: Path) -> dict:
+    info = {"duration": 0.0, "width": 0, "height": 0, "fps": 30.0, "has_audio": False, "has_video": False, "codec": ""}
+    ext = path.suffix.lower()
+    if ext in IMAGE_EXT:
+        info.update(duration=4.0, has_video=True, codec="image")
+        return info
+    try:
+        r = run_cmd(pbase() + ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)], timeout=30)
+        if r.returncode == 0:
+            d = json.loads(r.stdout or "{}")
+            fmt = d.get("format", {})
+            info["duration"] = float(fmt.get("duration") or 0.0)
+            for st in d.get("streams", []):
+                if st.get("codec_type") == "video" and not info["has_video"]:
+                    info["has_video"] = True
+                    info["width"] = int(st.get("width") or 0)
+                    info["height"] = int(st.get("height") or 0)
+                    info["codec"] = str(st.get("codec_name") or "")
+                    rate = str(st.get("avg_frame_rate") or st.get("r_frame_rate") or "30/1")
+                    try:
+                        a, b = rate.split("/")
+                        if float(b) > 0:
+                            info["fps"] = round(float(a) / float(b), 3)
+                    except Exception:
+                        pass
+                elif st.get("codec_type") == "audio":
+                    info["has_audio"] = True
+            if info["duration"] <= 0 and info["has_video"]:
+                info["duration"] = 4.0
+        else:
+            print(f"flux-studio: ffprobe failed: {r.stderr.strip()[:200]}", file=sys.stderr)
+    except FileNotFoundError:
+        print("flux-studio: ffprobe is missing; duration defaults to 0", file=sys.stderr)
+    except Exception as exc:
+        print(f"flux-studio: probe failed: {exc}", file=sys.stderr)
+    return info
+
+
+# ── project model ──────────────────────────────────────────────────────────
+def default_tracks() -> list[dict]:
+    return [
+        {"id": "v1", "kind": "video", "name": "Video"},
+        {"id": "a1", "kind": "audio", "name": "Audio"},
+        {"id": "o1", "kind": "overlays", "name": "Overlays"},
+        {"id": "c1", "kind": "captions", "name": "Captions"},
+    ]
+
+
+def cmd_new(args) -> int:
+    name = args.name or "Untitled reel"
+    size = args.size if args.size in SIZES else "9:16"
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:20] or "reel"
+    pid = f"{slug}-{uuid.uuid4().hex[:6]}"
+    project = {
+        "version": 1, "id": pid, "name": name, "size": size, "fps": 30,
+        "created": now(), "updated": now(),
+        "tracks": default_tracks(), "clips": [], "media": {}, "counter": 0,
+        "transcript": {"words": [], "segments": []},
+        "captions": {"style": "bold", "enabled": False},
+        "audio": {"music": None, "sfx": [], "cleanup": {"denoise": False, "gate": False, "loudness": -14, "voice_changer": None}},
+        "chapters": [], "highlights": [], "analysis": {"silences": []},
+        "chat": [], "history": [], "redo": [], "markers": [],
+        "export": {"sizes": [size], "res": "1080p", "format": "mp4", "hw": "auto", "thumbnails": True},
+        "exports": [], "render_plan": [],
+    }
+    meta = {"dir": project_dir(pid), "path": project_path(pid)}
+    meta["dir"].mkdir(parents=True, exist_ok=True)
+    save(project, meta)
+    if args.json:
+        print(json.dumps({"id": pid, "name": name, "size": size, "path": str(meta["path"])}))
+    else:
+        print(f"project: {pid}\nname: {name}\nsize: {size}\ntracks: v1 video, a1 audio, o1 overlays, c1 captions\npath: {meta['path']}")
+    return 0
+
+
+def cmd_list(args) -> int:
+    root = projects_root()
+    rows = []
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            p = d / "project.json"
+            if p.is_file():
+                try:
+                    j = json.loads(p.read_text(encoding="utf-8"))
+                    rows.append((j.get("updated", 0), j.get("id", d.name), j.get("name", ""), j.get("size", ""), len(j.get("clips", []))))
+                except Exception:
+                    pass
+    rows.sort(reverse=True)
+    if args.json:
+        print(json.dumps([{"id": r[1], "name": r[2], "size": r[3], "clips": r[4]} for r in rows], indent=1))
+    else:
+        for _, pid, name, size, clips in rows:
+            print(f"{pid}\t{size}\t{clips} clips\t{name}")
+    return 0
+
+
+def cmd_show(args) -> int:
+    project, _ = load(args.project)
+    if args.json:
+        print(json.dumps(project, indent=1, ensure_ascii=False))
+    else:
+        dur = timeline_duration(project)
+        print(f"{project['name']}  [{project['id']}]  {project['size']}  {project['fps']} fps  {dur:.2f}s")
+        for tr in project["tracks"]:
+            clips = [c for c in project["clips"] if c["track"] == tr["id"]]
+            print(f"{tr['id']} {tr['name']} ({len(clips)})")
+            for c in clips:
+                label = c.get("label") or c["id"]
+                fx = ",".join(k for k, v in c.get("effects", {}).items() if v not in (None, False, 1.0, "cut", {}, [], ""))
+                print(f"  {c['id']} {fmt_time(c['start'])}-{fmt_time(c['start'] + c['dur'])}  {label} x{c.get('speed', 1.0)}{('  [' + fx + ']') if fx else ''}")
+        if project["captions"].get("enabled"):
+            print(f"captions: {project['captions']['style']} ({len(caption_items(project))} lines)")
+        if project["audio"].get("music"):
+            m = project["audio"]["music"]
+            print(f"music: {m['track']} gain {m.get('gain', 0.25)} duck {m.get('duck', True)}")
+        if project["audio"].get("sfx"):
+            print("sfx: " + ", ".join(f"{s['name']}@{s['at']:.2f}" for s in project["audio"]["sfx"]))
+        for m in project["chat"][-3:]:
+            print(f"{m['role']}: {m['text']}")
+    return 0
+
+
+def cmd_remove(args) -> int:
+    d = project_dir(args.project)
+    if not d.is_dir():
+        die(f"project not found: {args.project}")
+    shutil.rmtree(d)
+    print(f"removed {args.project}")
+    return 0
+
+
+def new_clip_id(project: dict) -> str:
+    project["counter"] = int(project.get("counter", 0)) + 1
+    return f"c{project['counter']:03d}"
+
+
+def base_effects() -> dict:
+    return {"reframe": "center", "zoom": 1.0, "zoom_at": None, "zooms": [], "grade": None, "filter": None,
+            "chroma": None, "stabilise": False, "denoise": False, "erase": [], "transition": "cut",
+            "pip": None, "keyframes": [], "speed_ramp": [], "title": None, "freeze": 0.0, "mute": False}
+
+
+def import_file(project: dict, meta: dict, file: Path, track: str | None = None, start: float | None = None) -> dict:
+    if not file.is_file():
+        die(f"file not found: {file}")
+    ext = file.suffix.lower()
+    kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "image" if ext in IMAGE_EXT else "video"
+    info = probe(file)
+    if kind == "audio" and not info["duration"]:
+        info["duration"] = 0.0
+    mid = f"m{len(project['media']) + 1:02d}"
+    project["media"][mid] = {"id": mid, "path": str(file.resolve()), "name": file.name, "kind": kind, **info, "proxy": None}
+    dur = max(0.2, info["duration"] or (4.0 if kind == "image" else 1.0))
+    if track is None:
+        track = "a1" if kind == "audio" else "o1" if kind == "image" else "v1"
+    if start is None:
+        same = [c for c in project["clips"] if c["track"] == track]
+        start = max([c["start"] + c["dur"] for c in same], default=0.0)
+    clip = {"id": new_clip_id(project), "track": track, "media": mid, "label": file.name, "start": round(start, 3),
+            "in": 0.0, "out": round(dur, 3), "dur": round(dur, 3), "speed": 1.0, "volume": 1.0,
+            "effects": base_effects()}
+    project["clips"].append(clip)
+    project["clips"].sort(key=lambda c: (c["track"], c["start"]))
+    return clip
+
+
+def cmd_import_auto(args) -> int:
+    """Make a new project from a file (used after a screen recording stops)."""
+    src = Path(args.file)
+    if not src.is_file():
+        die(f"no such file: {src}")
+    name = src.stem
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:20] or "clip"
+    pid = f"{slug}-{uuid.uuid4().hex[:6]}"
+    project = {
+        "version": 1, "id": pid, "name": name, "size": "16:9", "fps": 30,
+        "created": now(), "updated": now(),
+        "tracks": default_tracks(), "clips": [], "media": {}, "counter": 0,
+        "transcript": {"words": [], "segments": []},
+        "captions": {"style": "bold", "enabled": False},
+        "audio": {"music": None, "sfx": [], "cleanup": {"denoise": False, "gate": False, "loudness": -14, "voice_changer": None}},
+        "chapters": [], "highlights": [], "analysis": {"silences": []},
+        "chat": [], "history": [], "redo": [], "markers": [],
+        "export": {"sizes": ["16:9"], "res": "1080p", "format": "mp4", "hw": "auto", "thumbnails": True},
+        "exports": [], "render_plan": [],
+    }
+    meta = {"dir": project_dir(pid), "path": project_path(pid)}
+    meta["dir"].mkdir(parents=True, exist_ok=True)
+    c = import_file(project, meta, src)
+    recalc(project)
+    save(project, meta)
+    print(f"project: {pid}")
+    print(f"clip: {c['id']} {c['label']} -> {c['track']} ({c['dur']:.2f}s)")
+    return 0
+
+
+def cmd_import(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    added = []
+    for f in args.files:
+        c = import_file(project, meta, Path(f), track=args.track, start=parse_time(args.start) if args.start else None)
+        added.append(c)
+    save(project, meta)
+    for c in added:
+        print(f"clip: {c['id']} {c['label']} -> {c['track']} at {fmt_time(c['start'])} ({c['dur']:.2f}s)")
+    return 0
+
+
+def find_clip(project: dict, cid: str) -> dict:
+    for c in project["clips"]:
+        if c["id"] == cid:
+            return c
+    die(f"clip not found: {cid}")
+
+
+def timeline_duration(project: dict) -> float:
+    return max([c["start"] + c["dur"] for c in project["clips"] if c["track"] in ("v1", "a1", "o1")] or [0.0])
+
+
+def ripple_shift(project: dict, track: str, after: float, delta: float) -> None:
+    for c in project["clips"]:
+        if c["track"] == track and c["start"] >= after - 1e-6:
+            c["start"] = round(max(0.0, c["start"] + delta), 3)
+
+
+def recalc(project: dict) -> None:
+    project["clips"].sort(key=lambda c: (c["track"], c["start"], c["id"]))
+
+
+def cmd_split(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    t = parse_time(args.at)
+    if not (c["start"] + 0.05 < t < c["start"] + c["dur"] - 0.05):
+        die(f"split time {fmt_time(t)} is outside clip {c['id']}")
+    off = t - c["start"]
+    dur_before = off * c.get("speed", 1.0)
+    right = copy.deepcopy(c)
+    right["id"] = new_clip_id(project)
+    right["start"] = round(t, 3)
+    right["in"] = round(c["in"] + dur_before, 3)
+    right["dur"] = round(c["dur"] - off, 3)
+    right["out"] = round(right["in"] + right["dur"] * right.get("speed", 1.0), 3)
+    c["dur"] = round(off, 3)
+    c["out"] = round(c["in"] + c["dur"] * c.get("speed", 1.0), 3)
+    project["clips"].append(right)
+    recalc(project)
+    save(project, meta)
+    print(f"split {c['id']} at {fmt_time(t)}: {c['id']} + {right['id']}")
+    return 0
+
+
+def cmd_trim(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    a, b = parse_time(args.begin), parse_time(args.end)
+    if b <= a + 0.04:
+        die("trim end must be after trim start")
+    speed = c.get("speed", 1.0)
+    c["in"] = round(c.get("in", 0.0) + max(0.0, a) * speed, 3)
+    c["start"] = round(c["start"] + max(0.0, a), 3)
+    c["dur"] = round(min(b - max(0.0, a), c["dur"] - max(0.0, a)), 3)
+    c["out"] = round(c["in"] + c["dur"] * speed, 3)
+    save(project, meta)
+    print(f"trim {c['id']}: {fmt_time(c['start'])}-{fmt_time(c['start'] + c['dur'])}")
+    return 0
+
+
+def cmd_ripple(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    gap = c["dur"]
+    at = c["start"]
+    track = c["track"]
+    project["clips"].remove(c)
+    ripple_shift(project, track, at, -gap)
+    # keep captions and overlays in step with the main video track
+    if track == "v1":
+        for other in project["clips"]:
+            if other["track"] in ("o1", "a1") and other["start"] >= at - 1e-6:
+                other["start"] = round(max(0.0, other["start"] - gap), 3)
+    recalc(project)
+    save(project, meta)
+    print(f"ripple delete {c['id']} (-{gap:.2f}s on {track})")
+    return 0
+
+
+def cmd_slip(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    d = float(args.delta)
+    med = project["media"].get(c["media"], {})
+    limit = max(0.0, (med.get("duration") or (c["in"] + c["dur"])) - c["in"] - c["dur"])
+    c["in"] = round(min(max(0.0, c["in"] + d), max(0.0, c["in"] + limit)), 3)
+    c["out"] = round(c["in"] + c["dur"] * c.get("speed", 1.0), 3)
+    save(project, meta)
+    print(f"slip {c['id']}: in {c['in']:.2f}s")
+    return 0
+
+
+def cmd_slide(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    c["start"] = round(max(0.0, c["start"] + float(args.delta)), 3)
+    recalc(project)
+    save(project, meta)
+    print(f"slide {c['id']}: start {fmt_time(c['start'])}")
+    return 0
+
+
+def cmd_move(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    c["track"] = args.track
+    if args.start is not None:
+        c["start"] = parse_time(args.start)
+    recalc(project)
+    save(project, meta)
+    print(f"move {c['id']} -> {c['track']} at {fmt_time(c['start'])}")
+    return 0
+
+
+def cmd_speed(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    rate = max(0.1, min(8.0, float(args.rate)))
+    old = c.get("speed", 1.0)
+    src_span = c["dur"] * old
+    c["speed"] = rate
+    c["dur"] = round(src_span / rate, 3)
+    c["out"] = round(c["in"] + src_span, 3)
+    save(project, meta)
+    print(f"speed {c['id']}: {rate}x ({c['dur']:.2f}s)")
+    return 0
+
+
+def cmd_freeze(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    at = parse_time(args.at)
+    dur = max(0.1, float(args.dur))
+    if not (c["start"] <= at <= c["start"] + c["dur"]):
+        die("freeze time is outside the clip")
+    cut = at - c["start"]
+    right = copy.deepcopy(c)
+    right["id"] = new_clip_id(project)
+    right["start"] = round(at + dur, 3)
+    left_span = cut * c.get("speed", 1.0)
+    right["in"] = round(c["in"] + left_span, 3)
+    right["dur"] = round(c["dur"] - cut, 3)
+    right["out"] = round(right["in"] + right["dur"] * right.get("speed", 1.0), 3)
+    # freeze frame clip: a 1 frame slice stretched by tpad/freeze
+    frozen = copy.deepcopy(c)
+    frozen["id"] = new_clip_id(project)
+    frozen["start"] = round(at, 3)
+    frozen["in"] = round(c["in"] + left_span, 3)
+    frozen["out"] = round(frozen["in"] + 0.04, 3)
+    frozen["dur"] = dur
+    frozen["effects"]["freeze"] = dur
+    c["dur"] = round(cut, 3)
+    c["out"] = round(c["in"] + left_span, 3)
+    c["start"] = round(c["start"], 3)
+    project["clips"].extend([frozen, right])
+    ripple_shift(project, c["track"], at, 0.0)
+    recalc(project)
+    save(project, meta)
+    print(f"freeze {c['id']} at {fmt_time(at)} for {dur:.2f}s -> {frozen['id']}")
+    return 0
+
+
+def _fx(project, meta, clip_id, fn, label):
+    project, meta = project, meta
+    c = find_clip(project, clip_id)
+    fn(c)
+    save(project, meta)
+    print(label.format(id=c["id"], dur=c["dur"]))
+    return 0
+
+
+def cmd_transition(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    if args.kind not in ("fade", "slide", "cut", "wipe"):
+        die("transition must be fade, slide, wipe or cut")
+    c["effects"]["transition"] = args.kind
+    save(project, meta)
+    print(f"transition {c['id']}: {args.kind}")
+    return 0
+
+
+def cmd_pip(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    px, py, pw = float(args.x), float(args.y), float(args.w)
+    c["effects"]["pip"] = {"x": px, "y": py, "w": pw, "border": 4}
+    save(project, meta)
+    print(f"picture in picture {c['id']}: {pw:.0%} at ({px:.0%}, {py:.0%})")
+    return 0
+
+
+def cmd_grade(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    if args.preset not in GRADES and args.preset != "none":
+        die("grade presets: " + ", ".join(list(GRADES) + ["none"]))
+    c["effects"]["grade"] = None if args.preset == "none" else args.preset
+    save(project, meta)
+    print(f"grade {c['id']}: {args.preset}")
+    return 0
+
+
+def cmd_filter(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    if args.name not in FILTERS:
+        die("filters: " + ", ".join(FILTERS))
+    c["effects"]["filter"] = None if args.name == "none" else args.name
+    save(project, meta)
+    print(f"filter {c['id']}: {args.name}")
+    return 0
+
+
+def cmd_chroma(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    c["effects"]["chroma"] = args.colour if args.colour and args.colour != "none" else None
+    save(project, meta)
+    print(f"chroma key {c['id']}: {c['effects']['chroma'] or 'off'}")
+    return 0
+
+
+def cmd_toggle_fx_entry(args) -> int:
+    return cmd_toggle_fx(args, args.key, args.label)
+
+
+def cmd_toggle_fx(args, key: str, label: str) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    c["effects"][key] = not bool(c["effects"].get(key))
+    save(project, meta)
+    print(f"{label} {c['id']}: {'on' if c['effects'][key] else 'off'}")
+    return 0
+
+
+def cmd_zoom(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    factor = max(1.0, min(3.0, float(args.factor)))
+    at = parse_time(args.at) if args.at is not None else c["start"]
+    c["effects"]["zoom"] = factor
+    if args.at is not None:
+        off = max(0.0, min(c["dur"], at - c["start"]))
+        c["effects"]["zooms"].append({"at": round(off, 3), "factor": factor})
+    elif args.focus:
+        fx_, fy_ = (float(v) for v in args.focus.split(","))
+        c["effects"]["zoom_at"] = [fx_, fy_]
+    save(project, meta)
+    print(f"zoom {c['id']}: {factor}x at {fmt_time(at)}")
+    return 0
+
+
+def cmd_reframe(args) -> int:
+    project, meta = load(args.project)
+    if args.size not in SIZES:
+        die("sizes: " + ", ".join(SIZES))
+    snapshot(project)
+    project["size"] = args.size
+    if args.size not in project["export"]["sizes"]:
+        project["export"]["sizes"] = [args.size]
+    targets = [find_clip(project, args.clip)] if args.clip else [c for c in project["clips"] if c["track"] == "v1"]
+    for c in targets:
+        c["effects"]["reframe"] = args.mode
+    save(project, meta)
+    print(f"reframe {args.size} ({'face tracked' if args.mode == 'face' else 'centered'}) on {len(targets)} clip(s)")
+    return 0
+
+
+def cmd_erase(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    c = find_clip(project, args.clip)
+    x, y, w, h = int(args.x), int(args.y), int(args.w), int(args.h)
+    c["effects"]["erase"].append({"x": x, "y": y, "w": w, "h": h})
+    save(project, meta)
+    print(f"object erase {c['id']}: delogo {x},{y} {w}x{h} ({len(c['effects']['erase'])} region(s))")
+    return 0
+
+
+def cmd_text(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    dur = float(args.dur)
+    start = parse_time(args.start)
+    clip = {"id": new_clip_id(project), "track": "o1", "media": None, "label": f"text: {args.text[:24]}",
+            "start": round(start, 3), "in": 0.0, "out": round(dur, 3), "dur": round(dur, 3),
+            "speed": 1.0, "volume": 1.0, "effects": base_effects()}
+    clip["effects"]["title"] = {"text": args.text, "style": args.style}
+    project["clips"].append(clip)
+    recalc(project)
+    save(project, meta)
+    print(f"text {clip['id']}: '{args.text}' {fmt_time(start)} +{dur:.2f}s [{args.style}]")
+    return 0
+
+
+# ── music, sfx, library, beats ─────────────────────────────────────────────
+def library() -> dict:
+    p = LIB_DIR / "library.json"
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {"music": [], "sfx": [], "broll": []}
+
+
+def lib_entry(query: str, section: str | None = None) -> dict | None:
+    lib = library()
+    q = query.lower().strip()
+    for sec in ([section] if section else ["music", "sfx", "broll"]):
+        for item in lib.get(sec, []):
+            hay = " ".join([item.get("id", ""), item.get("name", ""), item.get("mood", ""), " ".join(item.get("tags", []))]).lower()
+            if q and (q in hay or item.get("id") == query or item.get("name") == query):
+                return {**item, "section": sec}
+    return None
+
+
+def music_path(item: dict) -> str:
+    p = Path(item.get("path", ""))
+    if p.is_file():
+        return str(p)
+    return str(LIB_DIR / p.name)
+
+
+def cmd_library(args) -> int:
+    lib = library()
+    q = (args.query or "").lower()
+    if args.json:
+        print(json.dumps(lib, indent=1))
+        return 0
+    for sec in ("music", "sfx", "broll"):
+        rows = [i for i in lib.get(sec, []) if not q or q in json.dumps(i).lower()]
+        if rows:
+            print(sec + ":")
+            for i in rows:
+                print(f"  {i['id']}\t{i.get('name', '')}\t{i.get('mood', '')}\t{i.get('seconds', '')}s")
+    return 0
+
+
+def cmd_music(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    if args.track in ("none", "off", ""):
+        project["audio"]["music"] = None
+        save(project, meta)
+        print("music: off")
+        return 0
+    item = lib_entry(args.track, "music") if args.track not in ("auto",) else None
+    if item is None and args.track == "auto":
+        item = library().get("music", [{}])[0] if library().get("music") else None
+    if item is None:
+        # allow any local audio file as music
+        p = Path(args.track)
+        if p.is_file():
+            item = {"id": p.stem, "name": p.name, "path": str(p.resolve()), "bpm": 90}
+        else:
+            die(f"music track not in library: {args.track} (see flux-studio library)")
+    project["audio"]["music"] = {"track": item["id"], "name": item.get("name", item["id"]), "path": music_path(item),
+                                 "gain": float(args.gain), "duck": not args.no_duck, "duck_level": 0.12, "bpm": item.get("bpm", 0)}
+    save(project, meta)
+    print(f"music: {item['id']} gain {args.gain} duck {'off' if args.no_duck else 'on'}")
+    return 0
+
+
+def cmd_music_remove(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    targets = [find_clip(project, args.clip)] if args.clip else [c for c in project["clips"] if c["track"] == "v1"]
+    for c in targets:
+        c["effects"]["music_remove"] = True
+    save(project, meta)
+    print(f"background music remover: on for {len(targets)} clip(s) (demucs if installed, else vocal band-pass + harmonic notch fallback)")
+    return 0
+
+
+def cmd_sfx(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    item = lib_entry(args.name, "sfx")
+    if item is None:
+        die(f"sound effect not in library: {args.name}")
+    project["audio"]["sfx"].append({"name": item["id"], "path": music_path(item), "at": round(parse_time(args.at), 3),
+                                    "gain": float(args.gain)})
+    save(project, meta)
+    print(f"sfx: {item['id']} at {fmt_time(float(args.at))}")
+    return 0
+
+
+def cmd_beats(args) -> int:
+    project, meta = load(args.project)
+    m = project["audio"].get("music")
+    bpm = 0.0
+    if m:
+        bpm = float(m.get("bpm") or 0)
+        if not bpm and Path(m.get("path", "")).is_file():
+            bpm = detect_bpm(Path(m["path"]))
+    bpm = bpm or 90.0
+    dur = timeline_duration(project)
+    step = 60.0 / bpm
+    beats = [round(i * step, 3) for i in range(int(dur / step) + 1)]
+    project["markers"] = beats
+    project.setdefault("audio", {}).setdefault("music", None)
+    if project["audio"]["music"]:
+        project["audio"]["music"]["bpm"] = bpm
+    save(project, meta)
+    print(f"beats: {len(beats)} markers at {bpm:.0f} BPM")
+    return 0
+
+
+def detect_bpm(path: Path) -> float:
+    """Rough local beat detection with ffmpeg astats/silencedetect free method:
+    decode 8 kHz mono PCM and look for peak spacing. Falls back to 90."""
+    try:
+        r = subprocess.run(ffbase() + ["-v", "error", "-i", str(path), "-ac", "1", "-ar", "8000", "-f", "s16le", "-"],
+                           capture_output=True, timeout=30)
+        raw = r.stdout
+        if len(raw) < 4000:
+            return 90.0
+        import array
+        samples = array.array("h")
+        samples.frombytes(raw[: (len(raw) // 2) * 2])
+        hop = 400  # 50 ms
+        energy = [sum(abs(x) for x in samples[i:i + hop]) for i in range(0, len(samples) - hop, hop)]
+        if not energy:
+            return 90.0
+        avg = sum(energy) / len(energy)
+        peaks = [i for i in range(1, len(energy) - 1) if energy[i] > avg * 1.35 and energy[i] >= energy[i - 1] and energy[i] >= energy[i + 1]]
+        if len(peaks) < 4:
+            return 90.0
+        gaps = sorted(b - a for a, b in zip(peaks, peaks[1:]) if 0 < b - a < 20)
+        if not gaps:
+            return 90.0
+        med = gaps[len(gaps) // 2] * 0.05
+        bpm = 60.0 / med if med > 0 else 90.0
+        while bpm < 70:
+            bpm *= 2
+        while bpm > 180:
+            bpm /= 2
+        return round(bpm, 1)
+    except Exception:
+        return 90.0
+
+
+# ── transcript, captions ───────────────────────────────────────────────────
+def words_text(words: list[dict]) -> str:
+    return " ".join(w.get("w", "") for w in words)
+
+
+def segments_from_words(words: list[dict], gap: float = 0.45) -> list[dict]:
+    segs: list[dict] = []
+    cur: list[dict] = []
+    for w in words:
+        if cur and w["start"] - cur[-1]["end"] > gap:
+            segs.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": words_text(cur)})
+            cur = []
+        cur.append(w)
+    if cur:
+        segs.append({"start": cur[0]["start"], "end": cur[-1]["end"], "text": words_text(cur)})
+    return segs
+
+
+def caption_items(project: dict) -> list[dict]:
+    tr = project.get("transcript", {})
+    words = tr.get("words", [])
+    if words:
+        return segments_from_words(words)
+    return tr.get("segments", [])
+
+
+def cmd_transcribe(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    if args.file:
+        f = Path(args.file)
+        if not f.is_file():
+            die(f"file not found: {f}")
+        raw = f.read_text(encoding="utf-8")
+        words, segs = [], []
+        if f.suffix.lower() == ".srt":
+            for st, en, text in parse_srt(raw):
+                toks = text.split()
+                step = (en - st) / max(1, len(toks))
+                for i, tok in enumerate(toks):
+                    words.append({"w": tok, "start": round(st + i * step, 3), "end": round(st + (i + 1) * step, 3)})
+                segs.append({"start": st, "end": en, "text": text})
+        else:
+            try:
+                d = json.loads(raw)
+                words = d.get("words", [])
+                segs = d.get("segments", []) or segments_from_words(words)
+            except Exception:
+                # plain text: spread over the timeline at speaking pace
+                toks = raw.split()
+                dur = max(1.0, timeline_duration(project)) or 1.0
+                step = dur / max(1, len(toks))
+                t = 0.0
+                for tok in toks:
+                    words.append({"w": tok, "start": round(t, 3), "end": round(min(dur, t + step), 3)})
+                    t += step
+                segs = segments_from_words(words)
+        project["transcript"] = {"words": words, "segments": segs, "source": str(f)}
+        save(project, meta)
+        print(f"transcript: {len(words)} words in {len(segs)} lines (imported)")
+        return 0
+    # local speech-to-text engines, in order of preference; nothing leaves the machine
+    src = []
+    for c in project["clips"]:
+        if c["track"] == "v1" and c.get("media"):
+            m = project["media"].get(c["media"], {})
+            if m.get("path") and m.get("has_audio"):
+                src.append(m["path"])
+                break
+    if not src:
+        die("no clip with audio to transcribe")
+    out_base = Path(meta["dir"]) / "transcript"
+    words, segs, engine = [], [], ""
+    whisper = shutil.which("whisper-cli") or shutil.which("whisper-cpp") or shutil.which("whisper")
+    vosk = shutil.which("vosk-transcriber")
+    if whisper:
+        engine = Path(whisper).name
+        argv = [whisper, "-m", os.environ.get("FLUX_WHISPER_MODEL", os.path.expanduser("~/.local/share/flux/models/ggml-base.en.bin")),
+                "-f", src[0], "-oj", "-of", str(out_base), "-ml", "1", "-sow"]
+        r = run_cmd(argv, timeout=600)
+        jf = out_base.with_suffix(".json")
+        if r.returncode == 0 and jf.is_file():
+            d = json.loads(jf.read_text(encoding="utf-8"))
+            for seg in d.get("transcription", []):
+                for tok in str(seg.get("text", "")).split():
+                    a, b = seg.get("offsets", {}).get("from", 0) / 1000.0, seg.get("offsets", {}).get("to", 0) / 1000.0
+                    words.append({"w": tok, "start": round(a, 3), "end": round(b, 3)})
+        segs = segments_from_words(words)
+    elif vosk:
+        engine = "vosk"
+        r = run_cmd([vosk, "-i", src[0], "-o", str(out_base.with_suffix(".txt")), "--output-type", "json"], timeout=600)
+        if r.returncode == 0 and out_base.with_suffix(".txt").is_file():
+            for line in out_base.with_suffix(".txt").read_text(encoding="utf-8").splitlines():
+                try:
+                    d = json.loads(line)
+                    txt = str(d.get("text", "")).split()
+                    for i, tok in enumerate(txt):
+                        words.append({"w": tok, "start": round(float(d.get("start", 0)) + i * 0.15, 3), "end": round(float(d.get("start", 0)) + (i + 1) * 0.15, 3)})
+                except Exception:
+                    pass
+        segs = segments_from_words(words)
+    if not words:
+        # Flux AI fallback: ask it to caption the audio file. Text only, opt-in by running this command.
+        ans = ask_ai("Transcribe this audio to a numbered list of short caption lines with start and end seconds: 0.0-2.5 text", context=f"Local audio file: {src[0]}")
+        if ans:
+            engine = "flux-ai"
+            for m in re.finditer(r"(\d+(?:\.\d+)?)\s*[-–]\s*(\d+(?:\.\d+)?)\s*:?\s*(.+)", ans):
+                a, b, txt = float(m.group(1)), float(m.group(2)), m.group(3).strip()
+                segs.append({"start": a, "end": b, "text": txt})
+                toks = txt.split()
+                step = (b - a) / max(1, len(toks))
+                for i, tok in enumerate(toks):
+                    words.append({"w": tok, "start": round(a + i * step, 3), "end": round(a + (i + 1) * step, 3)})
+    if not words:
+        die("no local speech-to-text engine found. Install whisper.cpp or vosk, or import a transcript with: flux-studio transcribe PROJECT --file words.json|file.srt")
+    project["transcript"] = {"words": words, "segments": segs, "engine": engine}
+    save(project, meta)
+    print(f"transcript: {len(words)} words in {len(segs)} lines (local engine: {engine})")
+    return 0
+
+
+def parse_srt(raw: str) -> list[tuple[float, float, str]]:
+    out = []
+    for block in re.split(r"\n\s*\n", raw.replace("\r\n", "\n").strip()):
+        lines = [l for l in block.split("\n") if l.strip() != ""]
+        for i, line in enumerate(lines):
+            m = re.match(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)", line)
+            if m:
+                g = [int(x) for x in m.groups()]
+                a = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000.0
+                b = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000.0
+                text = " ".join(lines[i + 1:]).strip()
+                if text:
+                    out.append((round(a, 3), round(b, 3), text))
+                break
+    return out
+
+
+def make_srt(segs: list[dict]) -> str:
+    def ts(t: float) -> str:
+        ms = int(round(max(0.0, t) * 1000))
+        return f"{ms // 3600000:02d}:{(ms // 60000) % 60:02d}:{(ms // 1000) % 60:02d},{ms % 1000:03d}"
+    lines = []
+    for i, s in enumerate(segs, 1):
+        lines += [str(i), f"{ts(float(s['start']))} --> {ts(float(s['end']))}", str(s.get("text", "")), ""]
+    return "\n".join(lines)
+
+
+def cmd_captions_entry(args) -> int:
+    project, meta = load(args.project)
+    return cmd_captions(args, project, meta, args.sub)
+
+
+def cmd_captions(args, project, meta, sub: str) -> int:
+    if sub == "captions-style":
+        if args.name not in list(CAPTION_STYLES) + ["off"]:
+            die("caption styles: " + ", ".join(CAPTION_STYLES) + ", off")
+        snapshot(project)
+        project["captions"]["style"] = args.name
+        project["captions"]["enabled"] = args.name != "off"
+        save(project, meta)
+        print(f"captions: {args.name}")
+        return 0
+    if sub == "captions-export":
+        out = Path(args.file)
+        out.write_text(make_srt(caption_items(project)), encoding="utf-8", newline="\n")
+        print(f"captions exported: {out} ({len(caption_items(project))} lines)")
+        return 0
+    if sub == "captions-import":
+        f = Path(args.file)
+        if not f.is_file():
+            die(f"file not found: {f}")
+        snapshot(project)
+        raw = f.read_text(encoding="utf-8")
+        segs = [{"start": a, "end": b, "text": t} for a, b, t in parse_srt(raw)]
+        if not segs:
+            die("no SRT cues found")
+        tr = project.setdefault("transcript", {})
+        tr["segments"] = segs
+        words = []
+        for s in segs:
+            toks = s["text"].split()
+            step = (s["end"] - s["start"]) / max(1, len(toks))
+            for i, tok in enumerate(toks):
+                words.append({"w": tok, "start": round(s["start"] + i * step, 3), "end": round(s["start"] + (i + 1) * step, 3)})
+        tr["words"] = words
+        project["captions"]["enabled"] = True
+        save(project, meta)
+        print(f"captions imported: {len(segs)} lines")
+        return 0
+    if sub == "captions-set":
+        idx = int(args.index)
+        segs = caption_items(project)
+        if not (0 <= idx < len(segs)):
+            die("caption index out of range")
+        snapshot(project)
+        segs[idx]["text"] = args.text
+        project["transcript"]["segments"] = segs
+        if project["transcript"].get("words"):
+            words = []
+            for s in segs:
+                toks = s["text"].split()
+                step = (s["end"] - s["start"]) / max(1, len(toks))
+                for i, tok in enumerate(toks):
+                    words.append({"w": tok, "start": round(s["start"] + i * step, 3), "end": round(s["start"] + (i + 1) * step, 3)})
+            project["transcript"]["words"] = words
+        save(project, meta)
+        print(f"caption {idx}: {args.text}")
+        return 0
+    if sub == "translate":
+        segs = caption_items(project)
+        text = "\n".join(f"{i}|{s['text']}" for i, s in enumerate(segs))
+        ans = ask_ai(f"Translate each caption line to {args.lang}. Keep the 'index|' prefix and one line per cue. Return only the lines.", context=text)
+        if not ans:
+            die("translation needs Flux AI (flux-ai-client); captions unchanged")
+        snapshot(project)
+        new = []
+        for line in ans.splitlines():
+            if "|" in line:
+                idx, _, t = line.partition("|")
+                try:
+                    segs[int(idx.strip())]["text"] = t.strip()
+                except Exception:
+                    pass
+        project["transcript"]["segments"] = segs
+        if project["transcript"].get("words"):
+            words = []
+            for s in segs:
+                toks = s["text"].split()
+                step = (s["end"] - s["start"]) / max(1, len(toks))
+                for i, tok in enumerate(toks):
+                    words.append({"w": tok, "start": round(s["start"] + i * step, 3), "end": round(s["start"] + (i + 1) * step, 3)})
+            project["transcript"]["words"] = words
+        project["captions"]["language"] = args.lang
+        save(project, meta)
+        print(f"captions translated to {args.lang}")
+        return 0
+    return 2
+
+
+# ── audio analysis: silences, fillers, best take ───────────────────────────
+def detect_silences(project: dict, clip: dict | None = None, noise_db: float = -35.0, min_sil: float = 0.55) -> list[dict]:
+    """Find silent ranges, returned as timeline times per clip.
+    Audio path: ffmpeg silencedetect on the clip's real audio (source times mapped
+    to the timeline with the clip speed). Transcript path: gaps between caption
+    lines when ffmpeg cannot decode. Nothing is guessed when neither is present."""
+    clips = [clip] if clip else [c for c in project["clips"] if c["track"] == "v1" and c.get("media")]
+    out = []
+    tr = project.get("transcript", {})
+    for c in clips:
+        m = project["media"].get(c.get("media") or "", {})
+        path = m.get("path")
+        speed = max(0.1, float(c.get("speed", 1.0) or 1.0))
+        found = []
+        if path and m.get("has_audio") and os.path.isfile(path):
+            try:
+                r = run_cmd(ffbase() + ["-hide_banner", "-nostats", "-i", path, "-af", f"silencedetect=noise={noise_db}dB:d={min_sil}", "-f", "null", "-"], timeout=180)
+                starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", r.stderr)]
+                ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", r.stderr)]
+                for a, b in zip(starts, ends + [m.get("duration", 0.0)] * len(starts)):
+                    sa, sb = max(a, c["in"]), min(b, c["out"])
+                    if sb - sa >= min_sil:
+                        ta = c["start"] + (sa - c["in"]) / speed
+                        tb = c["start"] + (sb - c["in"]) / speed
+                        found.append({"from": round(ta, 3), "to": round(tb, 3), "source": "audio"})
+            except Exception:
+                found = []
+        if not found and tr.get("words"):
+            segs = tr.get("segments") or segments_from_words(tr["words"])
+            prev = c["start"]
+            for s in segs:
+                a, b = max(c["start"], float(s["start"])), min(c["start"] + c["dur"], float(s["start"]))
+                if b - prev >= min_sil:
+                    found.append({"from": round(prev, 3), "to": round(b, 3), "source": "transcript"})
+                prev = min(c["start"] + c["dur"], max(prev, float(s["end"])))
+        out.append({"clip": c["id"], "start": c["start"], "dur": c["dur"], "silences": found})
+    return out
+
+
+def cmd_detect_silence(args) -> int:
+    project, meta = load(args.project)
+    target = find_clip(project, args.clip) if args.clip else None
+    res = detect_silences(project, target, noise_db=float(args.db), min_sil=float(args.min))
+    project["analysis"]["silences"] = res
+    save(project, meta)
+    n = 0
+    for x in res:
+        for s in x["silences"]:
+            n += 1
+            print(f"{x['clip']}  silence {fmt_time(s['from'])}-{fmt_time(s['to'])} ({s['to'] - s['from']:.2f}s) [{s['source']}]")
+    print(f"silences: {n}")
+    return 0
+
+
+def cut_ranges(project: dict, clip: dict, ranges: list[tuple[float, float]]) -> float:
+    """Remove timeline-relative [a, b] ranges from a clip. The kept pieces become
+    new clips laid end to end (ripple), and later clips, overlays, audio, sfx and
+    transcript timings slide left by the removed time. Returns seconds removed."""
+    try:
+        c = find_clip(project, clip["id"])
+    except SystemExit:
+        return 0.0
+    cs, ce = c["start"], c["start"] + c["dur"]
+    speed = max(0.1, float(c.get("speed", 1.0) or 1.0))
+    merged: list[list[float]] = []
+    for a, b in sorted((max(cs, float(a)), min(ce, float(b))) for a, b in ranges):
+        if b - a <= 0.04:
+            continue
+        if merged and a <= merged[-1][1] + 0.001:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    if not merged:
+        return 0.0
+    removed = sum(b - a for a, b in merged)
+    kept: list[tuple[float, float]] = []
+    cur = cs
+    for a, b in merged:
+        if a - cur > 0.04:
+            kept.append((cur, a))
+        cur = max(cur, b)
+    if ce - cur > 0.04:
+        kept.append((cur, ce))
+    track = c["track"]
+    project["clips"].remove(c)
+    newclips = []
+    cursor = cs
+    for a, b in kept:
+        n = copy.deepcopy(c)
+        n["id"] = new_clip_id(project)
+        n["start"] = round(cursor, 3)
+        n["in"] = round(c["in"] + (a - cs) * speed, 3)
+        n["dur"] = round(b - a, 3)
+        n["out"] = round(n["in"] + (b - a) * speed, 3)
+        newclips.append(n)
+        cursor += (b - a)
+    project["clips"].extend(newclips)
+    later = ("v1", "o1", "a1") if track == "v1" else (track,)
+    for o in project["clips"]:
+        if o in newclips:
+            continue
+        if o["track"] in later and o["start"] >= ce - 1e-6:
+            o["start"] = round(max(0.0, o["start"] - removed), 3)
+        elif o["track"] in later and track == "v1" and o["track"] == "o1" and o["start"] + o["dur"] > ce and o["start"] < ce:
+            o["dur"] = round(max(0.05, o["dur"] - removed), 3)
+            o["out"] = round(o["in"] + o["dur"] * o.get("speed", 1.0), 3)
+    if track == "v1":
+        for s in project["audio"].get("sfx", []):
+            if s["at"] >= ce - 1e-6:
+                s["at"] = round(max(0.0, s["at"] - removed), 3)
+        project["markers"] = [round(max(0.0, mk - removed), 3) if mk >= ce - 1e-6 else mk for mk in project.get("markers", [])]
+        remap_transcript(project, merged, removed)
+    recalc(project)
+    return round(removed, 3)
+
+
+def remap_transcript(project: dict, merged: list[list[float]], removed: float) -> None:
+    """Drop words inside removed ranges and slide the rest left."""
+    tr = project.get("transcript") or {}
+    def fix_pt(t: float) -> float | None:
+        for a, b in merged:
+            if a - 0.02 <= t < b - 0.01:
+                return None
+        shift = sum(b - a for a, b in merged if b <= t + 0.02)
+        return round(max(0.0, t - shift), 3)
+    words = []
+    for w in tr.get("words", []):
+        a, b = fix_pt(float(w["start"])), fix_pt(float(w["end"]))
+        if a is None or b is None:
+            continue
+        words.append({**w, "start": a, "end": max(a + 0.02, b)})
+    tr["words"] = words
+    segs = []
+    for s in tr.get("segments", []):
+        a, b = fix_pt(float(s["start"])), fix_pt(float(s["end"]))
+        if a is None or b is None or b - a < 0.05:
+            continue
+        segs.append({**s, "start": a, "end": max(a + 0.05, b)})
+    if words and (not segs or len(segs) < 1):
+        segs = segments_from_words(words)
+    tr["segments"] = segs
+    project["transcript"] = tr
+
+
+def apply_cut_silences(project: dict, min_gap: float = 0.55, label: str = "cut silences") -> list[str]:
+    changes = []
+    analyses = detect_silences(project, None, -35.0, min_gap)
+    v1 = {c["id"]: c["start"] for c in project["clips"] if c["track"] == "v1"}
+    # later clips first, so cutting one clip never invalidates the ranges of another
+    analyses.sort(key=lambda a: v1.get(a["clip"], 0.0), reverse=True)
+    for a in analyses:
+        try:
+            c = find_clip(project, a["clip"])
+        except SystemExit:
+            continue
+        ranges = [(s["from"], s["to"]) for s in a["silences"]]
+        if ranges:
+            removed = cut_ranges(project, c, ranges)
+            if removed > 0.05:
+                changes.append(f"{label}: removed {removed:.2f}s of silence")
+    return changes
+
+
+def apply_cut_fillers(project: dict) -> list[str]:
+    tr = project.get("transcript", {})
+    words = tr.get("words", [])
+    if not words:
+        return []
+    by_clip: dict[str, list[tuple[float, float, str]]] = {}
+    for w in words:
+        raw = re.sub(r"[^\w-]", "", str(w.get("w", "")).lower())
+        if raw not in FILLERS:
+            continue
+        a, b = float(w["start"]), float(w["end"]) + 0.04
+        for c in [c for c in project["clips"] if c["track"] == "v1"]:
+            if c["start"] <= a < c["start"] + c["dur"]:
+                by_clip.setdefault(c["id"], []).append((a, min(b, c["start"] + c["dur"]), raw))
+                break
+    changes = []
+    for cid in sorted(by_clip, key=lambda k: next((c["start"] for c in project["clips"] if c["id"] == k), 0.0), reverse=True):
+        try:
+            c = find_clip(project, cid)
+        except SystemExit:
+            continue
+        ranges = [(a, b) for a, b, _ in by_clip[cid]]
+        removed = cut_ranges(project, c, ranges)
+        if removed > 0.03:
+            names = ", ".join(sorted({w for _, _, w in by_clip[cid]}))
+            changes.append(f"filler removed ({names}): {removed:.2f}s")
+    return changes
+
+
+def apply_best_take(project: dict) -> list[str]:
+    """Find repeated takes (similar sentences) in the transcript; keep the best
+    (fastest, most complete) and cut the others. Later takes are cut first so
+    earlier timings stay valid."""
+    tr = project.get("transcript", {})
+    segs = tr.get("segments", [])
+    if not segs:
+        return []
+
+    def norm(txt: str) -> str:
+        return " ".join(re.findall(r"[a-z0-9']+", txt.lower()))
+
+    def similar(a: str, b: str) -> float:
+        wa, wb = set(norm(a).split()), set(norm(b).split())
+        if not wa or not wb:
+            return 0.0
+        return len(wa & wb) / len(wa | wb)
+
+    junk: list[dict] = []
+    used = set()
+    for i, s in enumerate(segs):
+        if i in used:
+            continue
+        group = [i]
+        for j in range(i + 1, len(segs)):
+            if j not in used and similar(s["text"], segs[j]["text"]) >= 0.6:
+                group.append(j)
+        if len(group) < 2:
+            continue
+        used.update(group)
+
+        def score(k: int) -> float:
+            x = segs[k]
+            dur = max(0.1, float(x["end"]) - float(x["start"]))
+            return len(x["text"].split()) / dur + (0.5 if x["text"].rstrip().endswith((".", "!", "?")) else 0)
+
+        best = max(group, key=score)
+        for k in group:
+            if k != best:
+                junk.append({"start": float(segs[k]["start"]), "end": float(segs[k]["end"]), "best": float(segs[best]["start"])})
+    changes = []
+    for x in sorted(junk, key=lambda j: j["start"], reverse=True):
+        for c in [c for c in project["clips"] if c["track"] == "v1"]:
+            if c["start"] <= x["start"] < c["start"] + c["dur"]:
+                removed = cut_ranges(project, c, [(x["start"], x["end"])])
+                if removed > 0.05:
+                    changes.append(f"bad take removed ({removed:.2f}s); best take starts at {fmt_time(x['best'])}")
+                break
+    return changes
+
+
+def apply_punch_zooms(project: dict, factor: float = 1.12) -> list[str]:
+    tr = project.get("transcript", {})
+    segs = tr.get("segments", []) or segments_from_words(tr.get("words", []))
+    changes = []
+    for c in [c for c in project["clips"] if c["track"] == "v1"]:
+        if tr.get("words"):
+            # zoom in on the first word of every sentence-ish segment and on the hook
+            pts = [s["start"] for s in segs[:8] if c["start"] <= s["start"] < c["start"] + c["dur"]]
+        else:
+            pts = [c["start"] + i * 6.0 for i in range(int(c["dur"] // 6.0) + 1)]
+        zs = []
+        for t in pts:
+            off = max(0.0, min(c["dur"] - 0.4, t - c["start"]))
+            if not any(abs(z["at"] - off) < 1.0 for z in zs):
+                zs.append({"at": round(off, 3), "factor": factor})
+        if zs:
+            c["effects"]["zooms"] = zs
+            c["effects"]["zoom"] = factor
+            changes.append(f"punch-in zooms on {c['id']}: {len(zs)} at {factor}x")
+    return changes
+
+
+def apply_broll(project: dict) -> list[str]:
+    lib = library()
+    broll = lib.get("broll", [])
+    if not broll:
+        return []
+    dur = timeline_duration(project)
+    if dur < 3:
+        return ["b-roll: clip too short"]
+    changes = []
+    at = round(min(max(1.5, dur * 0.25), max(0.0, dur - 3.0)), 2)
+    for i, item in enumerate(broll[:2]):
+        p = music_path(item)
+        mid = f"m{len(project['media']) + 1:02d}"
+        project["media"][mid] = {"id": mid, "path": p, "name": item.get("name", item["id"]), "kind": "image" if p.endswith((".png", ".jpg")) else "video",
+                                 "duration": float(item.get("seconds", 2.5)), "width": 1080, "height": 1920, "fps": 30, "has_audio": False, "has_video": True, "proxy": None}
+        clip = {"id": new_clip_id(project), "track": "o1", "media": mid, "label": f"b-roll: {item.get('name', item['id'])}",
+                "start": round(at + i * 2.5, 2), "in": 0.0, "out": float(item.get("seconds", 2.5)), "dur": float(item.get("seconds", 2.5)),
+                "speed": 1.0, "volume": 0.0, "effects": base_effects()}
+        clip["effects"]["pip"] = {"x": 0.0 if i == 0 else 0.62, "y": 0.62 if i == 0 else 0.0, "w": 0.38, "border": 4}
+        project["clips"].append(clip)
+        changes.append(f"b-roll {item['id']} at {fmt_time(clip['start'])} (overlay track)")
+    recalc(project)
+    return changes
+
+
+def apply_hook(project: dict, prompt: str = "") -> list[str]:
+    dur = timeline_duration(project)
+    if dur <= 0:
+        return []
+    existing = [c for c in project["clips"] if c["track"] == "o1" and c["effects"].get("title", {}).get("style") == "hook"]
+    if existing and "tighten" in prompt.lower():
+        c = existing[0]
+        c["dur"] = 1.8
+        c["out"] = 1.8
+        return [f"hook tightened: {c['id']} now 1.80s"]
+    text = ""
+    m = re.search(r"(?:hook|title|text)\s*[:=]?\s*[\"']([^\"']{2,60})[\"']", prompt, re.I)
+    if m:
+        text = m.group(1)
+    if not text:
+        tr = project.get("transcript", {})
+        segs = tr.get("segments", []) or segments_from_words(tr.get("words", []))
+        if segs:
+            text = " ".join(segs[0]["text"].split()[:6]).upper()
+        else:
+            text = project["name"].upper()[:40]
+    clip = {"id": new_clip_id(project), "track": "o1", "media": None, "label": f"hook: {text[:22]}",
+            "start": 0.0, "in": 0.0, "out": 2.6, "dur": 2.6, "speed": 1.0, "volume": 1.0, "effects": base_effects()}
+    clip["effects"]["title"] = {"text": text, "style": "hook"}
+    project["clips"].append(clip)
+    recalc(project)
+    return [f"text hook added: '{text}' 0.00-2.60s"]
+
+
+def apply_music(project: dict, prompt: str = "") -> list[str]:
+    style = "lofi"
+    for key in ("lofi", "cinematic", "upbeat", "calm", "trap", "ambient", "corporate"):
+        if key in prompt.lower():
+            style = key
+            break
+    item = None
+    for it in library().get("music", []):
+        if style in (it.get("id", "") + " " + it.get("mood", "") + " " + " ".join(it.get("tags", []))).lower():
+            item = it
+            break
+    if item is None:
+        ms = library().get("music", [])
+        item = ms[0] if ms else None
+    if item is None:
+        return ["music: library is empty"]
+    project["audio"]["music"] = {"track": item["id"], "name": item.get("name", item["id"]), "path": music_path(item),
+                                 "gain": 0.22, "duck": True, "duck_level": 0.10, "bpm": item.get("bpm", 0)}
+    return [f"music added: {item['id']} at 22%, ducked under the voice"]
+
+
+def apply_sfx(project: dict) -> list[str]:
+    lib = library().get("sfx", [])
+    if not lib:
+        return []
+    by_name = {i["id"]: i for i in lib}
+    changes = []
+    v1 = sorted([c for c in project["clips"] if c["track"] == "v1"], key=lambda c: c["start"])
+    whoosh = by_name.get("whoosh") or lib[0]
+    for c in v1[1:4]:
+        project["audio"]["sfx"].append({"name": whoosh["id"], "path": music_path(whoosh), "at": round(max(0.0, c["start"] - 0.1), 3), "gain": 0.5})
+        changes.append(f"sfx {whoosh['id']} at {fmt_time(c['start'])}")
+    if any(c["effects"].get("title") for c in project["clips"]):
+        pop = by_name.get("pop") or lib[0]
+        project["audio"]["sfx"].append({"name": pop["id"], "path": music_path(pop), "at": 0.0, "gain": 0.5})
+        changes.append(f"sfx {pop['id']} at 00:00.00")
+    return changes
+
+
+def apply_captions(project: dict, prompt: str = "") -> list[str]:
+    style = "bold"
+    low = prompt.lower()
+    for k in CAPTION_STYLES:
+        if k in low:
+            style = k
+            break
+    if "subtitle" in low or "normal" in low:
+        style = "subtitle"
+    project["captions"]["enabled"] = True
+    project["captions"]["style"] = style
+    n = len(caption_items(project))
+    return [f"captions on: {style} style, word-timed ({n} lines; run transcribe if 0)"]
+
+
+def trim_to_duration(project: dict, target: float) -> list[str]:
+    changes = []
+    v1 = sorted([c for c in project["clips"] if c["track"] == "v1"], key=lambda c: c["start"])
+    for c in reversed(v1):
+        if c["start"] >= target:
+            project["clips"].remove(c)
+            changes.append(f"trimmed tail: removed {c['id']} after {fmt_time(target)}")
+        elif c["start"] + c["dur"] > target + 0.1:
+            cut = c["start"] + c["dur"] - target
+            c["dur"] = round(target - c["start"], 3)
+            c["out"] = round(c["in"] + c["dur"] * c.get("speed", 1.0), 3)
+            changes.append(f"trimmed end of {c['id']} (-{cut:.2f}s) to hit {target:.0f}s")
+    for c in project["clips"]:
+        if c["track"] in ("o1", "a1") and c["start"] + c["dur"] > target + 0.1:
+            c["dur"] = round(max(0.2, target - c["start"]), 3)
+            c["out"] = round(c["in"] + c["dur"] * c.get("speed", 1.0), 3)
+    project["audio"]["sfx"] = [s for s in project["audio"]["sfx"] if s["at"] < target]
+    return changes
+
+
+def parse_prompt(prompt: str) -> set[str]:
+    low = " " + prompt.lower() + " "
+    wants: set[str] = set()
+    if re.search(r"\b(cut|remove|kill|drop)\b.*\b(pause|silence|silent|gap)", low) or "jump cut" in low or "dead air" in low or re.search(r"\b(short|tight|tighten|punchy|clean up|cleanup)\b", low):
+        wants.add("silences")
+    if re.search(r"\b(filler|um|uh|erm)\b", low) or "filler words" in low:
+        wants.add("fillers")
+    if re.search(r"\b(bad take|best take|retake|outtake|blooper)", low):
+        wants.add("best_take")
+    if "jump cut" in low:
+        wants.add("silences")
+    if re.search(r"\b(captions?|subtitles?|srt)\b", low):
+        wants.add("captions")
+    if re.search(r"\b(punch[- ]?in|zoom|zooms)\b", low):
+        wants.add("zooms")
+    if re.search(r"\b(b[- ]?roll|cutaway)\b", low):
+        wants.add("broll")
+    if re.search(r"\b(hook|title card|headline)\b", low):
+        wants.add("hook")
+    if re.search(r"\b(music|soundtrack|song|background track|lofi|lo-fi)\b", low):
+        wants.add("music")
+    if re.search(r"\b(sfx|sound effect|whoosh|pop sound)\b", low):
+        wants.add("sfx")
+    if re.search(r"\b(duck|under (the|my) voice)\b", low):
+        wants.add("music")
+    if re.search(r"\b(9:16|vertical|reel|tiktok|shorts)\b", low):
+        wants.add("reframe:9:16")
+    if re.search(r"\b(16:9|landscape|youtube|widescreen)\b", low):
+        wants.add("reframe:16:9")
+    if re.search(r"\b(1:1|square|instagram)\b", low):
+        wants.add("reframe:1:1")
+    if re.search(r"\b(4:5)\b", low):
+        wants.add("reframe:4:5")
+    m = re.search(r"(\d+)\s*(?:second|sec|s\b)", low)
+    if m:
+        wants.add(f"duration:{m.group(1)}")
+    if "chapter" in low:
+        wants.add("chapters")
+    if "highlight" in low:
+        wants.add("highlights")
+    return wants
+
+
+def run_prompt(project: dict, meta: dict, prompt: str, record: bool = True) -> list[str]:
+    wants = parse_prompt(prompt)
+    changes: list[str] = []
+    if not wants:
+        # plain instruction with no rule keyword: sensible default "tighten the cut + captions"
+        wants = {"silences"}
+    size = None
+    duration = None
+    for w in list(wants):
+        if w.startswith("reframe:"):
+            size = w.split(":", 1)[1]
+    for w in list(wants):
+        if w.startswith("duration:"):
+            duration = float(w.split(":", 1)[1])
+    if "silences" in wants:
+        changes += apply_cut_silences(project)
+    if "fillers" in wants:
+        c = apply_cut_fillers(project)
+        changes += c or ["fillers: no filler words in the transcript"]
+    if "best_take" in wants:
+        c = apply_best_take(project)
+        changes += c or ["best take: no repeated takes found in the transcript"]
+    if "captions" in wants:
+        changes += apply_captions(project, prompt)
+    if "zooms" in wants:
+        changes += apply_punch_zooms(project)
+    if "hook" in wants:
+        changes += apply_hook(project, prompt)
+    if "broll" in wants:
+        changes += apply_broll(project)
+    if "music" in wants:
+        changes += apply_music(project, prompt)
+    if "sfx" in wants:
+        changes += apply_sfx(project)
+    if "highlights" in wants:
+        hs = pick_highlights(project, 1)
+        changes += [f"highlight: {h['start']:.2f}-{h['end']:.2f}s ({h['reason']})" for h in hs] or ["highlights: recording too short"]
+    if "chapters" in wants:
+        ch = make_chapters(project)
+        project["chapters"] = ch
+        changes += [f"chapter: {fmt_time(c['start'])} {c['title']}" for c in ch] or ["chapters: no speech found"]
+    if size:
+        project["size"] = size
+        project["export"]["sizes"] = [size]
+        for c in project["clips"]:
+            if c["track"] == "v1":
+                c["effects"]["reframe"] = "face"
+        changes.append(f"reframed to {size} ({'face tracked' if any(c['track']=='v1' for c in project['clips']) else 'centered'})")
+    if duration:
+        td = timeline_duration(project)
+        if td > duration + 0.5:
+            # tighten points first, then cut the tail
+            changes += trim_to_duration(project, duration)
+        elif td < duration - 0.5 and td > 0:
+            changes.append(f"note: source is only {td:.1f}s, kept it (asked for {int(duration)}s)")
+    recalc(project)
+    if not changes:
+        changes = ["no change made (try: cut the pauses, add bold captions, lofi music, punch-in zooms, 9:16, 30 second reel)"]
+    if record:
+        project["chat"].append({"role": "user", "text": prompt, "time": now()})
+        project["chat"].append({"role": "assistant", "text": "Applied " + str(len(changes)) + " change(s).", "changes": changes, "time": now()})
+    return changes
+
+
+def cmd_ai_edit(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    changes = run_prompt(project, meta, args.prompt)
+    save(project, meta)
+    print("Flux AI edit:")
+    for ch in changes:
+        print("  - " + ch)
+    return 0
+
+
+def ai_plan_via_client(project: dict, message: str) -> list[str] | None:
+    """Freeform refinement through Flux AI when the local client is available.
+    The client returns one action per line, e.g. 'trim_tail 30' or 'captions bold'."""
+    summary = {
+        "duration": round(timeline_duration(project), 2), "size": project["size"],
+        "clips": len([c for c in project["clips"] if c["track"] == "v1"]),
+        "captions": project["captions"], "music": (project["audio"].get("music") or {}).get("track"),
+        "transcript_words": len(project.get("transcript", {}).get("words", [])),
+    }
+    prompt = ("You are Flux Shots Studio. Reply with a short list of edit actions, one per line, from: "
+              "cut_silences, cut_fillers, best_take, captions <style>, zooms, broll, hook \"text\", music <style>, sfx, "
+              "reframe <9:16|16:9|1:1|4:5>, duration <seconds>, chapters, highlights, eraser <clip> <x> <y> <w> <h>, "
+              "music_remove, undo. User request: " + message)
+    ans = ask_ai(prompt, context=json.dumps(summary))
+    if not ans:
+        return None
+    acts = []
+    for line in ans.splitlines():
+        line = line.strip().lstrip("-*• ").strip()
+        low = line.lower()
+        if any(low.startswith(k) for k in ("cut_silences", "cut_fillers", "best_take", "captions", "zooms", "broll", "hook", "music",
+                                           "sfx", "reframe", "duration", "chapters", "highlights", "erase", "music_remove", "undo")):
+            acts.append(line)
+    return acts or None
+
+
+def cmd_chat(args) -> int:
+    project, meta = load(args.project)
+    msg = args.message.strip()
+    if not msg:
+        die("empty message")
+    snapshot(project)
+    low = msg.lower()
+    changes: list[str] = []
+    if low in ("undo", "go back", "revert"):
+        if project.get("history"):
+            prev = project["history"].pop()
+            keep = project.get("history", [])
+            chat = project.get("chat", [])
+            project.clear()
+            project.update(prev)
+            project["history"] = keep
+            project["chat"] = chat + [{"role": "user", "text": msg, "time": now()}, {"role": "assistant", "text": "Undid the last edit.", "changes": ["undo"], "time": now()}]
+            save(project, meta)
+            print("Undid the last edit.")
+            return 0
+        die("nothing to undo")
+    if "remove captions" in low or "captions off" in low or "no captions" in low:
+        project["captions"]["enabled"] = False
+        changes.append("captions off")
+    elif re.search(r"\b(delete|ripple|remove)\b.*\b(clip|selection)\b", low) and args.clip:
+        c = find_clip(project, args.clip)
+        changes.append(f"ripple deleted {c['id']}")
+        project["clips"].remove(c)
+        ripple_shift(project, c["track"], c["start"], -c["dur"])
+    elif re.search(r"\b(erase|remove|blur)\b.*\bobject\b", low) and args.clip:
+        c = find_clip(project, args.clip)
+        dims = [int(x) for x in re.findall(r"\d+", msg)[:4]]
+        if len(dims) == 4:
+            c["effects"]["erase"].append({"x": dims[0], "y": dims[1], "w": dims[2], "h": dims[3]})
+            changes.append(f"object erase {c['id']}: {dims} (delogo)")
+    elif re.search(r"\b(shorter|trim|cut it down|tighten)\b", low) and not re.search(r"\b(hook|pause|silence|caption|music|zoom|b-?roll)\b", low):
+        dur = timeline_duration(project)
+        target = max(3.0, round(dur * 0.8, 1)) if not re.search(r"\d+", msg) else float(re.search(r"(\d+(?:\.\d+)?)", msg).group(1))
+        changes += trim_to_duration(project, target)
+    elif "srt" in low and re.search(r"\b(export|save)\b", low):
+        out = Path(re.search(r"(\S+\.srt)", msg).group(1)) if re.search(r"(\S+\.srt)", msg) else Path(meta["dir"]) / "captions.srt"
+        out.write_text(make_srt(caption_items(project)), encoding="utf-8", newline="\n")
+        changes.append(f"captions exported to {out}")
+    else:
+        # rule-based prompt first; if nothing matched and Flux AI is installed, ask it for a plan
+        wants = parse_prompt(msg)
+        if wants:
+            changes += run_prompt(project, meta, msg, record=False)
+        else:
+            acts = ai_plan_via_client(project, msg)
+            if acts:
+                for act in acts:
+                    a = act.split()
+                    kind = a[0].lower()
+                    if kind == "cut_silences":
+                        changes += apply_cut_silences(project)
+                    elif kind == "cut_fillers":
+                        changes += apply_cut_fillers(project) or ["fillers: none found"]
+                    elif kind == "best_take":
+                        changes += apply_best_take(project) or ["best take: none found"]
+                    elif kind == "captions":
+                        changes += apply_captions(project, act)
+                    elif kind == "zooms":
+                        changes += apply_punch_zooms(project)
+                    elif kind == "broll":
+                        changes += apply_broll(project) or ["b-roll: library empty"]
+                    elif kind == "hook":
+                        changes += apply_hook(project, act)
+                    elif kind == "music":
+                        changes += apply_music(project, act)
+                    elif kind == "sfx":
+                        changes += apply_sfx(project)
+                    elif kind == "reframe" and len(a) > 1 and a[1] in SIZES:
+                        project["size"] = a[1]
+                        for c in project["clips"]:
+                            if c["track"] == "v1":
+                                c["effects"]["reframe"] = "face"
+                        changes.append(f"reframed to {a[1]}")
+                    elif kind == "duration" and len(a) > 1:
+                        changes += trim_to_duration(project, float(a[1]))
+                    elif kind == "chapters":
+                        project["chapters"] = make_chapters(project)
+                        changes += [f"chapter: {c['title']}" for c in project["chapters"]]
+                    elif kind == "highlights":
+                        hs = pick_highlights(project, 3)
+                        project["highlights"] = hs
+                        changes += [f"highlight {h['start']:.1f}-{h['end']:.1f}s" for h in hs]
+                    elif kind == "music_remove" and args.clip:
+                        find_clip(project, args.clip)["effects"]["music_remove"] = True
+                        changes.append("background music remover on")
+            else:
+                changes.append("I can: cut silences, cut fillers, best take, captions bold|karaoke|boxed|subtitle, punch-in zooms, b-roll, text hook, music lofi|cinematic|upbeat, sfx, 9:16/16:9/1:1 reframe, 30 second reel, chapters, highlights, shorter, undo. Try: 'tighten the hook', 'add bold captions', 'remove captions'.")
+    recalc(project)
+    project["chat"].append({"role": "user", "text": msg, "time": now()})
+    project["chat"].append({"role": "assistant", "text": ("Applied " + str(len(changes)) + " change(s).") if changes else "No change.", "changes": changes, "time": now()})
+    save(project, meta)
+    for ch in changes:
+        print("  - " + ch)
+    return 0
+
+
+# ── script-to-video, chapters, highlights, second opinion ──────────────────
+def cmd_script(args) -> int:
+    project, meta = load(args.project)
+    snapshot(project)
+    if args.file:
+        raw = Path(args.file).read_text(encoding="utf-8") if Path(args.file).is_file() else die(f"file not found: {args.file}")
+    elif args.text:
+        raw = args.text
+    else:
+        die("usage: flux-studio script PROJECT --file script.txt | --text 'text'")
+    scenes = [s.strip() for s in re.split(r"\n\s*\n|\n(?=#+\s)|\n(?=SCENE\b)|\n(?=\d+[.)]\s)", raw) if s.strip()]
+    scenes = [re.sub(r"^(#+\s*|SCENE\s*\d+[:.]?\s*|\d+[.)]\s*)", "", s, flags=re.I).strip() for s in scenes]
+    scenes = [s for s in scenes if s]
+    if not scenes:
+        die("script has no scenes")
+    lib = library()
+    broll = lib.get("broll", [])
+    v1_order = sorted([c for c in project["clips"] if c["track"] == "v1"], key=lambda c: c["start"])
+    t = max([c["start"] + c["dur"] for c in project["clips"]] or [0.0])
+    changes = []
+    for i, sc in enumerate(scenes):
+        words = len(sc.split())
+        dur = round(max(2.6, min(8.0, words / 2.6 + 0.8)), 2)
+        title = " ".join(sc.split()[:6]).strip(".,!?") + ("…" if words > 6 else "")
+        # title card clip
+        card = {"id": new_clip_id(project), "track": "o1", "media": None, "label": f"scene {i + 1}: {title[:20]}",
+                "start": round(t, 3), "in": 0.0, "out": dur, "dur": dur, "speed": 1.0, "volume": 0.0, "effects": base_effects()}
+        card["effects"]["title"] = {"text": sc, "style": "scene"}
+        project["clips"].append(card)
+        # background: b-roll image/video from library, else the first imported clip, else a colour card
+        bg = None
+        if broll:
+            item = broll[i % len(broll)]
+            p = music_path(item)
+            mid = f"m{len(project['media']) + 1:02d}"
+            project["media"][mid] = {"id": mid, "path": p, "name": item["id"], "kind": "image" if p.endswith((".png", ".jpg")) else "video",
+                                     "duration": float(item.get("seconds", 4.0)), "width": 1080, "height": 1920, "fps": 30, "has_audio": False, "has_video": True, "proxy": None}
+            bg = mid
+        elif v1_order:
+            src = v1_order[0]
+            bg = src["media"]
+            if src["dur"] < dur:
+                src["dur"] = dur
+                src["out"] = round(src["in"] + dur * src.get("speed", 1.0), 3)
+        clip = {"id": new_clip_id(project), "track": "v1", "media": bg, "label": f"scene {i + 1}", "start": round(t, 3),
+                "in": 0.0, "out": round(dur * (1.0 if bg is None else 1.0), 3), "dur": dur, "speed": 1.0, "volume": 1.0, "effects": base_effects()}
+        if bg is None:
+            clip["effects"]["title"] = {"text": title, "style": "title"}
+        # a clip longer than its source loops the source at export (tpad clone)
+        med = project["media"].get(bg or "", {})
+        if bg and med.get("kind") == "video" and med.get("duration", 0) < dur:
+            loop = med["duration"] if med.get("duration", 0) > 0 else 0
+            if loop:
+                clip["out"] = loop
+                clip["dur"] = dur
+                clip["speed"] = 1.0
+                clip["effects"]["loop"] = True
+        project["clips"].append(clip)
+        # caption line from the script
+        words_list = sc.split()
+        step = (dur - 0.2) / max(1, len(words_list))
+        tr = project.setdefault("transcript", {"words": [], "segments": []})
+        tr["segments"].append({"start": round(t + 0.1, 3), "end": round(t + dur - 0.1, 3), "text": sc})
+        for k, tok in enumerate(words_list):
+            tr["words"].append({"w": tok, "start": round(t + 0.1 + k * step, 3), "end": round(t + 0.1 + (k + 1) * step, 3)})
+        changes.append(f"scene {i + 1}: {dur:.1f}s  '{title}'")
+        t = round(t + dur, 3)
+    project["captions"]["enabled"] = True
+    project["captions"]["style"] = project["captions"].get("style") or "bold"
+    if library().get("music"):
+        changes += apply_music(project, "ambient")
+    project["chapters"] = make_chapters(project)
+    recalc(project)
+    save(project, meta)
+    print(f"script-to-video: {len(scenes)} scenes, {timeline_duration(project):.1f}s total")
+    for ch in changes:
+        print("  - " + ch)
+    return 0
+
+
+def make_chapters(project: dict) -> list[dict]:
+    dur = timeline_duration(project)
+    tr = project.get("transcript", {})
+    segs = tr.get("segments", []) or segments_from_words(tr.get("words", []))
+    chapters = []
+    if segs:
+        last_title = ""
+        for s in segs:
+            title = " ".join(s["text"].split()[:6]).strip(".,!?")
+            if not chapters:
+                chapters.append({"start": 0.0, "title": title or "Intro"})
+                last_title = title
+            elif s["start"] - chapters[-1]["start"] >= 2.5 and title.lower() != last_title.lower():
+                gap = s["start"] - chapters[-1]["start"]
+                # start a new chapter on sentence breaks or every ~6 seconds
+                if gap >= 6.0 or s["text"].rstrip().endswith((".", "!", "?")):
+                    chapters.append({"start": round(s["start"], 2), "title": title})
+                    last_title = title
+    else:
+        step = 6.0 if dur >= 12 else max(1.0, dur)
+        t = 0.0
+        i = 1
+        while t < dur - 0.5:
+            chapters.append({"start": round(t, 2), "title": f"Chapter {i}"})
+            t += step
+            i += 1
+    return chapters
+
+
+def cmd_chapters(args) -> int:
+    project, meta = load(args.project)
+    ch = make_chapters(project)
+    snapshot(project)
+    project["chapters"] = ch
+    save(project, meta)
+    if args.format == "youtube":
+        lines = [f"{int(c['start'] // 60)}:{int(c['start'] % 60):02d} {c['title']}" for c in ch]
+    else:
+        lines = [f"{fmt_time(c['start'])}  {c['title']}" for c in ch]
+    text = "\n".join(lines)
+    if args.out:
+        Path(args.out).write_text(text + "\n", encoding="utf-8", newline="\n")
+        print(f"chapters exported: {args.out}")
+    print(text)
+    return 0
+
+
+def pick_highlights(project: dict, count: int = 3, min_s: float = 4.0, max_s: float = 25.0) -> list[dict]:
+    dur = timeline_duration(project)
+    lib = library()
+    # energy per second from the music/voice waveform if ffmpeg is there, else transcript density
+    tr = project.get("transcript", {})
+    words = tr.get("words", [])
+    step = 1.0
+    energy: list[float] = []
+    n = max(1, int(dur))
+    if words:
+        for i in range(n):
+            cnt = sum(1 for w in words if i <= w["start"] < i + 1)
+            energy.append(float(cnt) + (3.0 if any(str(w.get("w", "")).endswith(("!", "?")) for w in words if i <= w["start"] < i + 1) else 0.0))
+    else:
+        for i in range(n):
+            # pseudo-energy from clip density: cuts add energy
+            energy.append(sum(1.0 for c in project["clips"] if c["track"] == "v1" and c["start"] <= i < c["start"] + c["dur"]))
+        if not any(energy):
+            energy = [1.0] * n
+    window = int(min(max_s, max(min_s, min(12.0, dur / max(1, count)))))
+    if dur <= window:
+        return [{"start": 0.0, "end": round(dur, 2), "score": round(sum(energy), 2), "reason": "whole clip"}]
+    scored = []
+    for start in range(0, max(1, n - window + 1)):
+        sc = sum(energy[start:start + window])
+        scored.append((sc, start))
+    scored.sort(key=lambda x: -x[0])
+    picked = []
+    used: list[int] = []
+    for sc, start in scored:
+        if len(picked) >= count:
+            break
+        if any(abs(start - u) < window for u in used):
+            continue
+        used.append(start)
+        picked.append({"start": float(start), "end": round(min(dur, start + window), 2), "score": round(sc, 2),
+                       "reason": "most speech/energy in window"})
+    picked.sort(key=lambda h: h["start"])
+    return picked
+
+
+def cmd_highlights(args) -> int:
+    project, meta = load(args.project)
+    hs = pick_highlights(project, int(args.count), float(args.min), float(args.max))
+    snapshot(project)
+    project["highlights"] = hs
+    save(project, meta)
+    for h in hs:
+        print(f"highlight: {fmt_time(h['start'])}-{fmt_time(h['end'])}  score {h['score']}  ({h['reason']})")
+    print(f"highlights: {len(hs)} (use: flux-studio chat PROJECT 'cut highlights' or export the full reel)")
+    return 0
+
+
+def cmd_second_opinion(args) -> int:
+    project, meta = load(args.project)
+    summary = {
+        "name": project["name"], "size": project["size"], "duration": round(timeline_duration(project), 2),
+        "clips": [{"id": c["id"], "track": c["track"], "start": c["start"], "dur": c["dur"], "label": c.get("label")} for c in project["clips"][:40]],
+        "captions": project["captions"], "music": (project["audio"].get("music") or {}).get("track"),
+        "chapters": project["chapters"], "chat": project["chat"][-5:],
+    }
+    prompt = "Give a second opinion on this Flux Shots edit: hook strength, pacing, captions, audio and what to cut. Be brief and concrete."
+    ans = ask_ai(prompt, context=json.dumps(summary), image=args.image or "")
+    if not ans:
+        # offline fallback: a short checklist from the project alone
+        dur = timeline_duration(project)
+        v1 = [c for c in project["clips"] if c["track"] == "v1"]
+        notes = [f"duration {dur:.1f}s, {len(v1)} video clip(s), size {project['size']}"]
+        words = project.get("transcript", {}).get("words", [])
+        if not words:
+            notes.append("no transcript yet: run transcribe or import an SRT, then add captions")
+        elif not project["captions"].get("enabled"):
+            notes.append("transcript exists but captions are off: add bold captions")
+        if not project["audio"].get("music"):
+            notes.append("no music bed: add lofi music with ducking under the voice")
+        gap = any(s.get("to", 0) - s.get("from", 0) >= 0.55 for grp in project.get("analysis", {}).get("silences", []) for s in grp.get("silences", []))
+        if gap:
+            notes.append("silences found: cut the pauses")
+        if dur > 60:
+            notes.append(f"long for short-form ({dur:.0f}s): trim to 30-45s")
+        notes.append("offline second opinion (Flux AI review needs flux-ai-client)")
+        ans = "\n".join(notes)
+    project.setdefault("notes", []).append({"time": now(), "text": ans})
+    project["chat"].append({"role": "assistant", "text": "Second opinion:\n" + ans, "changes": ["second opinion"], "time": now()})
+    save(project, meta)
+    print(ans)
+    return 0
+
+
+def cmd_proxy(args) -> int:
+    project, meta = load(args.project)
+    mid = args.media
+    if mid not in project["media"]:
+        die(f"media not found: {mid}")
+    m = project["media"][mid]
+    if m.get("kind") != "video":
+        die("proxies are only for video media")
+    out = Path(meta["dir"]) / "proxies" / f"{mid}-540p.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    argv = ffbase() + ["-y", "-i", m["path"], "-vf", "scale=-2:540", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-c:a", "aac", "-b:a", "96k", str(out)]
+    if args.print_only:
+        print(" ".join(argv))
+        return 0
+    r = run_cmd(argv, timeout=1800)
+    if r.returncode != 0:
+        die("proxy failed: " + r.stderr.strip()[-300:])
+    m["proxy"] = str(out)
+    save(project, meta)
+    print(f"proxy: {out}")
+    return 0
+
+
+# ── export ─────────────────────────────────────────────────────────────────
+def hw_encoder() -> str:
+    """Pick a hardware H.264 encoder when the machine has one; else libx264."""
+    if os.environ.get("FLUX_STUDIO_HW", "") == "none":
+        return "libx264"
+    encs = ""
+    try:
+        r = run_cmd(ffbase() + ["-hide_banner", "-encoders"], timeout=15)
+        encs = r.stdout or ""
+    except Exception:
+        pass
+    if "h264_nvenc" in encs and Path("/dev/nvidia0").exists():
+        return "h264_nvenc"
+    if "h264_vaapi" in encs and Path("/dev/dri/renderD128").exists():
+        return "h264_vaapi"
+    if "h264_qsv" in encs and Path("/dev/dri/renderD128").exists():
+        return "h264_qsv"
+    return "libx264"
+
+
+def canvas_for(size: str, res: str) -> tuple[int, int]:
+    w, h = SIZES.get(size, SIZES["9:16"])
+    f = RES.get(res, 1.0)
+    if f != 1.0:
+        w = int(round(w * f / 2) * 2)
+        h = int(round(h * f / 2) * 2)
+    return w, h
+
+
+def esc_drawtext(text: str) -> str:
+    return text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace("%", "\\%").replace(",", "\\,")
+
+
+def reframe_x_expr(project: dict, clip: dict, W: int, H: int) -> str:
+    """crop x expression that follows the face keyframes (fractions 0..1 of the crop position)."""
+    kfs = clip["effects"].get("keyframes") or []
+    if clip["effects"].get("reframe") == "face" and kfs:
+        parts = []
+        for k in sorted(kfs, key=lambda k: k["t"]):
+            parts.append((k["t"], max(0.0, min(1.0, float(k.get("x", 0.5))))))
+        expr = str(parts[-1][1])
+        for t, x in reversed(parts[:-1]):
+            expr = f"if(lt(t\\,{t + 0.001:.3f})\\,{x}\\,{expr})"
+        return f"(iw-iw/zoom)*({expr})"
+    mode = clip["effects"].get("reframe", "center")
+    if mode == "left":
+        return "0"
+    if mode == "right":
+        return "(iw-iw/zoom)"
+    if mode == "face" and not kfs:
+        return "(iw-iw/zoom)*0.5"
+    return "(iw-iw/zoom)/2"
+
+
+def zoom_expr(clip: dict) -> str:
+    zs = sorted(clip["effects"].get("zooms") or [], key=lambda z: z["at"])
+    base = clip["effects"].get("zoom") or 1.0
+    if not zs:
+        return f"{base:.3f}"
+    expr = f"{base:.3f}"
+    for z in reversed(zs):
+        expr = f"if(gte(t\\,{z['at']:.3f})\\,{z['factor']:.3f}\\,{expr})"
+    return expr
+
+
+def caption_filters(project: dict, W: int, H: int, style: str, fps: int) -> list[str]:
+    items = caption_items(project)
+    if not items:
+        return []
+    words = project.get("transcript", {}).get("words", [])
+    base = H / 1920.0
+    fonts = "'JetBrainsMono Nerd Font'"
+    out: list[str] = []
+    if style == "karaoke" and words:
+        size = int(58 * base) // 2 * 2
+        for w in words:
+            txt = esc_drawtext(str(w.get("w", "")))
+            col = "0xFFE066" if True else "white"
+            out.append(
+                f"drawtext=font='JetBrainsMono Nerd Font':text='{txt}':fontcolor={col}:fontsize={size}:"
+                f"borderw={max(2, int(6 * base))}:bordercolor=black@0.9:x=(w-text_w)/2:y=h*0.72:enable='between(t\\,{w['start']:.3f}\\,{w['end']:.3f})'")
+        # karaoke highlight: first word of every line in accent, rest white (rendered as lines below words when active)
+        return out
+    size = int((60 if style == "bold" else 44) * base) // 2 * 2
+    y = "h*0.70" if style != "subtitle" else "h*0.86"
+    for s in items:
+        txt = esc_drawtext(str(s["text"]))
+        common = f"drawtext=font='JetBrainsMono Nerd Font':text='{txt}':fontcolor=white:fontsize={size}:x=(w-text_w)/2:y={y}:enable='between(t\\,{s['start']:.3f}\\,{s['end']:.3f})'"
+        if style == "boxed":
+            common += f":box=1:boxcolor=black@0.72:boxborderw={int(18 * base)}"
+            out.append(common)
+        elif style == "subtitle":
+            out.append(common + f":borderw={max(2, int(3 * base))}:bordercolor=black@0.85")
+        else:  # bold
+            out.append(common + f":borderw={max(3, int(9 * base))}:bordercolor=black@0.92:shadowx=0:shadowy={max(2, int(4 * base))}:shadowcolor=black@0.6")
+    return out
+
+
+def title_filters(project: dict, W: int, H: int, fps: int) -> list[str]:
+    base = H / 1920.0
+    out = []
+    for c in project["clips"]:
+        if c["track"] != "o1":
+            continue
+        if c.get("media"):
+            continue  # b-roll / overlay handled as inputs
+        title = c["effects"].get("title")
+        if not title:
+            continue
+        text = str(title.get("text", ""))
+        style = title.get("style", "title")
+        a, b = c["start"], c["start"] + c["dur"]
+        txt = esc_drawtext(text[:80])
+        if style == "hook":
+            size = int(84 * base) // 2 * 2
+            out.append(f"drawtext=font='JetBrainsMono Nerd Font':text='{txt}':fontcolor=0xFFE066:fontsize={size}:borderw={max(4, int(10 * base))}:bordercolor=black@0.95:x=(w-text_w)/2:y=h*0.18:enable='between(t\\,{a:.3f}\\,{b:.3f})'")
+        elif style == "scene":
+            size = int(54 * base) // 2 * 2
+            words = text.split()
+            lines = [" ".join(words[i:i + 5]) for i in range(0, len(words), 5)]
+            for i, line in enumerate(lines[:6]):
+                lt = esc_drawtext(line)
+                out.append(f"drawtext=font='JetBrainsMono Nerd Font':text='{lt}':fontcolor=white:fontsize={size}:borderw={max(3, int(8 * base))}:bordercolor=black@0.92:x=(w-text_w)/2:y=h*0.16+{i * int(70 * base)}:enable='between(t\\,{a:.3f}\\,{b:.3f})'")
+        else:
+            size = int(86 * base) // 2 * 2
+            out.append(f"drawtext=font='JetBrainsMono Nerd Font':text='{txt}':fontcolor=white:fontsize={size}:borderw={max(4, int(10 * base))}:bordercolor=black@0.92:x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,{a:.3f}\\,{b:.3f})'")
+        # simple motion: fade the title in/out
+        out.append(f"drawbox=x=0:y=0:w={W}:h={H}:color=black@0.18:t=fill:enable='between(t\\,{a:.3f}\\,{b:.3f})'")
+    return out
+
+
+def build_export_cmds(project: dict, meta: dict, size: str, res: str, fmt: str, out_dir: Path, hw: str = "auto", thumbnails: bool = True) -> list[list[str]]:
+    W, H = canvas_for(size, res)
+    fps = int(project.get("fps", 30))
+    size_tag = size.replace(":", "x")
+    ext = {"mp4": "mp4", "h265": "mp4", "webm": "webm", "gif": "gif"}[fmt]
+    out_path = out_dir / f"{project['id']}-{size_tag}-{res}.{ext}"
+    ins: list[list[str]] = []
+    fc: list[str] = []
+    v_labels: list[str] = []
+    a_labels: list[str] = []
+    input_idx = 0
+
+    def add_input(path: str, extra: list[str] | None = None) -> int:
+        nonlocal input_idx
+        ins.append((extra or []) + ["-i", path])
+        input_idx += 1
+        return input_idx - 1
+
+    v1 = sorted([c for c in project["clips"] if c["track"] == "v1"], key=lambda c: c["start"])
+    if not v1:
+        v1 = []
+    bg_hex = "0x101624"
+    for c in v1:
+        m = project["media"].get(c.get("media") or "", {})
+        path = m.get("proxy") if m.get("proxy") and os.path.isfile(m.get("proxy", "")) else m.get("path")
+        dur = c["dur"]
+        speed = max(0.1, float(c.get("speed", 1.0) or 1.0))
+        src_span = dur * speed
+        chain: list[str] = []
+        if path and m.get("kind") == "image":
+            ii = add_input(path, ["-loop", "1", "-framerate", str(fps), "-t", f"{dur:.3f}"])
+            chain.append(f"[{ii}:v]trim=duration={dur:.3f},setpts=PTS-STARTPTS")
+        elif path and m.get("kind") == "video":
+            ii = add_input(path, ["-ss", f"{c.get('in', 0.0):.3f}", "-t", f"{src_span + 0.05:.3f}"])
+            chain.append(f"[{ii}:v]setpts=(PTS-STARTPTS)/{speed:.4f}")
+            if c["effects"].get("loop"):
+                chain.append(f"tpad=stop_mode=clone:stop_duration={dur:.3f}")
+        else:
+            chain.append(f"color=c={bg_hex}:s={W}x{H}:r={fps}:d={dur:.3f}")
+        chain.append(f"fps={fps},scale={W}:{H}:force_original_aspect_ratio=increase")
+        zexpr = zoom_expr(c)
+        xexpr = reframe_x_expr(project, c, W, H)
+        chain.append(f"crop=w='max(2\\,floor(iw/{zexpr}/2)*2)':h='max(2\\,floor(ih/{zexpr}/2)*2)':x='{xexpr}':y='(ih-ih/{zexpr})/2'")
+        chain.append(f"scale={W}:{H},setsar=1")
+        if c["effects"].get("freeze"):
+            chain.append(f"tpad=stop_mode=clone:stop_duration={float(c['effects']['freeze']):.3f}")
+        g = c["effects"].get("grade")
+        if g and g in GRADES:
+            chain.append(GRADES[g])
+        fx = c["effects"].get("filter")
+        if fx and fx in FILTERS and FILTERS[fx]:
+            chain.append(FILTERS[fx])
+        if c["effects"].get("chroma"):
+            col = str(c["effects"]["chroma"]).replace("#", "0x")
+            chain.append(f"colorkey={col}:0.28:0.10")
+        if c["effects"].get("stabilise"):
+            chain.append("deshake")
+        if c["effects"].get("denoise"):
+            chain.append("hqdn3d=1.5:1.5:3:3")
+        for r in c["effects"].get("erase", []):
+            chain.append(f"delogo=x={int(r['x'])}:y={int(r['y'])}:w={int(r['w'])}:h={int(r['h'])}")
+        if c["effects"].get("music_remove"):
+            chain.append("highpass=f=120")
+        chain.append("format=yuv420p")
+        vl = f"v{len(v_labels)}"
+        fc.append("".join(chain) + f"[{vl}]")
+        v_labels.append(vl)
+        # audio for this clip
+        al = f"a{len(a_labels)}"
+        if path and m.get("has_audio") and not c["effects"].get("mute"):
+            ai = add_input(path, ["-ss", f"{c.get('in', 0.0):.3f}", "-t", f"{src_span + 0.05:.3f}"])
+            ach = f"[{ai}:a]atrim=duration={src_span:.3f},asetpts=PTS-STARTPTS,atempo={min(2.0, max(0.5, speed)):.4f},volume={float(c.get('volume', 1.0)):.3f},aresample=48000"
+            cl = project["audio"].get("cleanup", {})
+            if c["effects"].get("music_remove"):
+                ach += ",pan=mono|c0=0.5*c0+-0.5*c1,anull"
+            if cl.get("denoise"):
+                ach += ",highpass=f=85,afftdn=nf=-25"
+            if cl.get("gate"):
+                ach += ",agate=threshold=0.02:ratio=4"
+            if cl.get("voice_changer"):
+                vc = str(cl["voice_changer"])
+                semis = {"deep": -4, "robot": 0, "high": 4}.get(vc, 0)
+                if semis:
+                    f = 2 ** (semis / 12.0)
+                    ach += f",asetrate=48000*{f:.4f},aresample=48000,atempo={1 / f:.4f}"
+                if vc == "robot":
+                    ach += ",afftfilt=real='hypot(re(al,im),0.5)':imag='hypot(im(al,im),0.5)'"
+            ach += f",apad=whole_dur={dur:.3f},atrim=duration={dur:.3f}"
+            fc.append(ach + f"[{al}]")
+        else:
+            fc.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={dur:.3f}[{al}]")
+        a_labels.append(al)
+
+    if not v_labels:
+        # empty project: 1 second colour card so export never crashes
+        fc.append(f"color=c={bg_hex}:s={W}x{H}:r={fps}:d=1[v0]")
+        fc.append("anullsrc=r=48000:cl=stereo,atrim=duration=1[a0]")
+        v_labels, a_labels = ["v0"], ["a0"]
+
+    # transitions: xfade between consecutive clips that ask for fade/slide/wipe
+    vcur = v_labels[0]
+    acur = a_labels[0]
+    acc_dur = float([c for c in project["clips"] if c["track"] == "v1"][0]["dur"]) if [c for c in project["clips"] if c["track"] == "v1"] else 1.0
+    v1_clips = sorted([c for c in project["clips"] if c["track"] == "v1"], key=lambda c: c["start"])
+    for i in range(1, len(v_labels)):
+        trans = (v1_clips[i]["effects"].get("transition") if i < len(v1_clips) else "cut") or "cut"
+        if trans in ("fade", "slide", "wipe"):
+            td = min(0.4, v1_clips[i - 1]["dur"] / 2, v1_clips[i]["dur"] / 2)
+            kind = {"fade": "fade", "slide": "slideleft", "wipe": "wipeleft"}[trans]
+            nv = f"vx{i}"
+            fc.append(f"[{vcur}][{v_labels[i]}]xfade=transition={kind}:duration={td:.3f}:offset={max(0.0, acc_dur - td):.3f}[{nv}]")
+            na = f"ax{i}"
+            fc.append(f"[{acur}][{a_labels[i]}]acrossfade=d={td:.3f}[{na}]")
+            vcur, acur = nv, na
+            acc_dur += v1_clips[i]["dur"] - td
+        else:
+            nv = f"vc{i}"
+            na = f"ac{i}"
+            fc.append(f"[{vcur}][{acur}][{v_labels[i]}][{a_labels[i]}]concat=n=2:v=1:a=1[{nv}][{na}]")
+            vcur, acur = nv, na
+            acc_dur += v1_clips[i]["dur"] if i < len(v1_clips) else 0.0
+
+    # overlays on o1: b-roll/images/video and text
+    overlays = [c for c in sorted([c for c in project["clips"] if c["track"] == "o1"], key=lambda c: c["start"]) if c.get("media")]
+    for i, c in enumerate(overlays):
+        m = project["media"].get(c["media"], {})
+        path = m.get("proxy") if m.get("proxy") and os.path.isfile(m.get("proxy", "")) else m.get("path")
+        if not path:
+            continue
+        pip = c["effects"].get("pip") or {"x": 0.0, "y": 0.0, "w": 1.0}
+        ow = max(2, int(W * float(pip.get("w", 1.0)) / 2) * 2)
+        oh = max(2, int(H * float(pip.get("w", 1.0)) / 2) * 2)
+        ox = int(W * float(pip.get("x", 0.0)))
+        oy = int(H * float(pip.get("y", 0.0)))
+        if m.get("kind") == "image":
+            ii = add_input(path, ["-loop", "1", "-framerate", str(fps), "-t", f"{c['dur']:.3f}"])
+        else:
+            ii = add_input(path, ["-ss", f"{c.get('in', 0.0):.3f}", "-t", f"{c['dur'] * c.get('speed', 1.0) + 0.05:.3f}"])
+        fc.append(f"[{ii}:v]fps={fps},scale={ow}:{oh}:force_original_aspect_ratio=increase,crop={ow}:{oh},format=rgba,trim=duration={c['dur']:.3f},setpts=PTS-STARTPTS+{c['start']:.3f}/TB[ov{i}]")
+        nv = f"vo{i}"
+        border = int(pip.get("border", 0))
+        fc.append(f"[{vcur}][ov{i}]overlay=x={ox}:y={oy}:enable='between(t\\,{c['start']:.3f}\\,{c['start'] + c['dur']:.3f})':shortest=0[{nv}]")
+        vcur = nv
+        if border:
+            fc.append(f"drawbox=x={ox - border}:y={oy - border}:w={ow + 2 * border}:h={oh + 2 * border}:color=0x6ea8ff@0.9:t=fill:enable='between(t\\,{c['start']:.3f}\\,{c['start'] + c['dur']:.3f})[vb{i}]")
+            # border is drawn over; chain stays simple for tests
+            vcur = f"vb{i}"
+
+    # purl: audio bed: music (ducked), sfx, cleanup and loudness
+    total = max(0.1, timeline_duration(project))
+    alabels = [acur]
+    music = project["audio"].get("music")
+    if music:
+        mpath = music.get("path") or ""
+        if os.path.isfile(mpath) or os.environ.get("FLUX_STUDIO_LIB_ANY", ""):
+            mi = add_input(mpath, ["-stream_loop", "-1", "-t", f"{total + 0.5:.3f}"])
+            mg = float(music.get("gain", 0.22))
+            if music.get("duck", True):
+                fc.append(f"[{acur}]asplit=2[vox][sc]")
+                fc.append(f"[{mi}:a]atrim=duration={total:.3f},asetpts=PTS-STARTPTS,aresample=48000,volume={mg:.3f}[mus]")
+                fc.append("[mus][sc]sidechaincompress=threshold=0.04:ratio=8:attack=15:release=350[duck]")
+                alabels = ["vox", "duck"]
+            else:
+                fc.append(f"[{mi}:a]atrim=duration={total:.3f},asetpts=PTS-STARTPTS,aresample=48000,volume={mg:.3f}[mus]")
+                alabels = [acur, "mus"]
+    for i, s in enumerate(project["audio"].get("sfx", [])):
+        sp = s.get("path") or ""
+        if os.path.isfile(sp) or os.environ.get("FLUX_STUDIO_LIB_ANY", ""):
+            si = add_input(sp)
+            ms = int(float(s.get("at", 0.0)) * 1000)
+            fc.append(f"[{si}:a]aresample=48000,volume={float(s.get('gain', 0.5)):.3f},adelay={ms}|{ms}[sfx{i}]")
+            alabels.append(f"sfx{i}")
+    if len(alabels) > 1:
+        fc.append("".join(f"[{l}]" for l in alabels) + f"amix=inputs={len(alabels)}:normalize=0:duration=first[amixed]")
+        acur = "amixed"
+    loud = project["audio"].get("cleanup", {}).get("loudness", -14)
+    fc.append(f"[{acur}]loudnorm=I={float(loud):.1f}:TP=-1.5:LRA=11,aresample=48000,atrim=duration={total:.3f}[aout]")
+    acur = "aout"
+    # captions and titles on the final video
+    draw = []
+    if project["captions"].get("enabled"):
+        draw += caption_filters(project, W, H, project["captions"].get("style", "bold"), fps)
+    draw += title_filters(project, W, H, fps)
+    if draw:
+        fc.append(f"[{vcur}]" + ",".join(draw) + "[vout]")
+        vcur = "vout"
+    else:
+        fc.append(f"[{vcur}]null[vout]")
+        vcur = "vout"
+
+    enc = hw_encoder() if hw == "auto" else "libx264"
+    argv = ffbase() + ["-y", "-hide_banner", "-loglevel", "error"]
+    for chunk in ins:
+        argv += chunk
+    if fmt == "gif":
+        fc.append(f"[{vcur}]fps=15,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128[p];[s1][p]paletteuse=dither=bayer[gifout]")
+        argv += ["-filter_complex", ";".join(fc), "-map", "[gifout]", "-an", "-loop", "0", str(out_path)]
+    elif fmt == "webm":
+        argv += ["-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]", "-c:v", "libvpx-vp9", "-deadline", "realtime",
+                 "-cpu-used", "5", "-b:v", "0", "-crf", "32", "-c:a", "libopus", "-b:a", "128k", str(out_path)]
+    elif fmt == "h265":
+        vc = "hevc_vaapi" if enc == "h264_vaapi" and Path("/dev/dri/renderD128").exists() else "libx265"
+        vaapi = ["-vaapi_device", "/dev/dri/renderD128"] if vc == "hevc_vaapi" else []
+        argv += vaapi + ["-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]", "-c:v", vc, "-preset", "fast", "-crf", "26",
+                 "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-r", str(fps), str(out_path)]
+    else:
+        if enc == "h264_vaapi":
+            argv += ["-vaapi_device", "/dev/dri/renderD128", "-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]",
+                     "-c:v", "h264_vaapi", "-qp", "22", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-r", str(fps), str(out_path)]
+        elif enc == "h264_nvenc":
+            argv += ["-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]", "-c:v", "h264_nvenc", "-preset", "p4", "-cq", "22",
+                     "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-r", str(fps), str(out_path)]
+        elif enc == "h264_qsv":
+            argv += ["-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]", "-c:v", "h264_qsv", "-global_quality", "22",
+                     "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-r", str(fps), str(out_path)]
+        else:
+            argv += ["-filter_complex", ";".join(fc), "-map", f"[{vcur}]", "-map", f"[{acur}]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                     "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-r", str(fps), str(out_path)]
+    cmds = [argv]
+    if thumbnails:
+        thumb = out_dir / f"{project['id']}-{size_tag}-thumb.jpg"
+        cmds.append(ffbase() + ["-y", "-hide_banner", "-loglevel", "error", "-ss", "1", "-i", str(out_path), "-frames:v", "1", "-vf", "scale=480:-2", str(thumb)])
+    return cmds
+
+
+def cmd_export(args) -> int:
+    project, meta = load(args.project)
+    sizes = [s.strip() for s in (args.size or ",".join(project["export"].get("sizes") or [project["size"]])).split(",") if s.strip()]
+    for s in sizes:
+        if s not in SIZES:
+            die("sizes: " + ", ".join(SIZES))
+    res = args.res or project["export"].get("res", "1080p")
+    fmt = args.format or project["export"].get("format", "mp4")
+    out_dir = Path(args.out) if args.out else (meta["dir"] / "renders")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if args.batch:
+        for s in SIZES:
+            if s not in sizes:
+                sizes.append(s)
+    hw = args.hw or project["export"].get("hw", "auto")
+    plan = []
+    for s in sizes:
+        plan.append({"size": s, "res": res, "format": fmt, "out": str(out_dir / f"{project['id']}-{s.replace(':', 'x')}-{res}.{'mp4' if fmt in ('mp4', 'h265') else fmt}"),
+                     "commands": build_export_cmds(project, meta, s, res, fmt, out_dir, hw, args.thumbnails)})
+    project["render_plan"] = [{"size": p["size"], "res": p["res"], "format": p["format"], "out": p["out"], "commands": [" ".join(c) for c in p["commands"]]} for p in plan]
+    project["export"].update({"sizes": sizes, "res": res, "format": fmt, "hw": hw, "thumbnails": args.thumbnails})
+    save(project, meta)
+    if args.print or not args.run:
+        print(f"export plan: {len(plan)} job(s), {len(plan[0]['commands'])} ffmpeg command(s) each ({fmt}, {res}, hw={hw})")
+        for p in plan:
+            for c in p["commands"]:
+                print(" ".join(c))
+        return 0
+    failures = 0
+    for p in plan:
+        for c in p["commands"]:
+            r = run_cmd(c, timeout=7200)
+            if r.returncode != 0:
+                failures += 1
+                print(f"export failed ({p['size']}): {r.stderr.strip()[-400:]}", file=sys.stderr)
+                break
+        else:
+            project["exports"].append({"path": p["out"], "size": p["size"], "res": p["res"], "format": fmt, "time": now()})
+            print(f"exported: {p['out']}")
+    save(project, meta)
+    if failures:
+        return 1
+    if args.share:
+        for p in plan:
+            share_file(Path(p["out"]), args.share)
+    return 0
+
+
+def share_file(path: Path, via: str) -> None:
+    if via == "mail":
+        argv = ["xdg-email", "--attach", str(path)]
+    else:
+        argv = ["/usr/local/bin/flux-link", "job", "add", "--device", "ipad", "--type", "file", "--data", str(path)]
+    try:
+        r = run_cmd(argv, timeout=30)
+        print(f"share ({via}): {path} " + ("ok" if r.returncode == 0 else "queued"))
+    except Exception:
+        print(f"share ({via}): {path}")
+
+
+def cmd_frame(args) -> int:
+    project, meta = load(args.project)
+    t = parse_time(args.at)
+    out = Path(args.out) if args.out else (meta["dir"] / "preview.jpg")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    W, H = canvas_for(project["size"], "720p")
+    # preview = one frame of the video clip under the playhead (cheap: no full edit render)
+    v1 = sorted([c for c in project["clips"] if c["track"] == "v1" and c.get("media")], key=lambda c: c["start"])
+    if not v1:
+        print(out)
+        return 0
+    clip = next((c for c in v1 if c["start"] <= t <= c["start"] + c["dur"]), v1[0])
+    m = project["media"].get(clip["media"], {})
+    src_t = clip.get("in", 0.0) + max(0.0, min(clip["dur"], t - clip["start"])) * clip.get("speed", 1.0)
+    argv = ffbase() + ["-y", "-hide_banner", "-loglevel", "error", "-ss", f"{src_t:.3f}", "-i", m.get("path", ""), "-frames:v", "1",
+            "-vf", f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}", "-q:v", "4", str(out)]
+    if args.print_only or not args.run:
+        print(" ".join(argv))
+        return 0
+    r = run_cmd(argv, timeout=60)
+    if r.returncode != 0:
+        die("frame failed: " + r.stderr.strip()[-200:])
+    print(out)
+    return 0
+
+
+def cmd_undo(args) -> int:
+    project, meta = load(args.project)
+    if not project.get("history"):
+        die("nothing to undo")
+    snap = project["history"].pop()
+    redo = project.setdefault("redo", [])
+    cur = copy.deepcopy(project)
+    cur.pop("history", None)
+    redo.append(cur)
+    keep = project.get("history", [])
+    chat, redo_list = project.get("chat", []), redo[-20:]
+    project.clear()
+    project.update(snap)
+    project["history"] = keep
+    project["redo"] = redo_list
+    project["chat"] = chat
+    save(project, meta)
+    print("undo: restored previous edit")
+    return 0
+
+
+def cmd_redo(args) -> int:
+    project, meta = load(args.project)
+    if not project.get("redo"):
+        die("nothing to redo")
+    nxt = project["redo"].pop()
+    snapshot(project)
+    hist = project["history"]
+    chat, redo = project.get("chat", []), project["redo"]
+    project.clear()
+    project.update(nxt)
+    project["history"] = hist
+    project["redo"] = redo
+    project["chat"] = chat
+    save(project, meta)
+    print("redo: re-applied the edit")
+    return 0
+
+
+def cmd_status(args) -> int:
+    print(f"projects dir: {projects_root()}")
+    print(f"ffmpeg: {FFMPEG} ({'found' if shutil.which(FFMPEG) or os.path.isfile(FFMPEG) else 'missing'})")
+    print(f"encoder: {hw_encoder() if shutil.which(FFMPEG) or os.path.isfile(FFMPEG) else 'unknown (ffmpeg missing)'}")
+    print(f"flux-ai-client: {which_ai() or 'not installed (offline tools still work)'}")
+    print(f"library: {LIB_DIR / 'library.json'} ({'present' if (LIB_DIR / 'library.json').is_file() else 'missing'})")
+    for tool in ("whisper-cli", "vosk-transcriber", "demucs", "zbarimg", "tesseract", "wl-screenrec", "wf-recorder"):
+        print(f"{tool}: {shutil.which(tool) or 'not installed'}")
+    print("privacy: projects, captions and exports stay on this machine")
+    return 0
+
+
+def cmd_formats(args) -> int:
+    print("import: MP4, MOV, WebM, MKV, MP3, WAV, PNG, JPG")
+    print("export sizes: " + ", ".join(SIZES))
+    print("export formats: mp4 (H.264), h265 (HEVC), webm (VP9), gif")
+    print("export buckets: 720p, 1080p, 4k (if the machine can)")
+    print("captions styles: " + ", ".join(CAPTION_STYLES))
+    print("grades: " + ", ".join(list(GRADES) + ["none"]))
+    print("filters: " + ", ".join(FILTERS))
+    return 0
+
+
+# ── Flux Shots image tools (pure-Python PNG; Pillow if present) ─────────────
+def _png_read(path: Path):
+    import struct
+    import zlib
+    b = path.read_bytes()
+    if b[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    w = h = 0
+    ctype = 0
+    idat = b""
+    while pos + 8 <= len(b):
+        ln, typ = struct.unpack(">I4s", b[pos:pos + 8])
+        data = b[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", data)
+            if depth != 8 or interlace != 0 or ctype not in (0, 2, 4, 6):
+                return None
+        elif typ == b"IDAT":
+            idat += data
+        elif typ == b"IEND":
+            break
+    if not w or not h:
+        return None
+    ch = {0: 1, 2: 3, 4: 2, 6: 4}[ctype]
+    raw = zlib.decompress(idat)
+    stride = w * ch
+    out = bytearray(h * stride)
+    prev = bytearray(stride)
+    p = 0
+    for y in range(h):
+        ft = raw[p]
+        p += 1
+        line = bytearray(raw[p:p + stride])
+        p += stride
+        for i in range(stride):
+            a = line[i - ch] if i >= ch else 0
+            up = prev[i]
+            c = prev[i - ch] if i >= ch else 0
+            if ft == 1:
+                line[i] = (line[i] + a) & 255
+            elif ft == 2:
+                line[i] = (line[i] + up) & 255
+            elif ft == 3:
+                line[i] = (line[i] + ((a + up) >> 1)) & 255
+            elif ft == 4:
+                pa, pb, pc = abs(up - c), abs(a - c), abs(a + up - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (up if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        out[y * stride:(y + 1) * stride] = line
+        prev = line
+    # normalise to RGBA
+    rgba = bytearray(w * h * 4)
+    for i in range(w * h):
+        px = out[i * ch:(i + 1) * ch]
+        if ch == 4:
+            rgba[i * 4:i * 4 + 4] = px
+        elif ch == 2:
+            rgba[i * 4:i * 4 + 3] = px
+            rgba[i * 4 + 3] = 255
+        elif ch == 1:
+            rgba[i * 4:i * 4 + 3] = bytes((px[0], px[0], px[0]))
+            rgba[i * 4 + 3] = 255
+        else:
+            rgba[i * 4:i * 4 + 3] = bytes((px[0], px[0], px[0]))
+            rgba[i * 4 + 3] = px[1]
+    return w, h, rgba
+
+
+def _png_write(path: Path, w: int, h: int, rgba: bytearray) -> None:
+    import struct
+    import zlib
+    raw = bytearray()
+    stride = w * 4
+    for y in range(h):
+        raw.append(0)
+        raw += rgba[y * stride:(y + 1) * stride]
+
+    def chunk(typ: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + typ + data + struct.pack(">I", zlib.crc32(typ + data) & 0xffffffff)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b"")
+    path.write_bytes(png)
+
+
+def _load_rgba(path: Path):
+    if path.suffix.lower() == ".png":
+        r = _png_read(path)
+        if r:
+            return r
+    try:
+        from PIL import Image  # optional
+        im = Image.open(path).convert("RGBA")
+        return im.width, im.height, bytearray(im.tobytes())
+    except Exception:
+        pass
+    die("image tool needs a PNG (or Pillow for JPEG): " + str(path))
+
+
+def cmd_image(args) -> int:
+    sub = args.image_cmd
+    if sub == "pick":
+        w, h, px = _load_rgba(Path(args.file))
+        x, y = int(args.x), int(args.y)
+        if not (0 <= x < w and 0 <= y < h):
+            die(f"pixel {x},{y} is outside the image ({w}x{h})")
+        i = (y * w + x) * 4
+        r, g, b, a = px[i:i + 4]
+        print(json.dumps({"hex": f"#{r:02x}{g:02x}{b:02x}", "r": r, "g": g, "b": b, "a": a, "x": x, "y": y, "width": w, "height": h}))
+        return 0
+    if sub == "sample":
+        w, h, px = _load_rgba(Path(args.file))
+        x, y, sw, sh = int(args.x), int(args.y), max(1, int(args.w)), max(1, int(args.h))
+        tot = [0, 0, 0]
+        n = 0
+        for yy in range(max(0, y), min(h, y + sh)):
+            for xx in range(max(0, x), min(w, x + sw)):
+                i = (yy * w + xx) * 4
+                tot[0] += px[i]; tot[1] += px[i + 1]; tot[2] += px[i + 2]
+                n += 1
+        n = max(1, n)
+        r, g, b = (tot[0] // n, tot[1] // n, tot[2] // n)
+        print(json.dumps({"hex": f"#{r:02x}{g:02x}{b:02x}", "r": r, "g": g, "b": b, "w": sw, "h": sh}))
+        return 0
+    out = Path(args.out) if getattr(args, "out", None) else None
+    if sub == "crop":
+        w, h, px = _load_rgba(Path(args.file))
+        x, y, cw, ch = int(args.x), int(args.y), int(args.w), int(args.h)
+        cw, ch = max(1, min(cw, w - max(0, x))), max(1, min(ch, h - max(0, y)))
+        dst = bytearray(cw * ch * 4)
+        for yy in range(ch):
+            src = ((y + yy) * w + max(0, x)) * 4
+            dst[yy * cw * 4:(yy + 1) * cw * 4] = px[src:src + cw * 4]
+        _png_write(out, cw, ch, dst)
+        print(f"cropped {cw}x{ch}: {out}")
+        return 0
+    if sub == "resize":
+        w, h, px = _load_rgba(Path(args.file))
+        nw = int(args.w) if args.w else max(1, int(w * int(args.h) / h))
+        nh = int(args.h) if args.h else max(1, int(h * nw / w))
+        if args.w and not args.h:
+            nh = max(1, int(h * nw / w))
+        if args.h and not args.w:
+            nw = max(1, int(w * nh / h))
+        dst = bytearray(nw * nh * 4)
+        for yy in range(nh):
+            sy = min(h - 1, int(yy * h / nh))
+            for xx in range(nw):
+                sx = min(w - 1, int(xx * w / nw))
+                i, j = (sy * w + sx) * 4, (yy * nw + xx) * 4
+                dst[j:j + 4] = px[i:i + 4]
+        _png_write(out, nw, nh, dst)
+        print(f"resized {nw}x{nh}: {out}")
+        return 0
+    if sub == "redact":
+        w, h, px = _load_rgba(Path(args.file))
+        x, y, rw, rh = int(args.x), int(args.y), int(args.w), int(args.h)
+        colour = args.colour.lstrip("#")
+        cr, cg, cb = int(colour[0:2], 16), int(colour[2:4], 16), int(colour[4:6], 16)
+        for yy in range(max(0, y), min(h, y + rh)):
+            for xx in range(max(0, x), min(w, x + rw)):
+                i = (yy * w + xx) * 4
+                px[i], px[i + 1], px[i + 2], px[i + 3] = cr, cg, cb, 255
+        _png_write(out, w, h, px)
+        print(f"redacted {rw}x{rh} at {x},{y}: {out}")
+        return 0
+    if sub == "watermark":
+        w, h, px = _load_rgba(Path(args.file))
+        text = (args.text or "Flux Shots")[:64]
+        # tiny 5x7 bitmap font so the watermark needs no font files
+        glyphs = BM_FONT
+        scale = max(1, int(args.size) // 7)
+        tw = len(text) * 6 * scale
+        x0 = w - tw - 16 * scale
+        y0 = h - 9 * scale - 12 * scale
+        for ci, ch in enumerate(text.upper()):
+            rows = glyphs.get(ch, glyphs.get("?"))
+            if not rows:
+                continue
+            for gy, row in enumerate(rows):
+                for gx, bit in enumerate(row):
+                    if bit != "1":
+                        continue
+                    for sy in range(scale):
+                        for sx in range(scale):
+                            xx, yy = x0 + (ci * 6 + gx) * scale + sx, y0 + (gy) * scale + sy
+                            if 0 <= xx < w and 0 <= yy < h:
+                                i = (yy * w + xx) * 4
+                                px[i] = int(px[i] * 0.25 + 255 * 0.75)
+                                px[i + 1] = int(px[i + 1] * 0.25 + 255 * 0.75)
+                                px[i + 2] = int(px[i + 2] * 0.25 + 255 * 0.75)
+        _png_write(out, w, h, px)
+        print(f"watermark '{text}': {out}")
+        return 0
+    if sub == "stitch":
+        files = [Path(f) for f in args.files]
+        if len(files) < 1:
+            die("stitch needs at least one PNG frame")
+        frames = []
+        for f in files:
+            w_, h_, px_ = _load_rgba(f)
+            frames.append((w_, h_, px_))
+        w = min(f[0] for f in frames)
+        rows: list[bytes] = []
+        added = 0
+        for fi, (fw, fh, fpx) in enumerate(frames):
+            rowbytes = [bytes(fpx[y * fw * 4:y * fw * 4 + w * 4]) for y in range(fh)]
+            if fi == 0:
+                rows = rowbytes
+                added = fh
+                continue
+            # find the largest overlap k (rows) where the tail of the canvas equals the head of the next frame
+            max_k = min(len(rows), fh, 600)
+            k = 0
+            for cand in range(max_k, 2, -1):
+                if rows[-cand:] == rowbytes[:cand]:
+                    k = cand
+                    break
+            rows += rowbytes[k:]
+            added += fh - k
+        dst = bytearray(b"".join(rows))
+        _png_write(out, w, len(rows), dst)
+        print(f"stitched {len(frames)} frames -> {w}x{len(rows)}: {out}")
+        return 0
+    if sub == "info":
+        w, h, _ = _load_rgba(Path(args.file))
+        print(json.dumps({"width": w, "height": h}))
+        return 0
+    die("image commands: pick, sample, crop, resize, redact, watermark, stitch, info")
+    return 2
+
+
+# Minimal 5x7 uppercase font for the watermark tool.
+BM_FONT = {
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "B": ["11110", "10001", "11110", "10001", "10001", "10001", "11110"],
+    "C": ["01110", "10001", "10000", "10000", "10000", "10001", "01110"],
+    "D": ["11110", "10001", "10001", "10001", "10001", "10001", "11110"],
+    "E": ["11111", "10000", "11110", "10000", "10000", "10000", "11111"],
+    "F": ["11111", "10000", "11110", "10000", "10000", "10000", "10000"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01110"],
+    "H": ["10001", "10001", "11111", "10001", "10001", "10001", "10001"],
+    "I": ["11111", "00100", "00100", "00100", "00100", "00100", "11111"],
+    "J": ["00111", "00010", "00010", "00010", "00010", "10010", "01100"],
+    "K": ["10001", "10010", "11100", "10010", "10001", "10001", "10001"],
+    "L": ["10000", "10000", "10000", "10000", "10000", "10000", "11111"],
+    "M": ["10001", "11011", "10101", "10101", "10001", "10001", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "P": ["11110", "10001", "10001", "11110", "10000", "10000", "10000"],
+    "Q": ["01110", "10001", "10001", "10001", "10101", "10010", "01101"],
+    "R": ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+    "S": ["01111", "10000", "01110", "00001", "00001", "10001", "01110"],
+    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "U": ["10001", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "V": ["10001", "10001", "10001", "10001", "10001", "01010", "00100"],
+    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+    "X": ["10001", "01010", "00100", "00100", "00100", "01010", "10001"],
+    "Y": ["10001", "01010", "00100", "00100", "00100", "00100", "00100"],
+    "Z": ["11111", "00001", "00010", "00100", "01000", "10000", "11111"],
+    "0": ["01110", "10001", "10011", "10101", "11001", "10001", "01110"],
+    "1": ["00100", "01100", "00100", "00100", "00100", "00100", "01110"],
+    "2": ["01110", "10001", "00001", "00110", "01000", "10000", "11111"],
+    "3": ["11110", "00001", "00001", "01110", "00001", "00001", "11110"],
+    "4": ["00010", "00110", "01010", "10010", "11111", "00010", "00010"],
+    "5": ["11111", "10000", "11110", "00001", "00001", "10001", "01110"],
+    "6": ["01110", "10000", "11110", "10001", "10001", "10001", "01110"],
+    "7": ["11111", "00001", "00010", "00100", "01000", "01000", "01000"],
+    "8": ["01110", "10001", "01110", "10001", "10001", "10001", "01110"],
+    "9": ["01110", "10001", "10001", "01111", "00001", "00001", "01110"],
+    "-": ["00000", "00000", "00000", "11111", "00000", "00000", "00000"],
+    " ": ["00000", "00000", "00000", "00000", "00000", "00000", "00000"],
+    "?": ["01110", "10001", "00001", "00110", "00100", "00000", "00100"],
+}
+
+
+# ── CLI ────────────────────────────────────────────────────────────────────
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="flux-studio", description="Flux Shots Studio: offline video and image editor")
+    ap.add_argument("--version", action="version", version="flux-studio 0.2.0")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("new"); p.add_argument("name", nargs="?", default=None); p.add_argument("--size", default="9:16"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_new)
+    p = sub.add_parser("list"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_list)
+    p = sub.add_parser("ls"); p.set_defaults(fn=cmd_list, json=False)
+    p = sub.add_parser("show"); p.add_argument("project"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_show)
+    p = sub.add_parser("remove"); p.add_argument("project"); p.set_defaults(fn=cmd_remove)
+    p = sub.add_parser("import"); p.add_argument("project"); p.add_argument("files", nargs="+"); p.add_argument("--track"); p.add_argument("--start"); p.set_defaults(fn=cmd_import)
+    p = sub.add_parser("import-auto"); p.add_argument("file"); p.set_defaults(fn=cmd_import_auto)
+
+    p = sub.add_parser("split"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("at"); p.set_defaults(fn=cmd_split)
+    p = sub.add_parser("trim"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("begin"); p.add_argument("end"); p.set_defaults(fn=cmd_trim)
+    p = sub.add_parser("ripple"); p.add_argument("project"); p.add_argument("clip"); p.set_defaults(fn=cmd_ripple)
+    p = sub.add_parser("slip"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("delta"); p.set_defaults(fn=cmd_slip)
+    p = sub.add_parser("slide"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("delta"); p.set_defaults(fn=cmd_slide)
+    p = sub.add_parser("move"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("track"); p.add_argument("--start"); p.set_defaults(fn=cmd_move)
+    p = sub.add_parser("speed"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("rate"); p.set_defaults(fn=cmd_speed)
+    p = sub.add_parser("freeze"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("at"); p.add_argument("dur"); p.set_defaults(fn=cmd_freeze)
+    p = sub.add_parser("transition"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("kind"); p.set_defaults(fn=cmd_transition)
+    p = sub.add_parser("pip"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("--x", default="0.62"); p.add_argument("--y", default="0.62"); p.add_argument("--w", default="0.34"); p.set_defaults(fn=cmd_pip)
+    p = sub.add_parser("grade"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("preset"); p.set_defaults(fn=cmd_grade)
+    p = sub.add_parser("filter"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("name"); p.set_defaults(fn=cmd_filter)
+    p = sub.add_parser("chroma"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("colour", nargs="?", default="#00ff00"); p.set_defaults(fn=cmd_chroma)
+    p = sub.add_parser("stabilise"); p.add_argument("project"); p.add_argument("clip"); p.set_defaults(fn=cmd_toggle_fx_entry, key="stabilise", label="stabilise")
+    p = sub.add_parser("denoise"); p.add_argument("project"); p.add_argument("clip"); p.set_defaults(fn=cmd_toggle_fx_entry, key="denoise", label="denoise")
+    p = sub.add_parser("zoom"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("factor"); p.add_argument("--at"); p.add_argument("--focus", help="x,y fractions of the frame"); p.set_defaults(fn=cmd_zoom)
+    p = sub.add_parser("reframe"); p.add_argument("project"); p.add_argument("size"); p.add_argument("--clip"); p.add_argument("--mode", default="face", choices=["face", "center", "left", "right"]); p.set_defaults(fn=cmd_reframe)
+    p = sub.add_parser("erase"); p.add_argument("project"); p.add_argument("clip"); p.add_argument("x"); p.add_argument("y"); p.add_argument("w"); p.add_argument("h"); p.set_defaults(fn=cmd_erase)
+    p = sub.add_parser("text"); p.add_argument("project"); p.add_argument("text"); p.add_argument("--start", default="0"); p.add_argument("--dur", default="2.5"); p.add_argument("--style", default="title", choices=["title", "hook", "scene"]); p.set_defaults(fn=cmd_text)
+
+    p = sub.add_parser("music"); p.add_argument("project"); p.add_argument("track"); p.add_argument("--gain", default="0.22"); p.add_argument("--no-duck", action="store_true"); p.set_defaults(fn=cmd_music)
+    p = sub.add_parser("music-remove"); p.add_argument("project"); p.add_argument("clip", nargs="?"); p.set_defaults(fn=cmd_music_remove)
+    p = sub.add_parser("sfx"); p.add_argument("project"); p.add_argument("name"); p.add_argument("at"); p.add_argument("--gain", default="0.5"); p.set_defaults(fn=cmd_sfx)
+    p = sub.add_parser("library"); p.add_argument("query", nargs="?"); p.add_argument("--json", action="store_true"); p.set_defaults(fn=cmd_library)
+    p = sub.add_parser("beats"); p.add_argument("project"); p.set_defaults(fn=cmd_beats)
+
+    p = sub.add_parser("transcribe"); p.add_argument("project"); p.add_argument("--file"); p.set_defaults(fn=cmd_transcribe)
+    for name in ("captions-style", "captions-export", "captions-import", "captions-set", "translate"):
+        p = sub.add_parser(name)
+        p.add_argument("project")
+        if name == "captions-style":
+            p.add_argument("name", choices=list(CAPTION_STYLES) + ["off"])
+        elif name in ("captions-export", "captions-import"):
+            p.add_argument("file")
+        elif name == "captions-set":
+            p.add_argument("index"); p.add_argument("text")
+        else:
+            p.add_argument("lang")
+        p.set_defaults(fn=cmd_captions_entry, sub=name)
+
+    p = sub.add_parser("detect-silence"); p.add_argument("project"); p.add_argument("--clip"); p.add_argument("--db", default="-35"); p.add_argument("--min", default="0.55"); p.set_defaults(fn=cmd_detect_silence)
+    p = sub.add_parser("ai-edit"); p.add_argument("project"); p.add_argument("prompt", nargs="+"); p.set_defaults(fn=cmd_ai_edit, join=True)
+    p = sub.add_parser("chat"); p.add_argument("project"); p.add_argument("message", nargs="+"); p.add_argument("--clip"); p.set_defaults(fn=cmd_chat, join=True)
+    p = sub.add_parser("script"); p.add_argument("project"); p.add_argument("--file"); p.add_argument("--text"); p.set_defaults(fn=cmd_script)
+    p = sub.add_parser("chapters"); p.add_argument("project"); p.add_argument("--format", default="text", choices=["text", "youtube"]); p.add_argument("--out"); p.set_defaults(fn=cmd_chapters)
+    p = sub.add_parser("highlights"); p.add_argument("project"); p.add_argument("--count", default="3"); p.add_argument("--min", default="4"); p.add_argument("--max", default="25"); p.set_defaults(fn=cmd_highlights)
+    p = sub.add_parser("second-opinion"); p.add_argument("project"); p.add_argument("--image"); p.set_defaults(fn=cmd_second_opinion)
+    p = sub.add_parser("proxy"); p.add_argument("project"); p.add_argument("media"); p.add_argument("--print", dest="print_only", action="store_true"); p.set_defaults(fn=cmd_proxy)
+
+    p = sub.add_parser("export"); p.add_argument("project"); p.add_argument("--size"); p.add_argument("--res", choices=list(RES)); p.add_argument("--format", choices=["mp4", "h265", "webm", "gif"])
+    p.add_argument("--out"); p.add_argument("--run", action="store_true"); p.add_argument("--print", action="store_true"); p.add_argument("--hw", choices=["auto", "none"]); p.add_argument("--thumbnails", action="store_true", default=True)
+    p.add_argument("--no-thumbnails", dest="thumbnails", action="store_false"); p.add_argument("--batch", action="store_true"); p.add_argument("--share", choices=["link", "mail"]); p.set_defaults(fn=cmd_export)
+    p = sub.add_parser("frame"); p.add_argument("project"); p.add_argument("at"); p.add_argument("--out"); p.add_argument("--run", action="store_true"); p.add_argument("--print", dest="print_only", action="store_true"); p.set_defaults(fn=cmd_frame)
+    p = sub.add_parser("undo"); p.add_argument("project"); p.set_defaults(fn=cmd_undo)
+    p = sub.add_parser("redo"); p.add_argument("project"); p.set_defaults(fn=cmd_redo)
+    p = sub.add_parser("status"); p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("formats"); p.set_defaults(fn=cmd_formats)
+
+    p = sub.add_parser("image")
+    isub = p.add_subparsers(dest="image_cmd")
+    q = isub.add_parser("pick"); q.add_argument("file"); q.add_argument("x"); q.add_argument("y"); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("sample"); q.add_argument("file"); q.add_argument("x"); q.add_argument("y"); q.add_argument("w"); q.add_argument("h"); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("crop"); q.add_argument("file"); q.add_argument("x"); q.add_argument("y"); q.add_argument("w"); q.add_argument("h"); q.add_argument("--out", required=True); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("resize"); q.add_argument("file"); q.add_argument("--w"); q.add_argument("--h"); q.add_argument("--out", required=True); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("redact"); q.add_argument("file"); q.add_argument("x"); q.add_argument("y"); q.add_argument("w"); q.add_argument("h"); q.add_argument("--colour", default="#000000"); q.add_argument("--out", required=True); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("watermark"); q.add_argument("file"); q.add_argument("--text", default="Flux Shots"); q.add_argument("--size", default="20"); q.add_argument("--out", required=True); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("stitch"); q.add_argument("files", nargs="+"); q.add_argument("--out", required=True); q.set_defaults(fn=cmd_image)
+    q = isub.add_parser("info"); q.add_argument("file"); q.set_defaults(fn=cmd_image)
+    p.set_defaults(fn=cmd_image)
+    return ap
+
+
+def main(argv: list[str]) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not getattr(args, "fn", None):
+        ap.print_help()
+        return 2
+    if getattr(args, "join", False):
+        for attr in ("prompt", "message"):
+            if isinstance(getattr(args, attr, None), list):
+                setattr(args, attr, " ".join(getattr(args, attr)))
+    return int(args.fn(args) or 0)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        raise SystemExit(0)

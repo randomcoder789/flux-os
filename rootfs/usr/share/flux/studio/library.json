@@ -1,0 +1,241 @@
+{
+ "music": [
+  {
+   "id": "lofi",
+   "name": "Lofi Study Loop",
+   "mood": "lofi",
+   "tags": [
+    "chill",
+    "beats",
+    "study",
+    "relaxed"
+   ],
+   "bpm": 82,
+   "seconds": 3.0,
+   "path": "music-lofi.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "cinematic",
+   "name": "Cinematic Rise",
+   "mood": "cinematic",
+   "tags": [
+    "epic",
+    "film",
+    "trailer",
+    "dramatic"
+   ],
+   "bpm": 70,
+   "seconds": 3.4,
+   "path": "music-cinematic.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "upbeat",
+   "name": "Upbeat Launch",
+   "mood": "upbeat",
+   "tags": [
+    "happy",
+    "vlog",
+    "energetic",
+    "pop"
+   ],
+   "bpm": 120,
+   "seconds": 3.0,
+   "path": "music-upbeat.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "calm",
+   "name": "Calm Keys",
+   "mood": "calm",
+   "tags": [
+    "gentle",
+    "piano",
+    "tutorial",
+    "soft"
+   ],
+   "bpm": 84,
+   "seconds": 3.0,
+   "path": "music-calm.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "ambient",
+   "name": "Ambient Drift",
+   "mood": "ambient",
+   "tags": [
+    "space",
+    "background",
+    "drone",
+    "slow"
+   ],
+   "bpm": 60,
+   "seconds": 4.0,
+   "path": "music-ambient.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "trap",
+   "name": "Trap Bounce",
+   "mood": "trap",
+   "tags": [
+    "hiphop",
+    "beat",
+    "short",
+    "reel"
+   ],
+   "bpm": 100,
+   "seconds": 2.4,
+   "path": "music-trap.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "corporate",
+   "name": "Clean Corporate",
+   "mood": "corporate",
+   "tags": [
+    "business",
+    "explainer",
+    "product",
+    "light"
+   ],
+   "bpm": 96,
+   "seconds": 2.5,
+   "path": "music-corporate.wav",
+   "license": "Flux original (CC0)"
+  }
+ ],
+ "sfx": [
+  {
+   "id": "whoosh",
+   "name": "Whoosh",
+   "mood": "",
+   "tags": [
+    "transition",
+    "swish",
+    "cut"
+   ],
+   "seconds": 0.55,
+   "path": "sfx-whoosh.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "pop",
+   "name": "Pop",
+   "mood": "",
+   "tags": [
+    "text",
+    "bubble",
+    "notify"
+   ],
+   "seconds": 0.16,
+   "path": "sfx-pop.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "click",
+   "name": "Click",
+   "mood": "",
+   "tags": [
+    "ui",
+    "tick",
+    "tap"
+   ],
+   "seconds": 0.05,
+   "path": "sfx-click.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "ding",
+   "name": "Ding",
+   "mood": "",
+   "tags": [
+    "notify",
+    "bell",
+    "success"
+   ],
+   "seconds": 0.9,
+   "path": "sfx-ding.wav",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "riser",
+   "name": "Riser",
+   "mood": "",
+   "tags": [
+    "build",
+    "suspense",
+    "transition"
+   ],
+   "seconds": 1.0,
+   "path": "sfx-riser.wav",
+   "license": "Flux original (CC0)"
+  }
+ ],
+ "broll": [
+  {
+   "id": "sunset",
+   "name": "Sunset Gradient",
+   "mood": "warm",
+   "tags": [
+    "warm",
+    "vertical",
+    "background"
+   ],
+   "seconds": 3.0,
+   "path": "broll-sunset.png",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "ocean",
+   "name": "Ocean Waves",
+   "mood": "water",
+   "tags": [
+    "water",
+    "blue",
+    "calm"
+   ],
+   "seconds": 3.0,
+   "path": "broll-ocean.png",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "forest",
+   "name": "Forest Mist",
+   "mood": "green",
+   "tags": [
+    "green",
+    "nature"
+   ],
+   "seconds": 3.0,
+   "path": "broll-forest.png",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "city",
+   "name": "City Night",
+   "mood": "urban",
+   "tags": [
+    "urban",
+    "dark"
+   ],
+   "seconds": 3.0,
+   "path": "broll-city.png",
+   "license": "Flux original (CC0)"
+  },
+  {
+   "id": "grid",
+   "name": "Studio Grid",
+   "mood": "tech",
+   "tags": [
+    "tech",
+    "product",
+    "grid"
+   ],
+   "seconds": 3.0,
+   "path": "broll-grid.png",
+   "license": "Flux original (CC0)"
+  }
+ ]
+}

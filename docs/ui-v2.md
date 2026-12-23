@@ -148,12 +148,19 @@ that filters every setting on every page, and these tabs:
    window is dragged to an edge; `flux-snap preview left|right|top|max|off`
    calls the `snap-preview` IPC. The preview tiles are not yet driven by the
    compositor's own drag events.
-4. **Screenshot tool (Flux Shots)** - `flux-screenshot area|full|window|
-   delayed|copy|ocr|ai|record|last` and the editor (`flux-screenshot editor`,
-   taskbar "shots" icon, `shots open PATH` IPC). `FluxShotEditor.qml` shows the
-   shot on a canvas with Arrow, Box, Blur (mosaic), Text, Undo, Copy, Save
-   (to `~/Pictures/Flux Shots`), and Send to Flux AI (`flux-ai-client` in the
-   terminal). The Flux Shots Studio video editor is not built in this wave.
+4. **Screenshot tool (Flux Shots) and Flux Shots Studio** - `flux-screenshot
+   area|full|window|delayed|scroll|pick|ruler|copy|ocr|qr|redact|crop|resize|
+   watermark|share|ai|pin|studio|record|last` and the editor
+   (`flux-screenshot editor`, taskbar "shots" icon, `shots open PATH` IPC).
+   `FluxShotEditor.qml` shows the shot on a canvas with Arrow, Box, Blur
+   (mosaic), Redact, Step numbers, Text, Spotlight and Crop, plus OCR, QR,
+   colour pick, ruler, pin, watermark, Flux Link share, Studio and Send to
+   Flux AI. `FluxPin.qml` pins a shot on top. `FluxRecPill.qml` shows the
+   recorder timer in the top bar. Flux Shots Studio is the built-in offline
+   video editor: `flux-studio` (EDL to ffmpeg engine), `FluxStudio.qml`
+   (projects, preview, timeline, Flux AI chat, export sheet), `studio open`
+   IPC, `~/.local/share/flux/studio` projects and the offline music/SFX/b-roll
+   library in `/usr/share/flux/studio`. See `docs/shots-studio.md`.
 5. **Notification history** - every arrival is appended with
    `flux-notifs add APP TEXT` to `~/.local/state/flux/notifications.jsonl`
    (last 200 kept). The notification panel has a Notifications / History tab

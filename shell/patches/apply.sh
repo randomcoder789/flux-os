@@ -57,6 +57,10 @@ cp -f "$SELF_DIR/overlays/FluxQuickSettings.qml" "$DEST/src/windows/FluxQuickSet
 cp -f "$SELF_DIR/overlays/FluxLayoutPicker.qml" "$DEST/src/windows/FluxLayoutPicker.qml"
 cp -f "$SELF_DIR/overlays/FluxSnapPreview.qml" "$DEST/src/windows/FluxSnapPreview.qml"
 cp -f "$SELF_DIR/overlays/FluxShotEditor.qml" "$DEST/src/windows/FluxShotEditor.qml"
+# Flux Shots Studio: video editor, pinned shot card and recording pill.
+cp -f "$SELF_DIR/overlays/FluxStudio.qml" "$DEST/src/windows/FluxStudio.qml"
+cp -f "$SELF_DIR/overlays/FluxPin.qml" "$DEST/src/windows/FluxPin.qml"
+cp -f "$SELF_DIR/overlays/FluxRecPill.qml" "$DEST/src/components/FluxRecPill.qml"
 
 python - "$DEST" <<'PY'
 from pathlib import Path
@@ -484,6 +488,10 @@ patch("src/state/Popups.qml", [
         '    property string snapPreviewZone: ""\n'
         '    property bool shotsOpen:         false\n'
         '    property string shotsPath:       ""\n'
+        '    property bool studioOpen:        false\n'
+        '    property string studioPath:      ""\n'
+        '    property bool pinOpen:           false\n'
+        '    property string pinPath:         ""\n'
         '    property bool cheatSheetOpen:    false\n',
     ),
     (
@@ -505,6 +513,10 @@ patch("src/state/Popups.qml", [
         '        snapPreviewZone   = ""\n'
         '        shotsOpen         = false\n'
         '        shotsPath         = ""\n'
+        '        studioOpen        = false\n'
+        '        studioPath        = ""\n'
+        '        pinOpen           = false\n'
+        '        pinPath           = ""\n'
         '        cheatSheetOpen    = false\n'
         '        notificationReplyId = null\n',
     ),
@@ -691,6 +703,25 @@ patch("src/state/IpcManager.qml", [
         '            Popups.shotsOpen = false\n'
         '            return "shots closed"\n'
         '        }\n'
+        '        function pin(path: string): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.pinPath = path\n'
+        '            Popups.pinOpen = true\n'
+        '            return "shots pin " + path\n'
+        '        }\n'
+        '    }\n'
+        '    property var studio: IpcHandler {\n'
+        '        target: "studio"\n'
+        '        function open(path: string): string {\n'
+        '            Popups.closeAll()\n'
+        '            Popups.studioPath = path\n'
+        '            Popups.studioOpen = true\n'
+        '            return "studio open " + path\n'
+        '        }\n'
+        '        function close(): string {\n'
+        '            Popups.studioOpen = false\n'
+        '            return "studio closed"\n'
+        '        }\n'
         '    }\n'
         '    property var dashboardHome: IpcHandler {\n',
     ),
@@ -760,6 +791,14 @@ patch("shell.qml", [
         '                        LazyLoader {\n'
         '                            active: Popups.shotsOpen\n'
         '                            FluxShotEditor { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.studioOpen\n'
+        '                            FluxStudio { screen: modelData }\n'
+        '                        }\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.pinOpen\n'
+        '                            FluxPin { screen: modelData }\n'
         '                        }\n'
         '                        FluxSnapPreview { screen: modelData }\n',
     ),

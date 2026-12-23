@@ -180,6 +180,9 @@ files = [
     "src/windows/FluxLayoutPicker.qml",
     "src/windows/FluxSnapPreview.qml",
     "src/windows/FluxShotEditor.qml",
+    "src/windows/FluxStudio.qml",
+    "src/windows/FluxPin.qml",
+    "src/components/FluxRecPill.qml",
 ]
 for rel in files:
     p = root / rel
@@ -222,10 +225,10 @@ for rel in files:
 checks = {
     "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()", "FluxTheme.blur"],
     "src/windows/Border.qml": ["fluxRightSwipe", "fluxLeftSwipe", "fluxBottomSwipe", "keyboard-toggle"],
-    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"', 'target: "quick-settings"', 'target: "snap-layouts"', 'target: "snap-preview"', 'target: "shots"'],
-    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen", "quickSettingsOpen", "layoutsOpen", "snapPreviewZone", "shotsOpen", "shotsPath"],
-    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }", "FluxTaskbar { screen: modelData }", "active: Popups.quickSettingsOpen", "FluxQuickSettings { screen: modelData }", "active: Popups.layoutsOpen", "FluxLayoutPicker { screen: modelData }", "active: Popups.shotsOpen", "FluxShotEditor { screen: modelData }", "FluxSnapPreview { screen: modelData }"],
-    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "FluxTimerPill {}", "FluxClock { screenName: root.screenName }", "case \"battery\"", "case \"network\"", "case \"ram\"", "FluxRamPill {}"],
+    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"', 'target: "quick-settings"', 'target: "snap-layouts"', 'target: "snap-preview"', 'target: "shots"', 'target: "studio"'],
+    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen", "quickSettingsOpen", "layoutsOpen", "snapPreviewZone", "shotsOpen", "shotsPath", "studioOpen", "studioPath", "pinOpen", "pinPath"],
+    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }", "FluxTaskbar { screen: modelData }", "active: Popups.quickSettingsOpen", "FluxQuickSettings { screen: modelData }", "active: Popups.layoutsOpen", "FluxLayoutPicker { screen: modelData }", "active: Popups.shotsOpen", "FluxShotEditor { screen: modelData }", "active: Popups.studioOpen", "FluxStudio { screen: modelData }", "active: Popups.pinOpen", "FluxPin { screen: modelData }", "FluxSnapPreview { screen: modelData }"],
+    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "FluxTimerPill {}", "FluxClock { screenName: root.screenName }", "case \"battery\"", "case \"network\"", "case \"ram\"", "FluxRamPill {}", "FluxRecPill {}"],
     "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction", "presetName", "taskbarStyle", "centerWidth", "appThemes", "widgets"],
     "src/windows/FluxRadial.qml": ["radial", "flux-radial", "AI Shot", "Snap", "Popups.radialOpen"],
     "src/windows/FluxQuickNote.qml": ["quick-note", "flux-quicknote", "Send to Flux AI", "Popups.quickNoteOpen", "summarise"],
@@ -245,7 +248,10 @@ checks = {
     "src/windows/FluxQuickSettings.qml": ["quick-settings", "Brightness", "Volume", "Wi-Fi", "Do Not Disturb", "Saver mode", "flux-saver", "flux-optimise trim"],
     "src/windows/FluxLayoutPicker.qml": ["snap-layouts", "columns2", "columns3", "bigsmall", "flux-snap"],
     "src/windows/FluxSnapPreview.qml": ["snapPreviewZone", "flux-snap-preview", "Release to snap"],
-    "src/windows/FluxShotEditor.qml": ["shots", "canvas.save", "flux-ai-client", "drawOne", "blur", "arrow"],
+    "src/windows/FluxShotEditor.qml": ["shots", "canvas.save", "flux-ai-client", "drawOne", "blur", "arrow", "redact", "spotlight", "Ruler", "Flux Link"],
+    "src/windows/FluxStudio.qml": ["flux-studio", "import-auto", "Flux AI edit", "Export now", "Popups.studioOpen"],
+    "src/windows/FluxPin.qml": ["Pinned shot", "flux-screenshot", "Popups.pinOpen"],
+    "src/components/FluxRecPill.qml": ["recording.start", "recording.paused", "record", "Paused"],
     "src/services/notifications/NotificationService.qml": ["flux-notifs", "notification history"],
     "src/windows/TopBar.qml": ["FluxTheme.centerWidth"],
     "src/theme/ThemeSet.qml": ["FluxTheme.radius", "FluxTheme.barHeight", "FluxTheme.fontScale", "FluxTheme.touchMode", "FluxTheme.animation"],
@@ -418,6 +424,9 @@ required=(
   shell/patches/overlays/FluxSettingsPanel.qml shell/patches/overlays/FluxRamPill.qml
   shell/patches/overlays/FluxTimerPill.qml shell/patches/overlays/FluxTaskbar.qml shell/patches/overlays/FluxQuickSettings.qml
   shell/patches/overlays/FluxLayoutPicker.qml shell/patches/overlays/FluxSnapPreview.qml shell/patches/overlays/FluxShotEditor.qml
+  shell/patches/overlays/FluxStudio.qml shell/patches/overlays/FluxPin.qml shell/patches/overlays/FluxRecPill.qml
+  rootfs/usr/local/bin/flux-studio rootfs/usr/share/flux/studio/library.json rootfs/usr/share/flux/studio/music-lofi.wav
+  docs/shots-studio.md tests/test-shots-studio.sh
   rootfs/usr/local/bin/flux-optimise rootfs/usr/local/bin/flux-taskbar rootfs/usr/local/bin/flux-widgets rootfs/usr/local/bin/flux-notifs
   rootfs/usr/local/bin/flux-snap rootfs/usr/local/bin/flux-chats rootfs/usr/local/bin/flux-saver
   rootfs/etc/systemd/system/flux-optimise.service rootfs/etc/systemd/system/flux-optimise.timer
@@ -859,7 +868,7 @@ if grep -q 'pkgname=flux-monitor' monitor/PKGBUILD && grep -q 'Qt6::Widgets' mon
 else
   bad "Flux Monitor build wiring missing"
 fi
-if grep -q 'FluxTaskbar' shell/patches/apply.sh && grep -q 'FluxQuickSettings' shell/patches/apply.sh && grep -q 'FluxShotEditor' shell/patches/apply.sh && grep -q 'FluxTimerPill' shell/patches/apply.sh && grep -q 'FluxLayoutPicker' shell/patches/apply.sh && grep -q 'FluxSnapPreview' shell/patches/apply.sh && grep -q 'quickSettingsOpen' shell/patches/apply.sh && grep -q 'target: \"quick-settings\"' shell/patches/apply.sh && grep -q 'target: \"snap-preview\"' shell/patches/apply.sh && grep -q 'target: \"shots\"' shell/patches/apply.sh && grep -q 'flux-notifs' shell/patches/apply.sh && grep -q 'FluxTheme.centerWidth' shell/patches/apply.sh; then
+if grep -q 'FluxTaskbar' shell/patches/apply.sh && grep -q 'FluxQuickSettings' shell/patches/apply.sh && grep -q 'FluxShotEditor' shell/patches/apply.sh && grep -q 'FluxTimerPill' shell/patches/apply.sh && grep -q 'FluxLayoutPicker' shell/patches/apply.sh && grep -q 'FluxSnapPreview' shell/patches/apply.sh && grep -q 'quickSettingsOpen' shell/patches/apply.sh && grep -q 'target: \"quick-settings\"' shell/patches/apply.sh && grep -q 'target: \"snap-preview\"' shell/patches/apply.sh && grep -q 'target: \"shots\"' shell/patches/apply.sh && grep -q 'FluxStudio' shell/patches/apply.sh && grep -q 'FluxPin' shell/patches/apply.sh && grep -q 'FluxRecPill' shell/patches/apply.sh && grep -q 'target: \"studio\"' shell/patches/apply.sh && grep -q 'studioOpen' shell/patches/apply.sh && grep -q 'pinOpen' shell/patches/apply.sh && grep -q 'flux-notifs' shell/patches/apply.sh && grep -q 'FluxTheme.centerWidth' shell/patches/apply.sh; then
   pass "UI v2 overlays, IPC and notification history are wired into apply.sh"
 else
   bad "UI v2 apply.sh wiring missing"
@@ -874,6 +883,28 @@ if grep -q 'UI v2' docs/ui-v2.md && grep -q 'midnight-blue' docs/ui-v2.md && gre
   pass "UI v2 and theme docs cover presets, taskbar, Monitor and optimiser"
 else
   bad "UI v2 docs incomplete"
+fi
+
+# ── 11e. Flux Shots Studio: screenshot extras, recorder and video editor ────
+if bash tests/test-shots-studio.sh >"$TMP/studio.log" 2>&1; then
+  pass "Flux Shots Studio tests (engine, image tools, captions, export, screenshot CLI)"
+else
+  bad "Flux Shots Studio tests:"; cat "$TMP/studio.log" >&2
+fi
+if grep -q '^ffmpeg$' packages/base.list && grep -q '^wl-screenrec$' packages/base.list && grep -q '^python-pillow$' packages/base.list && grep -q '^tesseract$' packages/base.list && grep -q '^zbar$' packages/base.list && grep -q '^mpv$' packages/base.list && grep -q '^rubberband$' packages/base.list && grep -q '^ffmpeg$' profiles/flux/packages.x86_64 && grep -q '^tesseract-data-eng$' profiles/flux/packages.x86_64 && grep -q '^zbar$' profiles/flux/packages.x86_64; then
+  pass "Flux Shots packages (ffmpeg, wl-screenrec, Pillow, tesseract, zbar, mpv, rubberband) are in base and profile lists"
+else
+  bad "Flux Shots packages missing from base/profile lists"
+fi
+if grep -q 'Flux Shots Studio' docs/shots-studio.md && grep -q 'flux-screenshot record start' docs/shots-studio.md && grep -q 'ai-edit' docs/shots-studio.md && grep -q 'Flux Shots Studio' docs/ui-v2.md && grep -q 'flux-studio' rootfs/usr/local/bin/flux-screenshot; then
+  pass "Flux Shots docs cover the screenshot tools, recorder and Studio editor"
+else
+  bad "Flux Shots docs or screenshot CLI wiring incomplete"
+fi
+if grep -q 'studioOpen' shell/patches/overlays/FluxShotEditor.qml && grep -q '"pin"' shell/patches/overlays/FluxShotEditor.qml && grep -q 'studio open' rootfs/usr/local/bin/flux-screenshot && grep -q 'shots pin' rootfs/usr/local/bin/flux-screenshot && grep -q 'import-auto' rootfs/usr/local/bin/flux-screenshot && grep -q 'image stitch' rootfs/usr/local/bin/flux-screenshot; then
+  pass "shot editor opens Studio and Pin, and the screenshot CLI calls the engine"
+else
+  bad "shot editor or screenshot CLI wiring missing"
 fi
 
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────
