@@ -103,6 +103,7 @@ flux-files
 flux-ai
 flux-red
 flux-camera
+flux-monitor
 nmap
 zaproxy
 hashcat

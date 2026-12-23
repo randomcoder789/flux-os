@@ -21,18 +21,18 @@
 namespace flux::theme {
 
 struct Colors {
-    QString background = QStringLiteral("#141821");
-    QString surface = QStringLiteral("#1d222c");
-    QString surfaceHigh = QStringLiteral("#252b36");
-    QString border = QStringLiteral("#353b47");
-    QString text = QStringLiteral("#f0e9dd");
-    QString subtext = QStringLiteral("#b9b1a5");
-    QString muted = QStringLiteral("#8d877f");
-    QString accent = QStringLiteral("#8b7cf6");
-    QString accent2 = QStringLiteral("#2dd4bf");
-    QString onAccent = QStringLiteral("#ffffff");
+    QString background = QStringLiteral("#101624");
+    QString surface = QStringLiteral("#161e30");
+    QString surfaceHigh = QStringLiteral("#1e2840");
+    QString border = QStringLiteral("#1a2437");
+    QString text = QStringLiteral("#eaf0fb");
+    QString subtext = QStringLiteral("#aab8d4");
+    QString muted = QStringLiteral("#7f8db0");
+    QString accent = QStringLiteral("#6ea8ff");
+    QString accent2 = QStringLiteral("#8b7cf6");
+    QString onAccent = QStringLiteral("#0c1220");
     double panelOpacity = 0.94;
-    int radius = 14;
+    int radius = 20;
     int barHeight = 44;
     int blur = 0;
     double fontScale = 1.0;
@@ -49,14 +49,20 @@ inline QString configPath()
     return base + QStringLiteral("/flux/theme.json");
 }
 
-inline Colors load()
+inline Colors load(const QString &app = QString())
 {
     Colors c;
     QFile f(configPath());
     if (!f.open(QIODevice::ReadOnly)) return c;
     const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
     if (o.isEmpty()) return c;
-    const QJsonObject cols = o.value(QStringLiteral("colors")).toObject();
+    QJsonObject cols = o.value(QStringLiteral("colors")).toObject();
+    // Per-app theme: apps[app] holds a full colour set when pinned to a preset.
+    if (!app.isEmpty()) {
+        const QJsonObject apps = o.value(QStringLiteral("apps")).toObject();
+        const QJsonObject mine = apps.value(app).toObject();
+        if (!mine.isEmpty()) cols = mine;
+    }
     auto col = [&](const char *key, const QString &fallback) {
         const QString v = cols.value(QLatin1String(key)).toString();
         return v.isEmpty() ? fallback : v;
@@ -82,13 +88,13 @@ inline Colors load()
     c.widgets = o.value(QStringLiteral("widgets")).toBool(true);
     c.mode = o.value(QStringLiteral("mode")).toString(c.mode);
     if (c.fontScale < 0.8 || c.fontScale > 1.5) c.fontScale = 1.0;
-    if (c.radius < 0 || c.radius > 40) c.radius = 14;
+    if (c.radius < 0 || c.radius > 40) c.radius = 20;
     return c;
 }
 
 inline QString styleSheet(const QString &app = QString())
 {
-    const Colors c = load();
+    const Colors c = load(app);
     const int scale = c.fontScale;
     auto fs = [scale](int px) { return QString::number(qMax(8, int(px * scale + 0.5))); };
     const int btnH = c.touchMode ? 48 : 40;
@@ -121,9 +127,9 @@ inline QString styleSheet(const QString &app = QString())
     return s;
 }
 
-inline void applyPalette(QApplication &app)
+inline void applyPalette(QApplication &app, const QString &appName = QString())
 {
-    const Colors c = load();
+    const Colors c = load(appName);
     QPalette p;
     p.setColor(QPalette::Window, QColor(c.background));
     p.setColor(QPalette::WindowText, QColor(c.text));
@@ -144,7 +150,7 @@ inline void applyPalette(QApplication &app)
 
 inline void apply(QApplication &app, const QString &appName)
 {
-    applyPalette(app);
+    applyPalette(app, appName);
     app.setStyleSheet(styleSheet(appName));
     if (app.property("fluxThemeWatcher").toBool()) return;
     app.setProperty("fluxThemeWatcher", true);
@@ -153,7 +159,7 @@ inline void apply(QApplication &app, const QString &appName)
     watcher->addPath(path);
     watcher->addPath(QFileInfo(path).absolutePath());
     auto refresh = [&app, appName]() {
-        applyPalette(app);
+        applyPalette(app, appName);
         app.setStyleSheet(styleSheet(appName));
         const auto widgets = QApplication::topLevelWidgets();
         for (QWidget *w : widgets) {

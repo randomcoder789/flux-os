@@ -3,14 +3,16 @@
 calamares
 wvkbd
 onedrive-abraunegg
-# Flux Browser, Flux Office, Flux Files, Flux AI, Flux Red and Flux Camera are
-# local source in browser/, office/, files/, ai/, red/ and camera/.
+# Flux Browser, Flux Office, Flux Files, Flux AI, Flux Red, Flux Camera and
+# Flux Monitor are local source in browser/, office/, files/, ai/, red/,
+# camera/ and monitor/.
 flux-browser
 flux-office
 flux-files
 flux-ai
 flux-red
 flux-camera
+flux-monitor
 # Python libraries from the AUR needed by dnsrecon and theHarvester.
 python-limits
 python-slowapi

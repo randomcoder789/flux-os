@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Shots
+Comment=Screenshot tool: region capture, arrows, blur, text, copy, save, send to Flux AI
+Exec=/usr/local/bin/flux-screenshot editor
+Icon=/usr/share/flux/icons/flux-shots.svg
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;shot;capture;annotate;record;
+StartupNotify=true

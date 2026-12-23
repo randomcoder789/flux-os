@@ -1,38 +1,64 @@
 # Flux theme file. Copy this to ~/.config/flux/theme.toml and edit it, or use
 # Flux Settings -> Appearance, `flux theme`, or `flux mode`.
 # See docs/theme.md for every option.
+#
+# Six presets ship: midnight-blue (default), forest-night, ocean-deep,
+# monochrome, nord-frost, terminal-green. Every preset uses radius 20, a flat
+# taskbar and a soft border (border mixed with 60% panel colour).
+# Use `flux theme preset <name>` or `flux-theme preset <name>`.
 
 [appearance]
+# Preset name, or "custom" after hand-edited colours.
+preset = "midnight-blue"
 # "dark", "light" or "system"
 mode = "dark"
-# Flux signature accent: violet, with a teal partner for gradients.
-accent = "#8b7cf6"
-accent2 = "#2dd4bf"
-panel = "#141821"
+accent = "#6ea8ff"
+accent2 = "#8b7cf6"
+panel = "#101624"
 panel_opacity = 0.94
 # 0 turns blur off. 0-100. Blur is only used by optional effects.
 blur = 0
 # Corner radius in pixels.
-radius = 14
+radius = 20
 # Top bar height in pixels.
 bar_height = 44
 # Font scale: 0.8 to 1.5.
 font_scale = 1.0
-wallpaper = "/usr/share/flux/wallpapers/flux-default.png"
-# Motion is off by default. The clock tick stays small and light.
+wallpaper = "/usr/share/flux/wallpapers/midnight-blue.png"
+# Motion is off by default.
 animation = false
 # Bigger buttons and targets for finger use on the Surface.
 touch_mode = false
-# Show the small desktop clock/mode widget.
-widgets = true
+# Desktop widgets (Widget gallery in Settings -> Appearance).
+widgets = false
+# Taskbar style: "flat" (docked to the bottom edge), "floating" or "pill".
+taskbar = "flat"
+# Width of the top-centre bubble (wide horizontal pill), in pixels.
+center_width = 300
+# How much panel colour is mixed into the border (0-0.9). 0.60 = faint lines.
+border_softness = 0.60
 
 [bar]
-# Which items show, and their order, left to right.
-# Valid items: ai, security, clock, battery, network, ram.
-items = ["security", "ai", "clock", "battery", "network"]
+# Which items show in the top bar right cluster, left to right.
+# Valid items: ai, security, timer, clock, battery, network, ram.
+items = ["security", "ai", "timer", "clock"]
 
 [mode]
 name = "default"
 
 [ai]
 wheel_actions = ["explain", "fix", "summarise", "rewrite", "screenshot"]
+
+[apps]
+# "system" follows the theme above. Or pin one of the six presets.
+browser = "system"
+office = "system"
+files = "system"
+ai = "system"
+red = "system"
+camera = "system"
+settings = "system"
+monitor = "system"
+shots = "system"
+link = "system"
+terminal = "system"

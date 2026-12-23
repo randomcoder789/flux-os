@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Monitor
+Comment=Task manager: processes, Trim RAM, freeze, priorities, protect, per-app volume
+Exec=/usr/bin/flux-monitor
+Icon=/usr/share/flux/icons/flux-monitor.svg
+Terminal=false
+Categories=System;Monitor;
+Keywords=task;manager;monitor;memory;ram;process;trim;
+StartupNotify=true
+StartupWMClass=flux-monitor

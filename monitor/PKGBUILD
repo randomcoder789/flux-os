@@ -1,0 +1,21 @@
+# Maintainer: Flux contributors
+pkgname=flux-monitor
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Flux Monitor task manager: processes, safe Trim RAM, freeze, priorities, protect, per-app volume"
+arch=('x86_64')
+license=('MIT')
+depends=('qt6-base')
+makedepends=('cmake' 'ninja')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/srcroot"
+  cmake -S . -B "$startdir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$startdir/build"
+}
+
+package() {
+  install -Dm755 "$startdir/build/flux-monitor" "$pkgdir/usr/bin/flux-monitor"
+}

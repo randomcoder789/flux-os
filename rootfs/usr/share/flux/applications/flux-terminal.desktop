@@ -3,6 +3,6 @@ Type=Application
 Name=Terminal
 Comment=Foot terminal
 Exec=/usr/local/bin/flux-terminal
-Icon=utilities-terminal
+Icon=/usr/share/flux/icons/flux-terminal.svg
 Terminal=false
 Categories=System;TerminalEmulator;
