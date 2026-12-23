@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# flux-hostblock - blocked domains for Focus and Red modes (in /etc/hosts).
+#
+# A marked block is added and removed; nothing else in the file is touched.
+# The list comes from flux-prefs focus.hosts (editable in Settings).
+set -euo pipefail
+
+HOSTS_FILE="${FLUX_HOSTS_FILE:-/etc/hosts}"
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+BEGIN="# BEGIN FLUX FOCUS"
+END="# END FLUX FOCUS"
+if [ "${FLUX_SUDO+set}" = "set" ]; then SUDO="$FLUX_SUDO"
+elif [ "$(id -u)" -eq 0 ] || [ -w "$HOSTS_FILE" ]; then SUDO=""
+elif command -v sudo >/dev/null 2>&1; then SUDO="sudo -n"
+else SUDO=""; fi
+
+writable() {
+  if [ -n "$SUDO" ]; then $SUDO test -w "$HOSTS_FILE" 2>/dev/null; return; fi
+  [ -w "$HOSTS_FILE" ]
+}
+
+read_hosts() { if [ -n "$SUDO" ]; then $SUDO cat "$HOSTS_FILE"; else cat "$HOSTS_FILE"; fi; }
+
+strip_block() {
+  awk -v b="$BEGIN" -v e="$END" '
+    $0 == b { skip = 1; next }
+    $0 == e { skip = 0; next }
+    !skip { print }
+  '
+}
+
+list_hosts() {
+  "$PREFS" get focus.hosts | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' | sort -u
+}
+
+apply_block() {
+  local tmp clean
+  [ -f "$HOSTS_FILE" ] || return 1
+  if ! writable; then
+    echo "flux-hostblock: cannot write $HOSTS_FILE (needs root)" >&2
+    return 1
+  fi
+  tmp="$(mktemp)"
+  clean="$(mktemp)"
+  read_hosts | strip_block > "$clean"
+  {
+    cat "$clean"
+    printf '%s\n' "$BEGIN"
+    list_hosts | while IFS= read -r d; do
+      printf '0.0.0.0 %s\n' "$d"
+      printf ':: %s\n' "$d"
+    done
+    printf '%s\n' "$END"
+  } > "$tmp"
+  if [ -n "$SUDO" ]; then $SUDO tee "$HOSTS_FILE" >/dev/null < "$tmp"; else cat "$tmp" > "$HOSTS_FILE"; fi
+  rm -f "$tmp" "$clean"
+}
+
+clear_block() {
+  local tmp clean
+  [ -f "$HOSTS_FILE" ] || return 0
+  grep -qF "$BEGIN" "$HOSTS_FILE" 2>/dev/null || return 0
+  if ! writable; then
+    echo "flux-hostblock: cannot write $HOSTS_FILE (needs root)" >&2
+    return 1
+  fi
+  tmp="$(mktemp)"
+  clean="$(mktemp)"
+  read_hosts | strip_block > "$clean"
+  sed -e '${/^$/d;}' "$clean" > "$tmp"
+  if [ -n "$SUDO" ]; then $SUDO tee "$HOSTS_FILE" >/dev/null < "$tmp"; else cat "$tmp" > "$HOSTS_FILE"; fi
+  rm -f "$tmp" "$clean"
+}
+
+case "${1:-status}" in
+  apply|on)
+    apply_block
+    printf 'Focus block is on (%s domains)\n' "$(list_hosts | wc -l | tr -d ' ')"
+    ;;
+  clear|off)
+    clear_block
+    printf 'Focus block is off\n'
+    ;;
+  status)
+    if [ -f "$HOSTS_FILE" ] && grep -qF "$BEGIN" "$HOSTS_FILE"; then echo "on"; else echo "off"; fi
+    ;;
+  list)
+    list_hosts
+    ;;
+  *) echo "usage: flux-hostblock [apply|clear|status|list]" >&2; exit 2 ;;
+esac

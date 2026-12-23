@@ -48,7 +48,8 @@ done
 mkdir -p "$ROOTFS/usr/share/flux/tests"
 cp -f "$FLUX_ROOT/tests/measure-idle.sh" "$ROOTFS/usr/share/flux/tests/measure-idle.sh"
 cp -f "$FLUX_ROOT/tests/measure-app-ram.sh" "$ROOTFS/usr/share/flux/tests/measure-app-ram.sh"
-chmod 0755 "$ROOTFS/usr/share/flux/tests/measure-idle.sh" "$ROOTFS/usr/share/flux/tests/measure-app-ram.sh"
+cp -f "$FLUX_ROOT/tests/measure-load-ram.sh" "$ROOTFS/usr/share/flux/tests/measure-load-ram.sh"
+chmod 0755 "$ROOTFS/usr/share/flux/tests/measure-idle.sh" "$ROOTFS/usr/share/flux/tests/measure-app-ram.sh" "$ROOTFS/usr/share/flux/tests/measure-load-ram.sh"
 
 # Make sure scripts keep their executable bit after copying from Windows hosts.
 chmod 0755 "$ROOTFS"/usr/local/bin/flux* "$ROOTFS"/usr/local/bin/flux "$ROOTFS"/usr/share/wayland-sessions/* 2>/dev/null || true

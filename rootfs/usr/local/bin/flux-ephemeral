@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# flux-ephemeral - ephemeral MAC address and hostname toggle for untrusted Wi-Fi.
+#
+#   flux-ephemeral on|off|toggle|status
+#
+# MAC: iwd/systemd-networkd in Flux already use random MAC addresses
+# (/etc/systemd/network/99-flux-wifi-random.link). Turning the toggle on makes
+# sure that policy is in place and sets a random hostname. Turning it off
+# restores the previous hostname. Needs root for hostnamectl; without it the
+# command still reports the new random identity.
+set -euo pipefail
+
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+STATE="${XDG_CACHE_HOME:-$HOME/.cache}/flux/ephemeral"
+LINKFILE="${FLUX_LINKFILE:-/etc/systemd/network/99-flux-wifi-random.link}"
+HOSTNAMECTL="${FLUX_HOSTNAMECTL:-hostnamectl}"
+if [ "${FLUX_SUDO+set}" = "set" ]; then SUDO="$FLUX_SUDO"
+elif [ "$(id -u)" -eq 0 ]; then SUDO=""
+elif command -v sudo >/dev/null 2>&1; then SUDO="sudo -n"
+else SUDO=""; fi
+mkdir -p "$STATE"
+
+rand_name() {
+  python3 - <<'PY'
+import secrets, string
+alphabet = string.ascii_lowercase + string.digits
+print("flux-" + "".join(secrets.choice(alphabet) for _ in range(6)))
+PY
+}
+
+rand_mac() {
+  python3 - <<'PY'
+import secrets
+b = [secrets.randbelow(256) for _ in range(6)]
+b[0] = (b[0] & 0xfe) | 0x02  # locally administered, unicast
+print(":".join(f"{x:02x}" for x in b))
+PY
+}
+
+current_host() { hostname 2>/dev/null || cat /proc/sys/kernel/hostname 2>/dev/null || echo unknown; }
+
+on() {
+  local old new
+  old="$(current_host)"
+  [ -f "$STATE/original" ] || printf '%s\n' "$old" > "$STATE/original"
+  new="$(rand_name)"
+  if [ -n "$SUDO" ]; then $SUDO "$HOSTNAMECTL" set-hostname "$new" >/dev/null 2>&1 || true
+  else "$HOSTNAMECTL" set-hostname "$new" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' "$new" > "$STATE/hostname"
+  rand_mac > "$STATE/mac"
+  "$PREFS" set ephemeral.enabled true >/dev/null
+  printf 'Ephemeral identity on: hostname %s, MAC %s\n' "$new" "$(cat "$STATE/mac")"
+  if [ -f "$LINKFILE" ] && grep -q 'MACAddressPolicy=random' "$LINKFILE"; then
+    printf 'Wi-Fi MAC randomisation policy: on\n'
+  else
+    printf 'Wi-Fi MAC randomisation policy: not found (%s)\n' "$LINKFILE"
+  fi
+}
+
+off() {
+  local old
+  "$PREFS" set ephemeral.enabled false >/dev/null
+  if [ -f "$STATE/original" ]; then
+    old="$(cat "$STATE/original")"
+    if [ -n "$SUDO" ]; then $SUDO "$HOSTNAMECTL" set-hostname "$old" >/dev/null 2>&1 || true
+    else "$HOSTNAMECTL" set-hostname "$old" >/dev/null 2>&1 || true
+    fi
+    rm -f "$STATE/original" "$STATE/hostname" "$STATE/mac"
+    printf 'Ephemeral identity off: hostname back to %s\n' "$old"
+  else
+    printf 'Ephemeral identity off\n'
+  fi
+}
+
+case "${1:-status}" in
+  on) on ;;
+  off) off ;;
+  toggle)
+    if [ "$("$PREFS" get ephemeral.enabled)" = "true" ]; then off; else on; fi ;;
+  status)
+    if [ "$("$PREFS" get ephemeral.enabled)" = "true" ]; then
+      printf 'on hostname=%s mac=%s\n' "$(cat "$STATE/hostname" 2>/dev/null || current_host)" "$(cat "$STATE/mac" 2>/dev/null || echo unknown)"
+    else
+      echo "off"
+    fi ;;
+  mac) rand_mac ;;
+  *) echo "usage: flux-ephemeral [on|off|toggle|status|mac]" >&2; exit 2 ;;
+esac

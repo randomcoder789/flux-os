@@ -14,6 +14,7 @@ quickshell
 xwayland-satellite
 qt6-5compat
 qt6-multimedia-ffmpeg
+qt6-multimedia
 qt6-svg
 qt6ct
 
@@ -42,6 +43,8 @@ grim
 slurp
 wf-recorder
 wtype
+sox
+gammastep
 matugen
 awww
 imagemagick

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Camera
+Comment=Touch camera with filters, time-lapse, burst, document scan and Flux AI hand-off
+Exec=/usr/bin/flux-camera
+Icon=camera-photo
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=camera;photo;scan;timelapse;
+StartupNotify=true
+StartupWMClass=flux-camera

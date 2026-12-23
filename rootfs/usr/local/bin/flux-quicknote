@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# flux-quicknote - quick note overlay (SUPER+N) with dated markdown files.
+#
+#   flux-quicknote toggle          open or close the floating note
+#   flux-quicknote path [--new]    print today's note path (optionally a new dated one)
+#   flux-quicknote save [--new]    read stdin and append/save to the dated note
+#   flux-quicknote summarise FILE  send the note to Flux AI for a short summary
+set -euo pipefail
+
+NOTES_DIR="${FLUX_NOTES_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flux/notes}"
+SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+AI_CLIENT="${FLUX_AI_CLIENT:-/usr/bin/flux-ai-client}"
+
+today_file() { printf '%s/note-%s.md\n' "$NOTES_DIR" "$(date +%Y-%m-%d)"; }
+new_file() { printf '%s/note-%s.md\n' "$NOTES_DIR" "$(date +%Y-%m-%d-%H%M%S)"; }
+
+case "${1:-toggle}" in
+  toggle|open|close)
+    mkdir -p "$NOTES_DIR"
+    if command -v quickshell >/dev/null 2>&1; then
+      quickshell -c "$SHELL_DIR" ipc call quick-note toggle >/dev/null 2>&1 || {
+        echo "flux-quicknote: the Flux shell is not running" >&2; exit 1; }
+    else
+      echo "flux-quicknote: quickshell is not running" >&2; exit 1
+    fi
+    ;;
+  path)
+    mkdir -p "$NOTES_DIR"
+    if [ "${2:-}" = "--new" ]; then new_file; else today_file; fi
+    ;;
+  save)
+    mkdir -p "$NOTES_DIR"
+    f="$(today_file)"
+    body=""
+    have_text=0
+    shift
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --new) f="$(new_file)" ;;
+        --text) shift; body="${1:-}"; have_text=1 ;;
+        *) body="$(cat)"; have_text=1 ;;
+      esac
+      shift || true
+    done
+    if [ "$have_text" -eq 0 ] && [ ! -t 0 ]; then body="$(cat)"; fi
+    if [ -s "$f" ]; then
+      printf '\n---\n%s\n' "$(date +%H:%M)" >> "$f"
+      printf '%s\n' "$body" >> "$f"
+    else
+      printf '# Flux quick note %s\n\n%s\n' "$(date '+%Y-%m-%d %H:%M')" "$body" > "$f"
+    fi
+    printf '%s\n' "$f"
+    ;;
+  summarise)
+    f="${2:-$(today_file)}"
+    [ -s "$f" ] || { echo "flux-quicknote: note is empty" >&2; exit 1; }
+    if [ ! -x "$AI_CLIENT" ] && ! command -v "$AI_CLIENT" >/dev/null 2>&1; then
+      echo "flux-quicknote: flux-ai-client is not installed" >&2; exit 1
+    fi
+    text="$(cat "$f")"
+    "$AI_CLIENT" ask --action summarise --prompt "Summarise this quick note in 3 short bullets. Keep names and dates." --context-text "$text" 2>&1
+    ;;
+  list)
+    ls -1 "$NOTES_DIR" 2>/dev/null || true
+    ;;
+  *) echo "usage: flux-quicknote [toggle|path [--new]|save [--new]|summarise FILE|list]" >&2; exit 2 ;;
+esac

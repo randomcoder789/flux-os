@@ -68,6 +68,18 @@ AI
   focus start|stop|status  Focus timer and Do Not Disturb
   emoji                 Emoji picker (Super+E)
   keycode               Show the key code the emoji button sends
+  keys [show|set NAME KEY]  Keybinds for Matt's Designer Compact Keyboard
+  prefs [list|get|set]  Feature settings (modes, touch, panic, sound, Link)
+  quicknote [toggle|path|save|list]  Quick note overlay (Super+N)
+  radial [open|run ACTION]  Radial pie menu (3-finger tap)
+  screenshot [area|full|window|ai]  Screenshot (snipping key)
+  decoy [on|off|status] Panic decoy screen (fake essay, locked input)
+  panic                 Stop AI control and show the panic screen
+  ephemeral [on|off|toggle|status]  Random MAC and hostname for untrusted Wi-Fi
+  ambient [brown|rain|lofi|off|status]  Ambient sound in the timer
+  camera                Open Flux Camera
+  link [pair|devices|job|serve|status]  Flux Link for iPad and iPhone
+  red report TARGET     Flux Red engagement report (markdown, AI, PDF)
   ai control on|off|status  AI mouse and keyboard control (off by default)
   vault list|set|get|delete  Small password vault in the system keyring
   firewall status|on|off  Show or change the nftables firewall
@@ -75,7 +87,8 @@ AI
   security              Quick plain security audit
   red                   Open Flux Red (authorised testing only)
   files                 Open Flux Files
-  settings              Open Flux Settings (firewall, connections, vault, AI)
+  settings [appearance|keyboard|modes|touch|panic|link|firewall|vault|ai]
+                        Open Flux Settings (Flux look and feel, keybinds, modes)
   rotate [lock|unlock|toggle|status|set <angle>]
                         Auto-rotate the screen, or lock the current rotation
   brightness [up|down|N%]  Change screen brightness
@@ -962,9 +975,28 @@ case "$cmd" in
     exec /usr/local/bin/flux-firewall "$sub" ;;
   updates) updates_cmd "${1:-status}" "${@:2}" ;;
   security) security_cmd ;;
-  red) exec /usr/bin/flux-red "$@" ;;
+  red)
+    if [ "${1:-}" = "report" ]; then shift; exec /usr/local/bin/flux-red-report "$@"; fi
+    exec /usr/bin/flux-red "$@" ;;
   files) exec /usr/bin/flux-files "$@" ;;
-  settings) exec /usr/bin/flux-settings "$@" ;;
+  settings)
+    if [ -x /usr/local/bin/quickshell ] && pgrep -x quickshell >/dev/null 2>&1; then
+      tab="${1:-appearance}"
+      quickshell -c "${FLUX_SHELL_DIR:-/usr/share/rime-shell}" ipc call settings-panel open "$tab" >/dev/null 2>&1 && exit 0
+    fi
+    exec /usr/bin/flux-settings "$@" ;;
+  keys) exec /usr/local/bin/flux-keys "$@" ;;
+  prefs) exec /usr/local/bin/flux-prefs "$@" ;;
+  quicknote) exec /usr/local/bin/flux-quicknote "$@" ;;
+  radial) exec /usr/local/bin/flux-radial "$@" ;;
+  screenshot) exec /usr/local/bin/flux-screenshot "$@" ;;
+  decoy) exec /usr/local/bin/flux-decoy "$@" ;;
+  panic) exec /usr/local/bin/flux-panic ;;
+  ephemeral) exec /usr/local/bin/flux-ephemeral "$@" ;;
+  ambient) exec /usr/local/bin/flux-ambient "$@" ;;
+  camera) exec /usr/bin/flux-camera "$@" ;;
+  link) exec /usr/local/bin/flux-link "$@" ;;
+  hostblock) exec /usr/local/bin/flux-hostblock "$@" ;;
   theme) exec /usr/local/bin/flux-theme "$@" ;;
   mode) exec /usr/local/bin/flux-mode "$@" ;;
   wallpaper) exec /usr/local/bin/flux-wallpaper "$@" ;;

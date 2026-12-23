@@ -172,6 +172,18 @@ runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" /usr/share/flux/tes
 sync
 { echo "FLUX_IDLE_BEGIN"; cat /tmp/flux-idle.txt; echo "FLUX_IDLE_END"; } | serial
 { echo "FLUX_APPRAM_BEGIN"; cat /tmp/flux-app-ram.txt; echo "FLUX_APPRAM_END"; } | serial
+# RAM under real loads (browser with 5 tabs, Office + Files, mixed). Runs as root to drop caches.
+/usr/share/flux/tests/measure-load-ram.sh >/tmp/flux-load-ram.txt 2>&1 || true
+{ echo "FLUX_LOAD_BEGIN"; cat /tmp/flux-load-ram.txt; echo "FLUX_LOAD_END"; } | serial
+# Smoke: open and close each new overlay, then report shell log problems.
+qipc() { runuser -u "$DESKTOP_USER" -- env XDG_RUNTIME_DIR="$RUNTIME" WAYLAND_DISPLAY=wayland-1 XDG_SESSION_TYPE=wayland HOME=/home/matt quickshell -c /usr/share/rime-shell ipc call "$@" >/dev/null 2>&1 || true; }
+qipc settings-panel open appearance; sleep 1.5; qipc settings-panel close; sleep 1
+qipc radial open snap; sleep 1.5; qipc radial close; sleep 0.5
+qipc quick-note toggle; sleep 1.5; qipc quick-note toggle; sleep 0.5
+qipc decoy open blank; sleep 1.5; qipc decoy close; sleep 0.5
+if [ -f "$DESKTOP_HOME/.local/state/flux-shell.log" ]; then
+  tail -60 "$DESKTOP_HOME/.local/state/flux-shell.log" | grep -E "Flux|ERROR|TypeError|ReferenceError|is not a type|Unable to assign|Cannot assign|Binding loop" | tail -24 | sed 's/^/OVERLAY_LOG: /' | serial
+fi
 sleep 1
 poweroff || systemctl poweroff || true
 EOF
@@ -305,7 +317,7 @@ run_vm() {
   qrc=0
   elapsed=0
   while kill -0 "$QPID" 2>/dev/null; do
-    if grep -q 'FLUX_APPRAM_END' "$SERIAL" 2>/dev/null; then
+    if grep -q 'FLUX_LOAD_END' "$SERIAL" 2>/dev/null; then
       sleep 3
       kill "$QPID" 2>/dev/null || true
       break
@@ -357,6 +369,9 @@ cat "$OUT_DIR/idle-ram.txt"
   echo "Date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   echo "--- guest measure-app-ram output ---"
   tr -d '\r' < "$SERIAL" | sed -n '/^FLUX_APPRAM_BEGIN$/,/^FLUX_APPRAM_END$/p' | sed '1d;$d'
+  echo
+  echo "--- guest real-load RAM report ---"
+  tr -d '\r' < "$SERIAL" | sed -n '/^FLUX_LOAD_BEGIN$/,/^FLUX_LOAD_END$/p' | sed '1d;$d'
 } > "$OUT_DIR/app-ram.txt"
 
 if [ -z "$used" ]; then

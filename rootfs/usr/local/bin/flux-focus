@@ -83,15 +83,28 @@ tmp.replace(p)
 PY
 }
 
+AMBIENT="${FLUX_AMBIENT_BIN:-/usr/local/bin/flux-ambient}"
+
 case "${1:-status}" in
   start)
     write_state start "${2:-25}" "${3:-Focus}"
+    sound="${4:-}"
+    if [ -n "$sound" ] && [ "$sound" != "off" ] && [ -x "$AMBIENT" ]; then "$AMBIENT" "$sound" >/dev/null 2>&1 || true; fi
     if command -v notify-send >/dev/null 2>&1; then
       notify-send "Flux Focus" "Timer started for ${2:-25} minutes." || true
     fi
     ;;
-  stop) write_state stop ;;
-  tick) write_state tick ;;
+  stop)
+    write_state stop
+    [ -x "$AMBIENT" ] && "$AMBIENT" off >/dev/null 2>&1 || true
+    ;;
+  tick)
+    write_state tick
+    if [ -f "$STATE.done" ]; then
+      [ -x "$AMBIENT" ] && "$AMBIENT" off >/dev/null 2>&1 || true
+      rm -f "$STATE.done"
+    fi
+    ;;
   status) write_state status ;;
   dnd)
     case "${2:-status}" in

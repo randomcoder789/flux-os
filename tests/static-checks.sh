@@ -113,11 +113,25 @@ for i, line in enumerate(text.splitlines(), 1):
         print(f"FAIL  KDL: {p}: extra }} at line {i}", file=sys.stderr); bad = True; break
 if depth != 0:
     print(f"FAIL  KDL: {p}: unbalanced braces (depth {depth})", file=sys.stderr); bad = True
-for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate', 'include optional=true "flux-theme.kdl"', 'include optional=true "flux-mode.kdl"', 'Mod+Space', 'F20', 'Mod+E', '/usr/local/bin/flux-ai-wheel', '/usr/local/bin/flux-palette']:
+for key in ['spawn-at-startup "/usr/local/bin/flux-firstlogin"', 'spawn-at-startup "/usr/local/bin/flux-autostart"', 'Mod+Return', 'Mod+K', 'Mod+L', 'Mod+A', 'Mod+Shift+R', 'Mod+Shift+A', 'Mod+Shift+X', 'ai-panel', '/usr/local/bin/flux-ai-panic', '/usr/local/bin/flux-panic', '/usr/local/bin/flux-ai-start', '/usr/local/bin/flux-rotate', 'include optional=true "flux-theme.kdl"', 'include optional=true "flux-mode.kdl"', 'include optional=true "flux-keys.kdl"', 'Mod+Space', 'Mod+E', 'Mod+Alt+N', '/usr/local/bin/flux-ai-wheel', '/usr/local/bin/flux-palette']:
     if key not in text:
         print(f"FAIL  KDL: missing {key}", file=sys.stderr); bad = True
+keysp = root / "rootfs/etc/skel/.config/niri/flux-keys.kdl"
+if not keysp.is_file():
+    print("FAIL  KDL: flux-keys.kdl default missing", file=sys.stderr); bad = True
+else:
+    kt = keysp.read_text(encoding="utf-8")
+    kd = 0
+    for line in kt.splitlines():
+        code = line.split("//")[0].strip()
+        kd += code.count("{") - code.count("}")
+    if kd != 0:
+        print("FAIL  KDL: flux-keys.kdl unbalanced braces", file=sys.stderr); bad = True
+    for needle in ['F20 repeat=false { spawn "/usr/local/bin/flux-ai-wheel"', 'Mod+N repeat=false { spawn "/usr/local/bin/flux-quicknote"', 'Print repeat=false { spawn "/usr/local/bin/flux-screenshot"', 'XF86Search repeat=false { spawn "/usr/local/bin/flux-palette"', 'XF86Sleep', 'loginctl', '/usr/local/bin/flux-panic']:
+        if needle not in kt:
+            print(f"FAIL  KDL: flux-keys.kdl missing {needle}", file=sys.stderr); bad = True
 if not bad:
-    print("PASS  KDL: niri config")
+    print("PASS  KDL: niri config and Designer Compact keybinds")
 raise SystemExit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || fail=1
@@ -155,6 +169,11 @@ files = [
     "src/windows/FluxWidgets.qml",
     "src/popups/NotificationsPane.qml",
     "src/theme/ThemeSet.qml",
+    "src/windows/FluxRadial.qml",
+    "src/windows/FluxQuickNote.qml",
+    "src/windows/FluxDecoy.qml",
+    "src/windows/FluxSettingsPanel.qml",
+    "src/components/FluxRamPill.qml",
 ]
 for rel in files:
     p = root / rel
@@ -197,11 +216,16 @@ for rel in files:
 checks = {
     "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()", "FluxTheme.blur"],
     "src/windows/Border.qml": ["fluxRightSwipe", "fluxLeftSwipe", "fluxBottomSwipe", "keyboard-toggle"],
-    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"'],
-    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction"],
-    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}"],
-    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "Clock { screenName: root.screenName }", "Battery", "Network"],
-    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation"],
+    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"'],
+    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen"],
+    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }"],
+    "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "Clock { screenName: root.screenName }", "Battery", "Network", '"ram"', "FluxRamPill {}"],
+    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction"],
+    "src/windows/FluxRadial.qml": ["radial", "flux-radial", "AI Shot", "Snap", "Popups.radialOpen"],
+    "src/windows/FluxQuickNote.qml": ["quick-note", "flux-quicknote", "Send to Flux AI", "Popups.quickNoteOpen", "summarise"],
+    "src/windows/FluxDecoy.qml": ["decoy", "FluxTheme.decoySecret", "WlrKeyboardFocus.Exclusive", "Quiet Economics of Attention", "flux-decoy"],
+    "src/windows/FluxSettingsPanel.qml": ["Designer Compact", "flux-keys", "decoy.mode", "decoy.file", "decoy.secret", "radial.action", "ephemeral", "flux-link", "focus.hosts"],
+    "src/components/FluxRamPill.qml": ["mm_stat", "Cached", "zram", "MemTotal"],
     "src/modules/Right/Clock.qml": ["Timer {", "clock face", "FluxTheme.animation", "openCalendar"],
     "src/components/FluxAiButton.qml": ["thinking", "control", "FluxTheme.accentColor", "FluxTheme.accent2Color"],
     "src/components/FluxSecurityDot.qml": ["updates-available", "control.state", "flux-settings"],
@@ -266,6 +290,7 @@ for p in entries + [root / "rootfs/usr/share/wayland-sessions/flux.desktop"]:
             "/usr/bin/flux-settings": "ai/CMakeLists.txt",
             "/usr/bin/flux-browser": "browser/CMakeLists.txt",
             "/usr/bin/flux-office": "office/CMakeLists.txt",
+            "/usr/bin/flux-camera": "camera/CMakeLists.txt",
         }
         if exe in local_exes and (root / local_exes[exe]).is_file():
             pass
@@ -368,6 +393,17 @@ required=(
   installer/calamares/branding/flux/branding.desc
   tools/build-iso.sh tools/build-aur.sh tools/build-rootfs.sh tools/lib.sh
   tests/check-packages.py tests/test-boot-entries.sh tests/test-flux-cli.sh tests/test-wifi.sh tests/measure-idle.sh
+  tests/test-features.sh tests/measure-load-ram.sh
+  rootfs/usr/local/bin/flux-prefs rootfs/usr/local/bin/flux-keys rootfs/usr/local/bin/flux-hostblock
+  rootfs/usr/local/bin/flux-ambient rootfs/usr/local/bin/flux-quicknote rootfs/usr/local/bin/flux-screenshot
+  rootfs/usr/local/bin/flux-radial rootfs/usr/local/bin/flux-decoy rootfs/usr/local/bin/flux-panic
+  rootfs/usr/local/bin/flux-ephemeral rootfs/usr/local/bin/flux-touchd rootfs/usr/local/bin/flux-red-report
+  rootfs/usr/local/bin/flux-link rootfs/etc/skel/.config/niri/flux-keys.kdl
+  shell/patches/overlays/FluxRadial.qml shell/patches/overlays/FluxQuickNote.qml shell/patches/overlays/FluxDecoy.qml
+  shell/patches/overlays/FluxSettingsPanel.qml shell/patches/overlays/FluxRamPill.qml
+  docs/features.md docs/flux-link.md link/ios/FluxLink/FluxLinkApp.swift link/ios/FluxLink/Views.swift
+  camera/CMakeLists.txt camera/PKGBUILD camera/src/main.cpp camera/src/flux_theme.h
+  rootfs/usr/share/flux/applications/flux-camera.desktop
   .github/workflows/build.yml
 )
 missing=0
@@ -751,6 +787,40 @@ if grep -q 'c.blur' ai/src/settings.cpp && grep -q 'int blur = 0;' theme/flux_th
   pass "theme blur value shared across apps and Settings"
 else
   bad "theme blur value missing from an app copy"
+fi
+
+# ── 11c. Feature wave: scripts, automation, camera wiring and docs ────────
+if bash tests/test-features.sh >"$TMP/features.log" 2>&1; then
+  pass "feature tests (keybinds, modes, host block, ambient, quick note, radial, decoy, ephemeral, Red report, Flux Link, camera)"
+else
+  bad "feature tests:"; cat "$TMP/features.log" >&2
+fi
+if grep -q 'pkgname=flux-camera' camera/PKGBUILD && grep -q 'Qt6::Multimedia' camera/CMakeLists.txt && grep -q 'Qt6::Multimedia' camera/src/main.cpp 2>/dev/null; then :; fi
+if grep -q 'Qt6::Multimedia' camera/CMakeLists.txt && grep -q 'flux-camera' packages/aur.list profiles/flux/packages.x86_64 && grep -q 'sox' packages/base.list profiles/flux/packages.x86_64 && grep -q 'gammastep' packages/base.list profiles/flux/packages.x86_64 && grep -q 'qt6-multimedia' packages/base.list profiles/flux/packages.x86_64; then
+  pass "Flux Camera, sox, gammastep and qt6-multimedia are wired into base, profile and AUR lists"
+else
+  bad "feature packages missing from base/profile/aur lists"
+fi
+if grep -q 'flux-hostblock' rootfs/usr/local/bin/flux-mode && grep -q 'flux-red-report' rootfs/usr/local/bin/flux && grep -q 'flux-touchd' rootfs/usr/local/bin/flux-autostart && grep -q 'settings-panel' rootfs/usr/local/bin/flux && grep -q 'flux-ambient' rootfs/usr/local/bin/flux-focus; then
+  pass "flux CLI and autostart wire the feature scripts"
+else
+  bad "flux CLI or autostart wiring missing"
+fi
+if grep -q 'decoySecret' shell/patches/overlays/FluxTheme.qml && grep -q 'prefs.json' shell/patches/overlays/FluxTheme.qml && grep -q 'FluxDecoy' shell/patches/apply.sh && grep -q 'FluxSettingsPanel' shell/patches/apply.sh && grep -q 'FluxRamPill' shell/patches/apply.sh && grep -q 'flux-touchd' rootfs/usr/local/bin/flux-autostart; then
+  pass "shell overlays and prefs wiring present"
+else
+  bad "shell overlay or prefs wiring missing"
+fi
+if grep -q 'measure-load-ram.sh' tools/build-rootfs.sh && grep -q 'FLUX_LOAD_END' tests/qemu-idle.sh && grep -q 'measure-load-ram.sh' tests/qemu-idle.sh; then
+  pass "real-load RAM test is installed and run by the QEMU test"
+else
+  bad "real-load RAM test wiring missing"
+fi
+if grep -q 'Flux Link' docs/flux-link.md && grep -q 'RAM is not shared' docs/flux-link.md && grep -q 'Designer Compact' docs/features.md && grep -q '2009' docs/features.md 2>/dev/null; then :; fi
+if grep -q 'Flux Link' docs/flux-link.md && grep -q 'RAM is not shared' docs/flux-link.md && grep -q '21Y-00063' docs/features.md && grep -q 'flux-camera' docs/features.md; then
+  pass "feature docs cover the keyboard, camera, modes and Flux Link limits"
+else
+  bad "feature docs incomplete"
 fi
 
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────

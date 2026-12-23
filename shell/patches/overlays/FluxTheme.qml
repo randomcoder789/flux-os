@@ -23,6 +23,37 @@ QtObject {
         onLoaded: root._parse(themeFile.text())
     }
 
+    // Flux feature settings from ~/.config/flux/prefs.json (flux-prefs).
+    property var prefsData: ({})
+    readonly property string prefsPath: configHome + "/flux/prefs.json"
+    readonly property var _prefsFile: FileView {
+        id: prefsFile
+        path: root.prefsPath
+        watchChanges: true
+        printErrors: false
+        onFileChanged: reload()
+        onLoaded: root._parsePrefs(prefsFile.text())
+    }
+
+    function _parsePrefs(raw) {
+        if (!raw || String(raw).trim() === "") return
+        try {
+            root.prefsData = JSON.parse(String(raw))
+        } catch (e) {
+            // Keep defaults while the file is mid-write.
+        }
+    }
+
+    function pref(key, fallback) {
+        const v = root.prefsData ? root.prefsData[key] : undefined
+        return (v === undefined || v === null || v === "") ? fallback : v
+    }
+
+    readonly property string decoyMode: String(root.pref("decoy.mode", "decoy"))
+    readonly property string decoySecret: String(root.pref("decoy.secret", "letmeout"))
+    readonly property string radialAction: String(root.pref("radial.action", "snap"))
+    readonly property string keyboardDevice: String(root.pref("keyboard.device", "microsoft-designer-compact-21Y-00063"))
+
     function _parse(raw) {
         if (!raw || String(raw).trim() === "") return
         try {

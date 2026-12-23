@@ -37,12 +37,12 @@ int main(int argc, char *argv[])
     window.show();
 
     const QStringList args = QCoreApplication::arguments();
+    // Every URL argument opens in its own tab (Flux: 5 tabs from one command).
     for (int i = 1; i < args.size(); ++i) {
         const QString arg = args.at(i);
         if (arg.startsWith(QLatin1Char('-'))) continue;
         QUrl url = QUrl::fromUserInput(arg);
         if (url.isValid()) window.openUrl(url);
-        break;
     }
     return app.exec();
 }

@@ -45,6 +45,11 @@ if command -v monitor-sensor >/dev/null 2>&1 && [ -x /usr/local/bin/flux-rotate 
   /usr/local/bin/flux-rotate daemon >/dev/null 2>&1 &
 fi
 
+# 3-finger tap radial menu watcher. Exits at once when no touchpad exists.
+if [ -x /usr/local/bin/flux-touchd ] && [ "$(/usr/local/bin/flux-prefs get radial.enabled 2>/dev/null || echo true)" = "true" ]; then
+  /usr/local/bin/flux-touchd >/dev/null 2>&1 &
+fi
+
 if ! command -v quickshell >/dev/null 2>&1; then
   printf 'flux-autostart: quickshell is missing; the shell cannot start\n' >"$STATE_DIR/flux-shell.log"
   exit 1

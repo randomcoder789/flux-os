@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""flux-red-report - one-click engagement report for Flux Red (owned targets only).
+
+Runs subfinder, ffuf and dnsrecon, collects their raw output, and writes a
+structured markdown summary. --ai adds Flux AI findings; --pdf also makes a
+small text PDF next to the markdown file.
+
+usage: flux-red-report TARGET [--wordlist FILE] [--out DIR] [--ai] [--pdf]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_WORDLIST = "/usr/share/wordlists/flux-common.txt"
+
+
+def find_tool(name: str) -> str:
+    if os.path.sep in name and Path(name).is_file():
+        return name
+    found = shutil.which(name)
+    if found:
+        return found
+    for base in os.environ.get("PATH", "").split(os.pathsep):
+        cand = Path(base) / name
+        if cand.is_file():
+            return str(cand)
+    return ""
+
+
+def run(cmd: list[str], timeout: int = 180) -> tuple[int, str]:
+    exe = find_tool(cmd[0])
+    if not exe:
+        return 127, f"[missing tool: {cmd[0]}]"
+    argv = [exe] + cmd[1:]
+    if os.name == "nt" and not exe.lower().endswith(".exe"):
+        argv = ["bash", exe] + cmd[1:]
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
+        return p.returncode, (p.stdout or "") + ((chr(10) + p.stderr) if p.stderr else "")
+    except subprocess.TimeoutExpired:
+        return 124, "[timed out]"
+    except Exception as exc:
+        return 1, f"[failed: {exc}]"
+
+
+def lines_with(text: str, limit: int = 60) -> list[str]:
+    out = []
+    for line in text.splitlines():
+        t = line.strip()
+        if t and not t.startswith("["):
+            out.append(t)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def make_pdf(md_text: str, pdf_path: Path) -> None:
+    """Write a small plain-text PDF (no extra packages)."""
+    safe = md_text.encode("latin-1", "replace").decode("latin-1")
+    pages: list[list[str]] = [[]]
+    width = 92
+    for raw in safe.splitlines():
+        line = raw
+        while len(line) > width:
+            pages[-1].append(line[:width])
+            line = line[width:]
+        pages[-1].append(line)
+        if len(pages[-1]) >= 58:
+            pages.append([])
+    objects: list[bytes] = []
+    objects.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    kids = " ".join(f"{3 + i * 2} 0 R" for i in range(len(pages)))
+    objects.append(f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode())
+    font_id = 3 + len(pages) * 2
+    for i, page in enumerate(pages):
+        content_id = 4 + i * 2
+        stream_lines = ["BT", "/F1 10 Tf", "50 780 Td", "13 TL"]
+        for line in page:
+            esc = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            stream_lines.append(f"({esc}) Tj T*")
+        stream_lines.append("ET")
+        stream = "\n".join(stream_lines).encode("latin-1", "replace")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>".encode())
+        objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
+    objects.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for n, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    pdf_path.write_bytes(bytes(out))
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(prog="flux-red-report")
+    ap.add_argument("target", help="Owned domain or URL")
+    ap.add_argument("--wordlist", default=DEFAULT_WORDLIST)
+    ap.add_argument("--out", default="")
+    ap.add_argument("--ai", action="store_true")
+    ap.add_argument("--pdf", action="store_true")
+    ap.add_argument("--timeout", type=int, default=180)
+    args = ap.parse_args(argv[1:])
+    target = args.target.strip()
+    if not target or " " in target:
+        print("flux-red-report: give one domain or URL", file=sys.stderr)
+        return 2
+    if target.startswith(("http://", "https://")):
+        domain = target.split("//", 1)[1].split("/", 1)[0]
+        url = target if "FUZZ" in target else target.rstrip("/") + "/FUZZ"
+    else:
+        domain = target.split("/", 1)[0]
+        url = "http://" + target.rstrip("/") + "/FUZZ"
+    stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    outdir = Path(os.path.expanduser(args.out)) if args.out else \
+        Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local/share")) / "flux/red-reports" / f"report-{stamp}"
+    outdir.mkdir(parents=True, exist_ok=True)
+    started = dt.datetime.now().isoformat(timespec="seconds")
+
+    results = {}
+    results["subfinder"] = run(["subfinder", "-d", domain, "-silent"], args.timeout)
+    if Path(args.wordlist).is_file():
+        results["ffuf"] = run(["ffuf", "-u", url, "-w", args.wordlist, "-s", "-mc", "200,204,301,302,403"], args.timeout)
+    else:
+        results["ffuf"] = (127, f"[wordlist not found: {args.wordlist}. Pass --wordlist FILE.]")
+    results["dnsrecon"] = run(["dnsrecon", "-d", domain, "-t", "std"], args.timeout)
+    for name, (code, text) in results.items():
+        (outdir / f"{name}.txt").write_text(text, encoding="utf-8", newline="\n")
+
+    sub_lines = lines_with(results["subfinder"][1], 80)
+    ffuf_lines = lines_with(results["ffuf"][1], 80)
+    dns_lines = lines_with(results["dnsrecon"][1], 60)
+
+    md = [f"# Flux Red engagement report: {domain}", "",
+          f"- Target: `{target}`",
+          f"- Started: {started}",
+          f"- Generated: {dt.datetime.now().isoformat(timespec='seconds')}",
+          "- Scope: owned systems and written permission only", ""]
+    md += ["## Summary", "",
+           f"- Subdomains found: {len(sub_lines)}",
+           f"- Web paths found: {len(ffuf_lines)}",
+           f"- DNS records found: {len(dns_lines)}", ""]
+    md += ["## Subdomains (subfinder)", ""]
+    md += [f"- `{x}`" for x in sub_lines] or ["_No subdomains returned._"]
+    md += ["", "## Web paths (ffuf)", ""]
+    md += [f"- `{x}`" for x in ffuf_lines] or ["_No paths returned._"]
+    md += ["", "## DNS records (dnsrecon)", ""]
+    md += [f"- `{x}`" for x in dns_lines] or ["_No records returned._"]
+    md += ["", "## Raw output", ""]
+    for name in ("subfinder", "ffuf", "dnsrecon"):
+        code, _ = results[name]
+        md.append(f"- `{name}.txt` (exit {code})")
+    md.append("")
+
+    if args.ai:
+        client = find_tool("flux-ai-client") or "/usr/bin/flux-ai-client"
+        if Path(client).exists() or find_tool("flux-ai-client"):
+            prompt = ("You are Flux AI writing findings for an authorised engagement report. "
+                      "Use only the tool output. List 3 to 6 short findings and 2 next steps. Plain English.")
+            code, answer = run([client, "ask", "--action", "summarise", "--prompt", prompt,
+                                "--context-text", "\n".join(md)], 120)
+            md += ["## Flux AI findings", ""]
+            md += [answer.strip() or "_Flux AI returned nothing._", ""]
+        else:
+            md += ["## Flux AI findings", "", "_flux-ai-client is not installed._", ""]
+
+    report = outdir / "report.md"
+    report.write_text("\n".join(md), encoding="utf-8", newline="\n")
+    print(report)
+    if args.pdf:
+        pdf = outdir / "report.pdf"
+        make_pdf("\n".join(md), pdf)
+        print(pdf)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# flux-screenshot - one command for the snipping key and radial menu.
+#
+#   flux-screenshot area         pick a region and save a PNG
+#   flux-screenshot full         whole screen
+#   flux-screenshot window       focused window (needs niri), falls back to area
+#   flux-screenshot ai [area]    screenshot and send it to Flux AI
+set -euo pipefail
+
+DIR="${FLUX_SHOT_DIR:-$HOME/Pictures/Screenshots}"
+mkdir -p "$DIR"
+STAMP="$(date +%Y-%m-%d-%H-%M-%S)"
+OUT="$DIR/Screenshot $STAMP.png"
+
+grab_area() {
+  command -v grim >/dev/null 2>&1 || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  if command -v slurp >/dev/null 2>&1; then
+    geom="$(slurp 2>/dev/null || true)"
+    [ -n "$geom" ] || return 0
+    grim -g "$geom" "$OUT"
+  else
+    grim "$OUT"
+  fi
+}
+
+grab_full() {
+  command -v grim >/dev/null 2>&1 || { echo "flux-screenshot: grim is missing" >&2; return 1; }
+  grim "$OUT"
+}
+
+grab_window() {
+  if command -v niri >/dev/null 2>&1; then
+    geom="$(niri msg --json focused-window 2>/dev/null | python3 -c 'import json,sys
+try:
+ d=json.load(sys.stdin); x,y,w,h=d.get("window_rect",{}).get("x"),d.get("window_rect",{}).get("y"),d.get("window_rect",{}).get("w"),d.get("window_rect",{}).get("h")
+ print(f"{x},{y} {w}x{h}" if None not in (x,y,w,h) else "")
+except Exception: print("")' 2>/dev/null || true)"
+    if [ -n "$geom" ] && command -v grim >/dev/null 2>&1; then
+      grim -g "$geom" "$OUT"; return 0
+    fi
+  fi
+  grab_area
+}
+
+case "${1:-area}" in
+  area) grab_area; [ -f "$OUT" ] && echo "$OUT" ;;
+  full) grab_full; [ -f "$OUT" ] && echo "$OUT" ;;
+  window) grab_window; [ -f "$OUT" ] && echo "$OUT" ;;
+  ai)
+    if [ "${2:-area}" = "full" ]; then grab_full; else grab_area; fi
+    [ -f "$OUT" ] || exit 0
+    exec /usr/bin/flux-ai-client ask --action ask --prompt "Look at this screenshot and explain what matters." --image "$OUT"
+    ;;
+  *) echo "usage: flux-screenshot [area|full|window|ai [full|area]]" >&2; exit 2 ;;
+esac

@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""flux-touchd - tiny 3-finger tap watcher for the radial pie menu.
+
+Reads the touchpad event device directly (no extra packages, about 3 MiB RAM)
+and runs `flux-radial open` on a quick 3-finger tap. Exits at once when no
+touchpad exists, so the QEMU test and desktop boots stay quiet.
+Only runs when `flux-prefs get radial.enabled` is true.
+"""
+from __future__ import annotations
+
+import fcntl
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
+BTN_TOUCH = 0x14A
+BTN_TOOL_TRIPLETAP = 0x14E
+ABS_MT_POSITION_X = 0x35
+ABS_MT_POSITION_Y = 0x36
+EVENT = struct.Struct("llHHi")
+INPUT_DIR = Path(os.environ.get("FLUX_INPUT_DIR", "/dev/input"))
+EVIOCGNAME = 0x81004506
+EVIOCGBIT = 0x80084520
+
+
+def device_name(fd: int) -> str:
+    buf = bytearray(256)
+    try:
+        fcntl.ioctl(fd, EVIOCGNAME, buf)
+    except OSError:
+        return ""
+    return buf.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def is_touchpad(fd: int, name: str) -> bool:
+    low = name.lower()
+    if "touchpad" in low or "trackpad" in low:
+        return True
+    if "keyboard" in low or "mouse" in low:
+        return False
+    # Fall back to the ABS bitmask: touchpads report absolute X/Y.
+    bits = bytearray(0x20)
+    try:
+        fcntl.ioctl(fd, EVIOCGBIT + (EV_ABS << 8), bits)
+    except OSError:
+        return False
+    max_abs = len(bits) * 8
+    if max_abs <= ABS_MT_POSITION_X:
+        return False
+    byte, bit = divmod(ABS_MT_POSITION_X, 8)
+    return bool(bits[byte] & (1 << bit))
+
+
+def main() -> int:
+    if not INPUT_DIR.is_dir():
+        return 0
+    fds = []
+    for p in sorted(INPUT_DIR.glob("event*")):
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        name = device_name(fd)
+        if is_touchpad(fd, name):
+            fds.append(fd)
+            print(f"flux-touchd: watching {p} ({name})", flush=True)
+        else:
+            os.close(fd)
+    if not fds:
+        return 0
+
+    fingers = 0
+    touch = 0
+    tripletap = 0
+    start = 0.0
+    moved = 0.0
+    last = (0, 0)
+    trig = False
+    while True:
+        try:
+            ready, _, _ = select.select(fds, [], [], 1.0)
+        except InterruptedError:
+            continue
+        for fd in ready:
+            try:
+                data = os.read(fd, EVENT.size * 64)
+            except OSError:
+                continue
+            for off in range(0, len(data) - EVENT.size + 1, EVENT.size):
+                _sec, _usec, typ, code, val = EVENT.unpack_from(data, off)
+                if typ == EV_ABS and code == ABS_MT_POSITION_X:
+                    if val != last[0]:
+                        if start and not tripletap:
+                            moved += abs(val - last[0])
+                    last = (val, last[1])
+                elif typ == EV_KEY and code == BTN_TOUCH:
+                    touch = val
+                    if val and not start:
+                        start = time.monotonic()
+                        moved = 0.0
+                elif typ == EV_KEY and code == BTN_TOOL_TRIPLETAP:
+                    tripletap = val
+                    if val and not start:
+                        start = time.monotonic()
+                        moved = 0.0
+                if typ == EV_SYN and code == 0:
+                    dur = time.monotonic() - start if start else 9.0
+                    if start and touch == 0 and tripletap == 0 and not trig:
+                        if dur < 0.45 and moved < 40:
+                            trig = True
+                            subprocess.Popen(["/usr/local/bin/flux-radial", "open"],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        start = 0.0
+                    if touch == 1 or tripletap == 1:
+                        trig = False
+        # Keep a simple guard so a stale press cannot trigger much later.
+        if start and time.monotonic() - start > 2.0 and touch == 0 and tripletap == 0:
+            start = 0.0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

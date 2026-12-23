@@ -192,3 +192,8 @@ The QML, C++/Qt, niri include reload, foot reload, keyd remap, awww wallpaper
 swap and the Surface touch/keyboard behaviour could not be run on the Windows
 build host. `tests/static-checks.sh` and `tests/test-theme.sh` check the files,
 helper logic and patch steps only. See `docs/test-plan.md`.
+
+## Bar items
+
+Valid bar items: `ai`, `security`, `clock`, `battery`, `network` and `ram`
+(live RAM used and zram compression ratio pill).

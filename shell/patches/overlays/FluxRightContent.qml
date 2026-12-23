@@ -34,6 +34,7 @@ Item {
                         case "clock": return clockComp
                         case "battery": return batteryComp
                         case "network": return networkComp
+                        case "ram": return ramComp
                         default: return null
                     }
                 }
@@ -48,4 +49,5 @@ Item {
     Component { id: clockComp; Clock { screenName: root.screenName } }
     Component { id: batteryComp; Battery { showPercentage: SettingsService.showBatteryPercent } }
     Component { id: networkComp; Network {} }
+    Component { id: ramComp; FluxRamPill {} }
 }

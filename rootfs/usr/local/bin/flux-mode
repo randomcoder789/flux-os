@@ -1,40 +1,51 @@
 #!/usr/bin/env bash
 # flux-mode - one tap for Study, Build, Red or Focus.
-# Each mode sets accent, bar items, wallpaper and mode shortcuts.
+# Each mode sets the look, then applies its automation (hosts block, dim,
+# timer, zram prewarm, night light, scratch workspace). Leaving a mode
+# (flux-mode exit or default) restores everything the mode changed.
+# All mode work is short scripts; nothing stays in memory when a mode is off.
 set -euo pipefail
 
 THEME="${FLUX_THEME_BIN:-/usr/local/bin/flux-theme}"
 WALL="${FLUX_WALLPAPER_BIN:-/usr/local/bin/flux-wallpaper}"
 FOCUS="${FLUX_FOCUS_BIN:-/usr/local/bin/flux-focus}"
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+HOSTBLOCK="${FLUX_HOSTBLOCK_BIN:-/usr/local/bin/flux-hostblock}"
+AMBIENT="${FLUX_AMBIENT_BIN:-/usr/local/bin/flux-ambient}"
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/flux"
-mkdir -p "$CFG_DIR" "${XDG_CONFIG_HOME:-$HOME/.config}/niri"
+STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/flux"
+STATE="$STATE_DIR/mode-state.json"
+RED_LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/flux"
+mkdir -p "$CFG_DIR" "$STATE_DIR" "${XDG_CONFIG_HOME:-$HOME/.config}/niri"
 
 usage() {
   cat <<'EOF'
-usage: flux-mode [study|build|red|focus|status]
+usage: flux-mode [study|build|red|focus|exit|status]
 
-  study  warm amber accent, clock + network, gradient wallpaper, quick notes
-  build  violet to teal, all bar items, default wallpaper, quick terminal
-  red    red accent, security + ai + clock, dark red gradient, Flux Red shortcut
-  focus  soft green accent, clock only, widgets off, Do Not Disturb on, focus timer
+  study  warm amber accent, night light, Flux Office + Flux AI side by side, calm timer
+  build  violet to teal, zram prewarm, performance governor, terminal + editor + browser, sleep lock
+  red    red accent, IP/VPN check, scratch workspace in /tmp, session log, red prompt
+  focus  soft green accent, hosts block, dim screen, timer (25 or 50 min), Do Not Disturb
+  exit   leave the current mode and restore every change (also: default)
 EOF
 }
 
 set_theme() { "$THEME" set "$1" "$2" >/dev/null; }
+prefs_get() { "$PREFS" get "$1" 2>/dev/null || true; }
 
 write_shortcuts() {
   local body
   case "$1" in
     study) body='    Mod+Alt+E repeat=false { spawn "/usr/local/bin/flux-palette"; }
-    Mod+Alt+N repeat=false { spawn "sh" "-c" "$HOME/.local/bin/flux-notes 2>/dev/null || zenity --text-info --title=Flux Study --editable --filename=$HOME/.config/flux/study-notes.txt"; }'
+    Mod+Alt+N repeat=false { spawn "/usr/local/bin/flux-quicknote" "toggle"; }'
       ;;
     build) body='    Mod+Alt+T repeat=false { spawn "foot"; }
     Mod+Alt+E repeat=false { spawn "/usr/local/bin/flux-palette"; }'
       ;;
-    red) body='    Mod+Alt+R repeat=false { spawn "/usr/bin/flux-red"; }
+    red) body='    Mod+Alt+R repeat=false { spawn "/usr/local/bin/flux" "red"; }
     Mod+Alt+E repeat=false { spawn "/usr/local/bin/flux-palette"; }'
       ;;
-    focus) body='    Mod+Alt+N repeat=false { spawn "/usr/local/bin/flux-focus" "dnd" "toggle"; }
+    focus) body='    Mod+Alt+N repeat=false { spawn "/usr/local/bin/flux-quicknote" "toggle"; }
     Mod+Alt+E repeat=false { spawn "/usr/local/bin/flux-palette"; }'
       ;;
     *) body='' ;;
@@ -47,31 +58,309 @@ write_shortcuts() {
   } > "${XDG_CONFIG_HOME:-$HOME/.config}/niri/flux-mode.kdl"
 }
 
+read_json() { python3 - "$@" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+try:
+    d = json.loads(p.read_text())
+except Exception:
+    d = {}
+v = d
+for k in sys.argv[2:]:
+    v = v.get(k) if isinstance(v, dict) else None
+print("" if v is None else v)
+PY
+}
+
+write_json() {
+  python3 - "$@" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+try:
+    d = json.loads(p.read_text())
+except Exception:
+    d = {}
+exec(sys.argv[2], {"d": d, "sys": sys})
+tmp = p.with_suffix(".tmp")
+tmp.write_text(json.dumps(d, indent=2))
+tmp.replace(p)
+PY
+}
+
+save_state() {
+  local accent accent2 items widgets wall brightness_max brightness
+  accent="$("$THEME" get appearance.accent)"
+  accent2="$("$THEME" get appearance.accent2)"
+  items="$("$THEME" get bar.items)"
+  widgets="$("$THEME" get appearance.widgets)"
+  wall="$("$THEME" get appearance.wallpaper)"
+  brightness=""
+  if command -v brightnessctl >/dev/null 2>&1; then
+    brightness="$(brightnessctl -m 2>/dev/null | awk -F, '{print $2 ":" $4}' || true)"
+  fi
+  python3 - "$STATE" "$accent" "$accent2" "$items" "$widgets" "$wall" "$brightness" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+d = {"accent": sys.argv[2], "accent2": sys.argv[3], "items": sys.argv[4],
+     "widgets": sys.argv[5], "wallpaper": sys.argv[6], "brightness": sys.argv[7]}
+p.write_text(json.dumps(d, indent=2))
+PY
+}
+
+restore_theme() {
+  [ -f "$STATE" ] || return 0
+  local accent accent2 items widgets wall
+  accent="$(read_json "$STATE" accent)"
+  accent2="$(read_json "$STATE" accent2)"
+  items="$(read_json "$STATE" items)"
+  widgets="$(read_json "$STATE" widgets)"
+  wall="$(read_json "$STATE" wallpaper)"
+  [ -n "$accent" ] && set_theme accent "$accent"
+  [ -n "$accent2" ] && set_theme accent2 "$accent2"
+  [ -n "$items" ] && set_theme bar.items "$items"
+  [ -n "$widgets" ] && set_theme widgets "$widgets"
+  [ -n "$wall" ] && set_theme wallpaper "$wall"
+  local brightness
+  brightness="$(read_json "$STATE" brightness)"
+  if [ -n "$brightness" ] && command -v brightnessctl >/dev/null 2>&1; then
+    brightnessctl -q set "${brightness#*:}" >/dev/null 2>&1 || true
+  fi
+}
+
+kill_pidfile() {
+  local f="$1"
+  [ -f "$f" ] || return 0
+  local pid; pid="$(cat "$f" 2>/dev/null || true)"
+  case "${pid:-}" in ''|*[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
+  rm -f "$f"
+}
+
+# ── Mode automation helpers ─────────────────────────────────────────────────
+
+auto_focus() {
+  local minutes hosts dim
+  minutes="$(prefs_get focus.minutes)"; [ "$minutes" = "50" ] || minutes=25
+  dim="$(prefs_get focus.dim)"; case "${dim:-}" in ''|*[!0-9]*) dim=70 ;; esac
+  if [ -x "$HOSTBLOCK" ]; then "$HOSTBLOCK" apply >/dev/null 2>&1 || true; fi
+  if command -v brightnessctl >/dev/null 2>&1; then
+    local cur; cur="$(brightnessctl -m 2>/dev/null | awk -F, '{print $4}' | tr -d '%' || true)"
+    if [ -n "${cur:-}" ]; then brightnessctl -q set "${dim}%" >/dev/null 2>&1 || true; fi
+  fi
+  [ -x "$FOCUS" ] && "$FOCUS" dnd on >/dev/null 2>&1 || true
+  [ -x "$FOCUS" ] && "$FOCUS" start "$minutes" Focus >/dev/null 2>&1 || true
+  local sound; sound="$(prefs_get focus.ambient)"
+  if [ "$sound" != "off" ] && [ -x "$AMBIENT" ]; then "$AMBIENT" "$sound" >/dev/null 2>&1 || true; fi
+  printf 'Focus automation: hosts block, screen dim %s%%, timer %s min, DND\n' "$dim" "$minutes"
+}
+
+auto_red() {
+  local scratch="$STATE_DIR/red-scratch"
+  rm -rf "$scratch"; mkdir -p "$scratch" "$RED_LOG_DIR"
+  local info
+  info="$(python3 - <<'PY'
+import socket
+ip = "no network"
+iface = ""
+try:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.connect(("192.0.2.1", 9))
+    ip = s.getsockname()[0]
+    s.close()
+except Exception:
+    pass
+for name in ["tun0", "wg0", "tailscale0", "tor"]:
+    try:
+        socket.if_nametoindex(name)
+        iface = name
+        break
+    except OSError:
+        pass
+print(f"{ip} {iface or 'lan'}")
+PY
+)"
+  local ip iface
+  ip="${info%% *}"; iface="${info##* }"
+  local tor="off" vpn="off"
+  if command -v pgrep >/dev/null 2>&1 && pgrep -x tor >/dev/null 2>&1; then tor="on"; fi
+  case "$iface" in tun*|wg*|tailscale*) vpn="on" ;; esac
+  printf '%s %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ip" "$iface" "$scratch" > "$STATE_DIR/red-env"
+  printf '%s\tstart\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ip" "$iface" >> "$RED_LOG_DIR/red-sessions.log"
+  local prompt_file="${XDG_DATA_HOME:-$HOME/.local/share}/flux/red-prompt.sh"
+  mkdir -p "$(dirname "$prompt_file")"
+  cat > "$prompt_file" <<EOF
+# Flux Red mode prompt: active IP, interface and scratch workspace.
+export FLUX_RED_WORKSPACE="$scratch"
+PS1='[red \${FLUX_RED_IP:-$ip}/\${FLUX_RED_IFACE:-$iface}] '"\$PS1"
+EOF
+  export FLUX_RED_IP="$ip" FLUX_RED_IFACE="$iface"
+  local rc="$HOME/.bashrc"
+  touch "$rc"
+  if ! grep -q 'flux/red-prompt.sh' "$rc" 2>/dev/null; then
+    printf '\n[ -f "%s" ] && . "%s"\n' "$prompt_file" "$prompt_file" >> "$rc"
+  fi
+  [ -x "$FOCUS" ] && "$FOCUS" dnd on >/dev/null 2>&1 || true
+  printf 'Red automation: IP %s on %s (VPN/Tor: vpn=%s tor=%s), scratch %s (removed on exit)\n' "$ip" "$iface" "$vpn" "$tor" "$scratch"
+}
+
+auto_build() {
+  local prewarm inhibit
+  prewarm="$(prefs_get build.prewarm)"
+  inhibit="$(prefs_get build.inhibit)"
+  if [ "$prewarm" = "true" ]; then
+    # Pre-warm zram: touch a temporary buffer so the compressor gets warm pages.
+    local f="${TMPDIR:-/tmp}/flux-zram-prewarm.$$"
+    if command -v zramctl >/dev/null 2>&1; then
+      ( dd if=/dev/zero of="$f" bs=1M count=32 status=none 2>/dev/null || true; sync; rm -f "$f" ) &
+    fi
+  fi
+  local gov_saved="unknown"
+  for g in /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; do
+    if [ -r "$g" ]; then
+      gov_saved="$(cat "$g" 2>/dev/null || echo unknown)"
+      if [ -w "$g" ]; then echo performance > "$g" 2>/dev/null || true
+      elif command -v sudo >/dev/null 2>&1; then sudo -n sh -c "echo performance > '$g'" 2>/dev/null || true; fi
+    fi
+  done
+  printf '%s\n' "$gov_saved" > "$STATE_DIR/build-governor"
+  mkdir -p "$RED_LOG_DIR"
+  printf 'started %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RED_LOG_DIR/build.log"
+  if [ "$inhibit" = "true" ] && command -v systemd-inhibit >/dev/null 2>&1; then
+    setsid systemd-inhibit --what=idle:sleep --who=Flux --why="Build mode" sleep infinity >/dev/null 2>&1 &
+    printf '%s\n' "$!" > "$STATE_DIR/build-inhibit.pid"
+  fi
+  # Tiled workspace: terminal, browser and editor (only when installed).
+  command -v foot >/dev/null 2>&1 && setsid foot >/dev/null 2>&1 &
+  [ -x /usr/bin/flux-browser ] && setsid /usr/bin/flux-browser >/dev/null 2>&1 &
+  for ed in nvim vim micro nano; do
+    if command -v "$ed" >/dev/null 2>&1; then setsid foot -e "$ed" >/dev/null 2>&1 & break; fi
+  done
+  printf 'Build automation: zram prewarm (background), governor saved %s -> performance, build log, sleep lock, tiled apps\n' "$gov_saved"
+}
+
+auto_study() {
+  local minutes sound
+  minutes="$(prefs_get study.minutes)"; case "${minutes:-}" in 25|50) ;; *) minutes=50 ;; esac
+  if [ "$(prefs_get study.night)" = "true" ]; then
+    for nl in gammastep wlsunset redshift; do
+      if command -v "$nl" >/dev/null 2>&1; then
+        case "$nl" in
+          gammastep) setsid gammastep -O 3400 >/dev/null 2>&1 & ;;
+          wlsunset) setsid wlsunset -t 3400 -T 3400 >/dev/null 2>&1 & ;;
+          redshift) setsid redshift -O 3400 >/dev/null 2>&1 & ;;
+        esac
+        printf '%s\n' "$!" > "$STATE_DIR/nightlight.pid"
+        break
+      fi
+    done
+  fi
+  [ -x "$FOCUS" ] && "$FOCUS" start "$minutes" Study >/dev/null 2>&1 || true
+  sound="$(prefs_get study.ambient)"
+  if [ "$sound" != "off" ] && [ -x "$AMBIENT" ]; then "$AMBIENT" "$sound" >/dev/null 2>&1 || true; fi
+  [ -x /usr/bin/flux-office ] && setsid /usr/bin/flux-office >/dev/null 2>&1 &
+  if command -v quickshell >/dev/null 2>&1; then
+    quickshell -c "${FLUX_SHELL_DIR:-/usr/share/rime-shell}" ipc call ai-panel open >/dev/null 2>&1 || true
+  fi
+  printf 'Study automation: night light (if installed), timer %s min, calm sound %s, Flux Office + Flux AI\n' "$minutes" "$sound"
+}
+
+mode_exit() {
+  # Stop everything a mode could have started, then restore the theme.
+  if [ -x "$HOSTBLOCK" ]; then "$HOSTBLOCK" clear >/dev/null 2>&1 || true; fi
+  [ -x "$FOCUS" ] && "$FOCUS" dnd off >/dev/null 2>&1 || true
+  [ -x "$FOCUS" ] && "$FOCUS" stop >/dev/null 2>&1 || true
+  [ -x "$AMBIENT" ] && "$AMBIENT" off >/dev/null 2>&1 || true
+  kill_pidfile "$STATE_DIR/build-inhibit.pid"
+  kill_pidfile "$STATE_DIR/nightlight.pid"
+  if [ -f "$STATE_DIR/build-governor" ]; then
+    local gov; gov="$(cat "$STATE_DIR/build-governor" 2>/dev/null || true)"
+    if [ -n "$gov" ] && [ "$gov" != "unknown" ]; then
+      for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+        if [ -w "$g" ]; then echo "$gov" > "$g" 2>/dev/null || true
+        elif command -v sudo >/dev/null 2>&1; then sudo -n sh -c "echo '$gov' > '$g'" 2>/dev/null || true; fi
+      done
+    fi
+    rm -f "$STATE_DIR/build-governor"
+  fi
+  # Red mode cleanup: stop leftover red tools started by Matt in this session.
+  if [ "${FLUX_MODE_NO_KILL:-0}" != "1" ] && command -v pkill >/dev/null 2>&1; then
+    for t in ffuf gobuster nikto sqlmap hydra aircrack-ng wifite tcpdump tshark bettercap responder mitmproxy; do
+      pkill -u "$(id -u)" -x "$t" >/dev/null 2>&1 || true
+    done
+  fi
+  rm -rf "$STATE_DIR/red-scratch"
+  if [ -f "$RED_LOG_DIR/red-sessions.log" ]; then
+    printf '%s\tend\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$RED_LOG_DIR/red-sessions.log"
+  fi
+  if [ -f "$HOME/.bashrc" ]; then
+    sed -i '/flux\/red-prompt\.sh/d' "$HOME/.bashrc" 2>/dev/null || true
+  fi
+  rm -f "$STATE_DIR/red-env"
+  "$THEME" set mode.name default >/dev/null 2>&1 || true
+  restore_theme
+  : > "$STATE_DIR/mode-state.json" 2>/dev/null || rm -f "$STATE"
+  rm -f "$STATE"
+  printf 'default\n' > "$CFG_DIR/mode"
+  write_shortcuts default
+  "$THEME" apply >/dev/null 2>&1 || true
+  printf 'Flux mode: default (all mode changes restored)\n'
+}
+
 case "${1:-status}" in
-  study)
-    set_theme accent "#f5b971"; set_theme accent2 "#e88b6a"
-    set_theme bar.items "clock,network,ai,security"
-    set_theme widgets true; set_theme animation false
-    "$WALL" set >/dev/null 2>&1 || true
+  study|build|red|focus)
+    [ -f "$STATE" ] || save_state
+    case "$1" in
+      study)
+        set_theme accent "#f5b971"; set_theme accent2 "#e88b6a"
+        set_theme bar.items "clock,network,ai,security"
+        set_theme widgets true; set_theme animation false
+        "$WALL" set >/dev/null 2>&1 || true
+        ;;
+      build)
+        set_theme accent "#8b7cf6"; set_theme accent2 "#2dd4bf"
+        set_theme bar.items "security,ai,clock,battery,network"
+        set_theme widgets true
+        set_theme wallpaper /usr/share/flux/wallpapers/flux-default.png
+        ;;
+      red)
+        set_theme accent "#ff5d6c"; set_theme accent2 "#ffb86b"
+        set_theme bar.items "security,ai,clock"
+        set_theme widgets true
+        "$WALL" set >/dev/null 2>&1 || true
+        ;;
+      focus)
+        set_theme accent "#6fd6a8"; set_theme accent2 "#4fb3c9"
+        set_theme bar.items "clock"
+        set_theme widgets false
+        "$WALL" set >/dev/null 2>&1 || true
+        ;;
+    esac
+    "$THEME" set mode.name "$1" >/dev/null
+    printf '%s\n' "$1" > "$CFG_DIR/mode"
+    write_shortcuts "$1"
+    "$THEME" apply >/dev/null 2>&1 || true
+    printf 'Flux mode: %s\n' "$1"
+    case "$1" in
+      focus) auto_focus ;;
+      red) auto_red ;;
+      build) auto_build ;;
+      study) auto_study ;;
+    esac
     ;;
-  build)
-    set_theme accent "#8b7cf6"; set_theme accent2 "#2dd4bf"
-    set_theme bar.items "security,ai,clock,battery,network"
-    set_theme widgets true
-    set_theme wallpaper /usr/share/flux/wallpapers/flux-default.png
+  exit|off|default|none)
+    mode_exit
     ;;
-  red)
-    set_theme accent "#ff5d6c"; set_theme accent2 "#ffb86b"
-    set_theme bar.items "security,ai,clock"
-    set_theme widgets true
-    "$WALL" set >/dev/null 2>&1 || true
-    ;;
-  focus)
-    set_theme accent "#6fd6a8"; set_theme accent2 "#4fb3c9"
-    set_theme bar.items "clock"
-    set_theme widgets false
-    "$WALL" set >/dev/null 2>&1 || true
-    [ -x "$FOCUS" ] && "$FOCUS" dnd on >/dev/null 2>&1 || true
+  toggle)
+    if [ -f "$CFG_DIR/mode" ] && [ "$(cat "$CFG_DIR/mode")" != "default" ]; then
+      mode_exit
+    else
+      printf 'usage: flux-mode <study|build|red|focus|exit> (pick a mode to turn on)\n' >&2
+      exit 2
+    fi
     ;;
   status)
     "$THEME" get | sed -n 's/.*"mode_name": "\([^"]*\)".*/mode: \1/p'
@@ -81,9 +370,3 @@ case "${1:-status}" in
   help|-h|--help) usage; exit 0 ;;
   *) usage >&2; exit 2 ;;
 esac
-
-"$THEME" set mode.name "$1" >/dev/null
-printf '%s\n' "$1" > "$CFG_DIR/mode"
-write_shortcuts "$1"
-"$THEME" apply >/dev/null
-printf 'Flux mode: %s\n' "$1"

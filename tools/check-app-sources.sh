@@ -9,7 +9,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 failed=()
-for entry in "files flux-files" "red flux-red" "ai flux-ai" "browser flux-browser" "office flux-office"; do
+for entry in "files flux-files" "red flux-red" "ai flux-ai" "browser flux-browser" "office flux-office" "camera flux-camera"; do
   read -r dir name <<<"$entry"
   echo "--- app compile check: $name ---"
   srcroot="$TMP/$name/srcroot"

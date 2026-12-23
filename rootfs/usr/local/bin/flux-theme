@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 
 DEFAULT_ITEMS = ["security", "ai", "clock", "battery", "network"]
-VALID_ITEMS = set(DEFAULT_ITEMS)
+VALID_ITEMS = set(DEFAULT_ITEMS) | {"ram"}
 DEFAULT_TOML = Path("/usr/share/flux/theme.toml")
 DEFAULTS = {
     "appearance": {

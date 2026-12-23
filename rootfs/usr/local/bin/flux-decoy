@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# flux-decoy - panic decoy screen.
+#
+# Opens a fake essay in Flux Office and locks input with a full-screen overlay
+# until the secret word is typed. The essay file, mode (decoy or blank) and
+# secret word are set in Flux Settings -> Panic (flux-prefs).
+#
+#   flux-decoy on|off|status|make-essay|path
+set -euo pipefail
+
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+STATE="${XDG_CACHE_HOME:-$HOME/.cache}/flux"
+CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/flux"
+mkdir -p "$STATE" "$CONF_DIR"
+
+default_essay() { printf '%s/decoy/essay.docx\n' "$CONF_DIR"; }
+
+essay_path() {
+  local f
+  f="$("$PREFS" get decoy.file)"
+  if [ -n "$f" ] && [ -f "$f" ]; then printf '%s\n' "$f"; return 0; fi
+  f="$(default_essay)"
+  [ -f "$f" ] || make_essay "$f" >/dev/null
+  printf '%s\n' "$f"
+}
+
+make_essay() {
+  local out="${1:-$(default_essay)}"
+  mkdir -p "$(dirname "$out")"
+  python3 - "$out" <<'PY'
+import sys, zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+title = "The Quiet Economics of Attention"
+paras = [
+    "Attention is the one resource a modern student never gets back. Every notification asks for a small loan of it, and the interest is paid in fragments of thought. This essay argues that the cost of a distraction is not the minute it takes, but the ten minutes needed to return to depth.",
+    "Consider the lecture hall. A single open feed turns a room of listeners into a room of part-time readers. Studies of workplace switching find that a person who is interrupted needs several minutes to settle back into a difficult task. The same is true of reading: the page is still there, but the thread is gone.",
+    "The remedy is not heroic willpower. It is design. Put the tools you need in front of you and the tools you do not need one door away. Let one mode of the day have one purpose. A timer helps because it turns an endless field of possibility into a small, finished room.",
+    "In this sense, focus is less a virtue than an environment. When the desk, the screen and the hour agree, work feels lighter than it is. When they disagree, even easy work feels heavy. The practical question is therefore simple: what does this hour need from me, and what can I leave outside the door?",
+    "The conclusion is modest. Protect a block of time, name what it is for, and let the rest of the world wait until the timer rings. Attention returns what is invested in it, and a quiet hour is still the most generous gift a student can give to an idea.",
+]
+body = []
+for p in paras:
+    body.append(f'<w:p><w:r><w:t xml:space="preserve">{escape(p)}</w:t></w:r></w:p>')
+title_xml = f'<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">{escape(title)}</w:t></w:r></w:p>'
+doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+       '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+       + title_xml + "".join(body) +
+       '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>'
+       '</w:body></w:document>')
+content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    '</Types>')
+rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+    '</Relationships>')
+out = Path(sys.argv[1])
+out.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", content_types)
+    z.writestr("_rels/.rels", rels)
+    z.writestr("word/document.xml", doc)
+print(out)
+PY
+}
+
+case "${1:-on}" in
+  on)
+    mode="$("$PREFS" get decoy.mode)"
+    essay="$(essay_path)"
+    printf '%s\n' "$essay" > "$STATE/decoy-essay"
+    if [ "$mode" = "decoy" ] && command -v /usr/bin/flux-office >/dev/null 2>&1; then
+      setsid /usr/bin/flux-office "$essay" >/dev/null 2>&1 &
+      printf '%s\n' "$!" > "$STATE/decoy-office.pid"
+    fi
+    if command -v quickshell >/dev/null 2>&1; then
+      quickshell -c "$SHELL_DIR" ipc call decoy open "$mode" >/dev/null 2>&1 || {
+        echo "flux-decoy: the Flux shell is not running; cannot lock input" >&2; exit 1; }
+    else
+      echo "flux-decoy: quickshell is not running; cannot lock input" >&2; exit 1
+    fi
+    printf 'Decoy screen on (%s)\n' "$mode"
+    ;;
+  off|exit)
+    if [ -f "$STATE/decoy-office.pid" ]; then
+      pid="$(cat "$STATE/decoy-office.pid" 2>/dev/null || true)"
+      case "${pid:-}" in ''|*[!0-9]*) ;; *) kill "$pid" 2>/dev/null || true ;; esac
+      rm -f "$STATE/decoy-office.pid"
+    fi
+    if command -v quickshell >/dev/null 2>&1; then
+      quickshell -c "$SHELL_DIR" ipc call decoy close >/dev/null 2>&1 || true
+    fi
+    printf 'Decoy screen off\n'
+    ;;
+  status)
+    if command -v quickshell >/dev/null 2>&1; then
+      echo "mode=$("$PREFS" get decoy.mode) essay=$(essay_path)"
+    else
+      echo "mode=$("$PREFS" get decoy.mode) essay=$(essay_path)"
+    fi
+    ;;
+  make-essay)
+    make_essay "${2:-$(default_essay)}"
+    ;;
+  path)
+    essay_path
+    ;;
+  *) echo "usage: flux-decoy [on|off|status|make-essay [FILE]|path]" >&2; exit 2 ;;
+esac

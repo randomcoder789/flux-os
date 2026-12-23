@@ -28,7 +28,7 @@ widgets = true
 
 [bar]
 # Which items show, and their order, left to right.
-# Valid items: ai, security, clock, battery, network.
+# Valid items: ai, security, clock, battery, network, ram.
 items = ["security", "ai", "clock", "battery", "network"]
 
 [mode]

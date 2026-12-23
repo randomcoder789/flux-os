@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# flux-panic - emergency stop (SUPER+SHIFT+X).
+# Always stops AI control and screen reading first (flux-ai-panic), then shows
+# the panic screen chosen in Settings: a decoy essay workspace or a blank screen.
+set -euo pipefail
+
+PANIC="${FLUX_AI_PANIC_BIN:-/usr/local/bin/flux-ai-panic}"
+DECOY="${FLUX_DECOY_BIN:-/usr/local/bin/flux-decoy}"
+
+"$PANIC" >/dev/null 2>&1 || true
+"$DECOY" on

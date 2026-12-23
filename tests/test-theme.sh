@@ -34,6 +34,11 @@ export XDG_DATA_HOME="$HOME/.local/share"
 export FLUX_THEME_NO_APPLY=1
 export FLUX_WALLPAPER_BIN=/bin/true
 export FLUX_FOCUS_BIN=/usr/bin/true
+export FLUX_PREFS_BIN="$ROOT/rootfs/usr/local/bin/flux-prefs"
+export FLUX_HOSTBLOCK_BIN=/bin/true
+export FLUX_AMBIENT_BIN=/bin/true
+export FLUX_KEYS_FILE="$XDG_CONFIG_HOME/niri/flux-keys.kdl"
+export FLUX_MODE_NO_KILL=1
 mkdir -p "$HOME" "$XDG_CONFIG_HOME/flux"
 
 THEME="$ROOT/rootfs/usr/local/bin/flux-theme"
@@ -134,7 +139,7 @@ grep -q 'getSeconds' shell/patches/overlays/FluxClock.qml && pass "Bar clock has
 grep -q 'enabledActions' shell/patches/overlays/FluxAiWheel.qml && grep -q 'FluxTheme.wheelActions' shell/patches/overlays/FluxAiWheel.qml && pass "AI wheel follows ai.wheel_actions" || bad "AI wheel actions"
 grep -q 'Rime-inspired' ai/src/context.cpp && pass "AI context tells the model about the Rime-inspired Flux UI" || bad "AI UI context"
 if grep -q 'libwacom-surface' packages/aur.list profiles/flux/packages.x86_64; then bad "pen package still listed"; else pass "no Surface pen package"; fi
-grep -q 'flux-theme.kdl' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'Mod+Space' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'F20' rootfs/etc/skel/.config/niri/config.kdl && pass "niri theme/mode includes and palette/AI keys" || bad "niri keys"
+grep -q 'flux-theme.kdl' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'Mod+Space' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'include optional=true "flux-keys.kdl"' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'F20' rootfs/etc/skel/.config/niri/flux-keys.kdl && pass "niri theme/mode/keys includes and palette/AI keys" || bad "niri keys"
 grep -q 'Mod+Alt+A' rootfs/etc/skel/.config/niri/config.kdl && grep -q 'Mod+Ctrl+Shift+X' rootfs/etc/skel/.config/niri/config.kdl && pass "niri AI Start and Ctrl+Shift panic keys" || bad "niri AI Start and panic keys"
 
 if [ "$fail" -eq 0 ]; then echo "All theme tests passed."; else echo "Theme tests FAILED." >&2; fi

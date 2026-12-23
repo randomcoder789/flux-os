@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""flux-prefs - small JSON store for Flux feature settings.
+
+One file: ~/.config/flux/prefs.json (or $XDG_CONFIG_HOME/flux/prefs.json).
+Used by the modes, keybind editor, radial menu, quick note, decoy screen,
+ambient sound, Flux Link and Flux Settings. Zero servers, zero extra RAM.
+
+usage: flux-prefs [list | get KEY | set KEY VALUE | reset]
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+DEFAULTS = {
+    # Keyboard: Matt's Microsoft Designer Compact Keyboard (black, 21Y-00063).
+    "keyboard.device": "microsoft-designer-compact-21Y-00063",
+    # Special keys. Values are niri/xkb key names; change them in Settings.
+    "key.emoji": "F20",
+    "key.snip": "Print",
+    "key.search": "XF86Search",
+    "key.lock": "XF86Sleep",
+    "key.quicknote": "Mod+N",
+    # Touch.
+    "radial.enabled": True,
+    "radial.action": "snap",
+    # Focus mode.
+    "focus.minutes": 25,
+    "focus.dim": 70,
+    "focus.hosts": "youtube.com,twitter.com,x.com,reddit.com,tiktok.com,instagram.com,facebook.com,twitch.tv",
+    "focus.ambient": "off",
+    # Study mode.
+    "study.minutes": 50,
+    "study.night": True,
+    "study.ambient": "rain",
+    # Build mode.
+    "build.prewarm": True,
+    "build.inhibit": True,
+    # Red mode.
+    "red.netcheck": True,
+    # Panic.
+    "decoy.mode": "decoy",
+    "decoy.file": "",
+    "decoy.secret": "letmeout",
+    # Ambient sound: off, brown, rain, lofi.
+    "ambient.kind": "off",
+    # Ephemeral MAC and hostname.
+    "ephemeral.enabled": False,
+    # Flux Link LAN service.
+    "link.enabled": False,
+    "link.port": 8765,
+}
+
+CHOICES = {
+    "radial.action": ["snap", "copy", "paste", "screenshot", "screenshot-ai", "ai-wheel", "quick-note", "panic", "mode"],
+    "focus.minutes": ["25", "50"],
+    "focus.ambient": ["off", "brown", "rain", "lofi"],
+    "study.ambient": ["off", "brown", "rain", "lofi"],
+    "ambient.kind": ["off", "brown", "rain", "lofi"],
+    "decoy.mode": ["decoy", "blank"],
+}
+
+BOOL_KEYS = {k for k, v in DEFAULTS.items() if isinstance(v, bool)}
+
+
+def config_path() -> Path:
+    base = os.environ.get("FLUX_PREFS_FILE")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_CONFIG_HOME")
+    home = Path(os.environ.get("HOME", str(Path.home())))
+    return (Path(root) if root else home / ".config") / "flux" / "prefs.json"
+
+
+def load() -> dict:
+    data = dict(DEFAULTS)
+    p = config_path()
+    if p.is_file():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data.update({k: v for k, v in loaded.items() if k in DEFAULTS})
+        except Exception as exc:
+            print(f"flux-prefs: could not read {p}: {exc}", file=sys.stderr)
+    return data
+
+
+def save(data: dict) -> None:
+    p = config_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(p)
+
+
+def parse(key: str, raw: str):
+    if key not in DEFAULTS:
+        raise ValueError(f"unknown key: {key}")
+    val = raw.strip()
+    if key in BOOL_KEYS:
+        return val.lower() in ("1", "true", "yes", "on")
+    if key in CHOICES and val not in CHOICES[key]:
+        raise ValueError(f"{key} must be one of: {', '.join(CHOICES[key])}")
+    if isinstance(DEFAULTS[key], int):
+        try:
+            return int(float(val))
+        except ValueError:
+            raise ValueError(f"{key} needs a number")
+    if key.startswith("key.") and not val:
+        raise ValueError("key name cannot be empty")
+    return val
+
+
+def show(val) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    return str(val)
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "list"
+    rest = argv[2:]
+    data = load()
+    if cmd == "list" or cmd == "get" and not rest:
+        for k in sorted(data):
+            print(f"{k}={show(data[k])}")
+        return 0
+    if cmd == "get":
+        key = rest[0]
+        if key not in DEFAULTS:
+            print(f"flux-prefs: unknown key {key}", file=sys.stderr)
+            return 2
+        print(show(data[key]))
+        return 0
+    if cmd == "set":
+        if len(rest) < 2:
+            print("usage: flux-prefs set KEY VALUE", file=sys.stderr)
+            return 2
+        try:
+            data[rest[0]] = parse(rest[0], " ".join(rest[1:]))
+        except ValueError as exc:
+            print(f"flux-prefs: {exc}", file=sys.stderr)
+            return 2
+        save(data)
+        print(f"{rest[0]}={show(data[rest[0]])}")
+        return 0
+    if cmd == "reset":
+        save(dict(DEFAULTS))
+        return 0
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(f"flux-prefs: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

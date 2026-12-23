@@ -73,13 +73,18 @@ def apps():
 
 def settings():
     pages = [
-        ("Appearance", "Theme, accent, bar layout, wallpaper, touch mode", ["/usr/bin/flux-settings", "appearance"]),
-        ("Bar layout", "Choose bar items and their order", ["/usr/bin/flux-settings", "appearance"]),
-        ("Firewall", "nftables status and on/off", ["/usr/bin/flux-settings", "firewall"]),
-        ("Vault", "Passwords in the system keyring", ["/usr/bin/flux-settings", "vault"]),
-        ("Updates", "Check or install signed updates", ["/usr/bin/flux-settings", "updates"]),
-        ("AI control", "Turn AI mouse and keyboard control on or off", ["/usr/bin/flux-settings", "ai"]),
-        ("Modes", "Study, Build, Red and Focus", ["/usr/bin/flux-settings", "appearance"]),
+        ("Appearance", "Theme, accent, bar layout, wallpaper, touch mode", ["/usr/local/bin/flux", "settings", "appearance"]),
+        ("Bar layout", "Choose bar items and their order", ["/usr/local/bin/flux", "settings", "appearance"]),
+        ("Keyboard", "Keybinds for Matt's Microsoft Designer Compact Keyboard", ["/usr/local/bin/flux", "settings", "keyboard"]),
+        ("Modes", "Focus, Red, Build and Study automation", ["/usr/local/bin/flux", "settings", "modes"]),
+        ("Touch", "3-finger radial action and quick note", ["/usr/local/bin/flux", "settings", "touch"]),
+        ("Panic", "Decoy essay or blank screen and secret word", ["/usr/local/bin/flux", "settings", "panic"]),
+        ("Ephemeral identity", "Random MAC and hostname for untrusted Wi-Fi", ["/usr/local/bin/flux", "settings", "network"]),
+        ("Flux Link", "iPad and iPhone companion devices on the LAN", ["/usr/local/bin/flux", "settings", "link"]),
+        ("Firewall", "nftables status and on/off", ["/usr/local/bin/flux", "settings", "firewall"]),
+        ("Vault", "Passwords in the system keyring", ["/usr/local/bin/flux", "settings", "vault"]),
+        ("Updates", "Check or install signed updates", ["/usr/local/bin/flux", "settings", "updates"]),
+        ("AI control", "Turn AI mouse and keyboard control on or off", ["/usr/local/bin/flux", "settings", "ai"]),
     ]
     for title, detail, cmd in pages:
         if match(title + " " + detail + " settings"):
@@ -88,13 +93,36 @@ def settings():
 
 def modes():
     for name, detail in [
-        ("Study", "Warm amber, clock and network, gradient wallpaper"),
-        ("Build", "Violet to teal, all bar items, default wallpaper"),
-        ("Red", "Red accent, security first, Flux Red shortcut"),
-        ("Focus", "Soft green, clock only, DND on, focus timer"),
+        ("Study", "Warm amber, night light, Flux Office and Flux AI, calm timer"),
+        ("Build", "Violet to teal, zram prewarm, performance governor, tiled apps"),
+        ("Red", "Red accent, IP and VPN check, scratch workspace, session log"),
+        ("Focus", "Soft green, hosts block, dim screen, timer, DND"),
     ]:
         if match(name + " mode " + detail):
             emit("mode", name + " mode", detail, ["/usr/local/bin/flux-mode", name.lower()])
+    if match("exit mode restore default"):
+        emit("mode", "Exit mode", "Restore everything the mode changed", ["/usr/local/bin/flux-mode", "exit"])
+
+
+def tools():
+    acts = [
+        ("Quick note", "Floating note, dated markdown file, send to Flux AI", ["/usr/local/bin/flux-quicknote", "toggle"]),
+        ("Radial menu", "Pie menu for touch: snap, copy, screenshot", ["/usr/local/bin/flux-radial", "open"]),
+        ("Screenshot area", "Pick a region and save a PNG", ["/usr/local/bin/flux-screenshot", "area"]),
+        ("Screenshot to AI", "Screenshot and ask Flux AI", ["/usr/local/bin/flux-screenshot", "ai", "area"]),
+        ("Flux Camera", "Camera with filters, time-lapse, burst and scan", ["/usr/bin/flux-camera"]),
+        ("Panic decoy screen", "Fake essay workspace with locked input", ["/usr/local/bin/flux-decoy", "on"]),
+        ("Ambient brown noise", "Brown noise in the background", ["/usr/local/bin/flux-ambient", "brown"]),
+        ("Ambient rain", "Soft rain in the background", ["/usr/local/bin/flux-ambient", "rain"]),
+        ("Ambient lo-fi hum", "Low lo-fi synth hum", ["/usr/local/bin/flux-ambient", "lofi"]),
+        ("Ambient sound off", "Stop the ambient sound", ["/usr/local/bin/flux-ambient", "off"]),
+        ("Ephemeral identity", "Random MAC and hostname toggle", ["/usr/local/bin/flux-ephemeral", "toggle"]),
+        ("Flux Red report", "Engagement report from subfinder, ffuf and dnsrecon", ["/usr/bin/flux", "red", "report", ""]),
+        ("Flux Link devices", "Pair and list iPad and iPhone devices", ["/usr/local/bin/flux-link", "devices"]),
+    ]
+    for label, detail, cmd in acts:
+        if match(label + " " + detail):
+            emit("tool", label, detail, cmd)
 
 
 def ai_actions():
@@ -142,5 +170,6 @@ def files():
 apps()
 settings()
 modes()
+tools()
 ai_actions()
 files()

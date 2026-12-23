@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# flux-radial - radial pie menu (3-finger tap on the Surface touchscreen).
+#
+#   flux-radial open        open the pie menu (chosen action first)
+#   flux-radial run ACTION  run one radial action
+#   flux-radial action      print the action chosen in Settings
+#
+# Actions: snap, copy, paste, screenshot, screenshot-ai, ai-wheel, quick-note,
+# panic, mode, snap-left, snap-right, maximize, fullscreen.
+set -euo pipefail
+
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+
+niri_do() {
+  if command -v niri >/dev/null 2>&1; then niri msg action "$@" >/dev/null 2>&1 || true
+  else echo "flux-radial: niri is not running" >&2; return 1; fi
+}
+
+run_action() {
+  case "$1" in
+    snap|snap-left) niri_do focus-column-left ;;
+    snap-right) niri_do focus-column-right ;;
+    maximize) niri_do maximize-column ;;
+    fullscreen) niri_do fullscreen-window ;;
+    copy)
+      if command -v wtype >/dev/null 2>&1; then wtype -M ctrl c -m ctrl || true
+      elif command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 46:1 46:0 29:0 || true
+      else echo "flux-radial: needs wtype or ydotool for copy" >&2; fi ;;
+    paste)
+      if command -v wtype >/dev/null 2>&1; then wtype -M ctrl v -m ctrl || true
+      elif command -v ydotool >/dev/null 2>&1; then ydotool key 29:1 47:1 47:0 29:0 || true
+      else echo "flux-radial: needs wtype or ydotool for paste" >&2; fi ;;
+    screenshot) /usr/local/bin/flux-screenshot area ;;
+    screenshot-ai) /usr/local/bin/flux-screenshot ai area ;;
+    ai-wheel) /usr/local/bin/flux-ai-wheel ;;
+    quick-note) /usr/local/bin/flux-quicknote toggle ;;
+    panic) /usr/local/bin/flux-panic ;;
+    mode) /usr/local/bin/flux-mode toggle ;;
+    *) echo "flux-radial: unknown action '$1'" >&2; return 2 ;;
+  esac
+}
+
+case "${1:-open}" in
+  open)
+    if command -v quickshell >/dev/null 2>&1; then
+      quickshell -c "$SHELL_DIR" ipc call radial open "$("$PREFS" get radial.action)" >/dev/null 2>&1 || {
+        echo "flux-radial: the Flux shell is not running" >&2; exit 1; }
+    else
+      echo "flux-radial: quickshell is not running" >&2; exit 1
+    fi
+    ;;
+  run) run_action "${2:-snap}" ;;
+  action) "$PREFS" get radial.action ;;
+  *) echo "usage: flux-radial [open|run ACTION|action]" >&2; exit 2 ;;
+esac

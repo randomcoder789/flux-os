@@ -213,8 +213,8 @@ int main(int argc, char *argv[])
     auto *barLayout = new QHBoxLayout(barGroup);
     auto *barList = new QListWidget;
     barList->setMinimumHeight(160);
-    const QStringList known = {QStringLiteral("ai"), QStringLiteral("security"), QStringLiteral("clock"), QStringLiteral("battery"), QStringLiteral("network")};
-    const QStringList labels = {QStringLiteral("AI button"), QStringLiteral("Security dot"), QStringLiteral("Clock"), QStringLiteral("Battery"), QStringLiteral("Network")};
+    const QStringList known = {QStringLiteral("ai"), QStringLiteral("security"), QStringLiteral("clock"), QStringLiteral("battery"), QStringLiteral("network"), QStringLiteral("ram")};
+    const QStringList labels = {QStringLiteral("AI button"), QStringLiteral("Security dot"), QStringLiteral("Clock"), QStringLiteral("Battery"), QStringLiteral("Network"), QStringLiteral("RAM and zram pill")};
     QStringList order;
     const CmdResult barRes = run(QStringLiteral("/usr/local/bin/flux-theme"), {QStringLiteral("get"), QStringLiteral("bar.items")});
     for (const QString &part : barRes.out.split(QLatin1Char(','), Qt::SkipEmptyParts)) order << part.trimmed();

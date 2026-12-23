@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# flux-ambient - tiny ambient sound generator (brown noise, rain, lo-fi hum).
+# Uses sox (about 5 MiB RAM) or ffplay when sox is missing. No files written.
+# Built into the countdown timer and the Focus/Study modes.
+set -euo pipefail
+
+KINDS="brown rain lofi"
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
+PIDFILE="$RUNTIME/flux-ambient.pid"
+STATE="${XDG_CACHE_HOME:-$HOME/.cache}/flux/ambient"
+
+running_pid() {
+  [ -f "$PIDFILE" ] || return 1
+  local pid; pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+  case "${pid:-}" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null
+}
+
+stop_sound() {
+  if running_pid; then
+    kill "$(cat "$PIDFILE")" 2>/dev/null || true
+    sleep 0.2
+    if running_pid; then kill -9 "$(cat "$PIDFILE")" 2>/dev/null || true; fi
+  fi
+  rm -f "$PIDFILE"
+  rm -f "$STATE"
+}
+
+start_sound() {
+  local kind="$1"
+  case " $KINDS " in *" $kind "*) ;; *) echo "flux-ambient: unknown sound '$kind'. Use: $KINDS" >&2; return 2 ;; esac
+  stop_sound
+  if command -v setsid >/dev/null 2>&1; then RUN="setsid"; else RUN=""; fi
+  mkdir -p "$RUNTIME" "$(dirname "$STATE")"
+  touch "$STATE"; printf '%s\n' "$kind" > "$STATE"
+  if command -v sox >/dev/null 2>&1; then
+    case "$kind" in
+      brown)
+        $RUN sox -q -n -t pulseaudio default synth brownnoise vol 0.35 gain -3 >/dev/null 2>&1 &
+        ;;
+      rain)
+        $RUN sox -q -n -t pulseaudio default synth pinknoise vol 0.22 tremolo 0.7 35 highpass 400 lowpass 6000 >/dev/null 2>&1 &
+        ;;
+      lofi)
+        $RUN sox -q -n -t pulseaudio default synth 55 sine synth 82.5 sine synth 110 sine synth 165 sine vol 0.12 tremolo 0.15 20 lowpass 900 >/dev/null 2>&1 &
+        ;;
+    esac
+    printf '%s\n' "$!" > "$PIDFILE"
+  elif command -v ffplay >/dev/null 2>&1; then
+    case "$kind" in
+      brown) $RUN ffplay -nodisp -autoexit -loglevel quiet -f lavfi -i "anoisesrc=color=brown:amplitude=0.35" >/dev/null 2>&1 & ;;
+      rain) $RUN ffplay -nodisp -autoexit -loglevel quiet -f lavfi -i "anoisesrc=color=pink:amplitude=0.2" >/dev/null 2>&1 & ;;
+      lofi) $RUN ffplay -nodisp -autoexit -loglevel quiet -f lavfi -i "sine=frequency=55:sample_rate=22050" -af "lowpass=900,tremolo=f=0.15" >/dev/null 2>&1 & ;;
+    esac
+    printf '%s\n' "$!" > "$PIDFILE"
+  else
+    echo "flux-ambient: sox or ffplay is needed for ambient sound" >&2
+    return 1
+  fi
+  sleep 0.3
+  if ! running_pid; then
+    echo "flux-ambient: audio output did not start (no sound server?)" >&2
+    return 1
+  fi
+  printf 'Ambient sound: %s (pid %s)\n' "$kind" "$(cat "$PIDFILE")"
+}
+
+case "${1:-status}" in
+  brown|rain|lofi) start_sound "$1" ;;
+  off|stop) stop_sound; echo "Ambient sound: off" ;;
+  status)
+    if running_pid; then printf 'on %s\n' "$(cat "$STATE" 2>/dev/null || echo unknown)"; else echo "off"; fi
+    ;;
+  *) echo "usage: flux-ambient [brown|rain|lofi|off|status]" >&2; exit 2 ;;
+esac
