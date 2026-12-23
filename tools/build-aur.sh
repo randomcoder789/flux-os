@@ -41,7 +41,7 @@ mkdir -p /usr/share/flux
 gpg --dearmor < /etc/flux-build-key.asc > /usr/share/flux/flux-build-key.gpg 2>/dev/null || cp /etc/flux-build-key.asc /usr/share/flux/flux-build-key.asc
 
 log "refreshing pacman and installing build tools"
-pacman -Sy --noconfirm --needed base-devel git archiso sudo python ldc liblphobos cmake ninja pkgconf qt6-base qt6-webengine libzip libxml2 sqlite gnupg
+pacman -Sy --noconfirm --needed base-devel git archiso sudo python ldc liblphobos cmake ninja pkgconf qt6-base qt6-webengine qt6-multimedia libzip libxml2 sqlite gnupg
 
 log "checking AUR package list and dependencies"
 python "$FLUX_ROOT/tools/check-aur.py" "$FLUX_ROOT/packages/aur.list"
