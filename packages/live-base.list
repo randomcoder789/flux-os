@@ -1,0 +1,33 @@
+# Minimal base for the live installer image only.
+# The installed system gets packages/base.list (full desktop, Flux apps, Red tools).
+# The live image only needs to boot the Surface Pro 9, bring up the network,
+# run the X11 installer session and hold rootfs.squashfs for Calamares.
+base
+linux-surface
+iptsd
+linux-firmware
+linux-firmware-intel
+intel-ucode
+sof-firmware
+
+iwd
+bluez
+bluez-utils
+polkit
+
+sudo
+nano
+btrfs-progs
+dosfstools
+e2fsprogs
+cryptsetup
+bubblewrap
+iproute2
+keyd
+zram-generator
+earlyoom
+iio-sensor-proxy
+
+# Small helpers used by the live autostart and installer scripts.
+python
+qrencode
