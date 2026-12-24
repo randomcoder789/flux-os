@@ -398,7 +398,7 @@ private:
     {
         QTabWidget *tw = m_tabs;
         if (m_tabs2->isVisible() && m_tabs2->currentWidget()) tw = m_tabs2;
-        return qobject_cast<CodeEditor *>(tw->currentWidget());
+        return dynamic_cast<CodeEditor *>(tw->currentWidget());
     }
     void setFolder(const QString &dir)
     {
@@ -412,7 +412,7 @@ private:
         QTabWidget *tw = target ? target : m_tabs;
         if (!tw) tw = m_tabs;
         for (int i = 0; i < tw->count(); ++i) {
-            auto *e = qobject_cast<CodeEditor *>(tw->widget(i));
+            auto *e = dynamic_cast<CodeEditor *>(tw->widget(i));
             if (e && e->path() == path) { tw->setCurrentIndex(i); return; }
         }
         QFile f(path);
@@ -430,12 +430,12 @@ private:
     }
     void setTabTitle(QTabWidget *tw, int i)
     {
-        auto *ed = qobject_cast<CodeEditor *>(tw->widget(i));
+        auto *ed = dynamic_cast<CodeEditor *>(tw->widget(i));
         if (ed) tw->setTabText(i, (ed->document()->isModified() ? QStringLiteral("*") : QString()) + QFileInfo(ed->path()).fileName());
     }
     void closeTab(QTabWidget *tw, int i)
     {
-        auto *ed = qobject_cast<CodeEditor *>(tw->widget(i));
+        auto *ed = dynamic_cast<CodeEditor *>(tw->widget(i));
         if (ed && ed->document()->isModified()) {
             if (QMessageBox::question(this, QStringLiteral("Unsaved changes"),
                     QStringLiteral("Close %1 without saving?").arg(QFileInfo(ed->path()).fileName())) != QMessageBox::Yes) return;
