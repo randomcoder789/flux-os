@@ -1,0 +1,34 @@
+name: compile-check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  code:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Qt6
+        run: |
+          sudo apt-get update >/dev/null
+          sudo apt-get install -y cmake ninja-build qt6-base-dev libxml2-dev libzip-dev >/dev/null
+      - name: Compile apps
+        run: |
+          failed=()
+          for entry in "files flux-files" "red flux-red" "ai flux-ai" "office flux-office" "monitor flux-monitor" "code flux-code"; do
+            read -r dir name <<<"$entry"
+            if ! cmake -S "$dir" -B "/tmp/build-$name" -G Ninja -DCMAKE_BUILD_TYPE=Release >/tmp/cfg.log 2>&1; then
+              echo "CONFIG FAIL $name"
+              tail -n 30 /tmp/cfg.log
+              failed+=("$name")
+              continue
+            fi
+            if ! cmake --build "/tmp/build-$name" -- -k 0 >/tmp/bld.log 2>&1; then
+              echo "BUILD FAIL $name"
+              grep -E "error:|FAILED" /tmp/bld.log | head -n 25
+              failed+=("$name")
+            else
+              echo "PASS $name"
+            fi
+          done
+          [ "${#failed[@]}" -eq 0 ]
