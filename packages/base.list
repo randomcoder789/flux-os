@@ -44,7 +44,6 @@ slurp
 wf-recorder
 # Flux Shots Studio: video editor, capture extras and OCR.
 ffmpeg
-wl-screenrec
 python-pillow
 tesseract
 tesseract-data-eng
@@ -63,7 +62,7 @@ imagemagick
 # Flux app tools: PDF edit, OCR text, 7z archives and offline read-aloud.
 qpdf
 poppler
-p7zip
+7zip
 espeak-ng
 
 # Two font packages only: the shell font and a small fallback font.

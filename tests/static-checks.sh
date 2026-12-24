@@ -908,7 +908,7 @@ if bash tests/test-shots-studio.sh >"$TMP/studio.log" 2>&1; then
 else
   bad "Flux Shots Studio tests:"; cat "$TMP/studio.log" >&2
 fi
-if grep -q '^ffmpeg$' packages/base.list && grep -q '^wl-screenrec$' packages/base.list && grep -q '^python-pillow$' packages/base.list && grep -q '^tesseract$' packages/base.list && grep -q '^zbar$' packages/base.list && grep -q '^mpv$' packages/base.list && grep -q '^rubberband$' packages/base.list && grep -q '^ffmpeg$' profiles/flux/packages.x86_64 && grep -q '^tesseract-data-eng$' profiles/flux/packages.x86_64 && grep -q '^zbar$' profiles/flux/packages.x86_64; then
+if grep -q '^ffmpeg$' packages/base.list && ( grep -q '^wl-screenrec$' packages/base.list || grep -q '^wl-screenrec$' packages/aur.list ) && grep -q '^python-pillow$' packages/base.list && grep -q '^tesseract$' packages/base.list && grep -q '^zbar$' packages/base.list && grep -q '^mpv$' packages/base.list && grep -q '^rubberband$' packages/base.list && grep -q '^ffmpeg$' profiles/flux/packages.x86_64 && grep -q '^tesseract-data-eng$' profiles/flux/packages.x86_64 && grep -q '^zbar$' profiles/flux/packages.x86_64; then
   pass "Flux Shots packages (ffmpeg, wl-screenrec, Pillow, tesseract, zbar, mpv, rubberband) are in base and profile lists"
 else
   bad "Flux Shots packages missing from base/profile lists"

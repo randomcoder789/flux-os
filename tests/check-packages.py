@@ -83,7 +83,7 @@ def main() -> int:
     # These come from the linux-surface repository, which has no JSON API we
     # can query here. The build container resolves them with pacman instead.
     SURFACE_PACKAGES = {"linux-surface", "linux-surface-headers", "iptsd"}
-    LOCAL_SOURCES = {"flux-browser": "browser/", "flux-office": "office/", "flux-files": "files/", "flux-ai": "ai/", "flux-red": "red/", "flux-camera": "camera/", "flux-monitor": "monitor/"}  # built by tools/build-aur.sh
+    LOCAL_SOURCES = {"flux-browser": "browser/", "flux-office": "office/", "flux-files": "files/", "flux-ai": "ai/", "flux-red": "red/", "flux-camera": "camera/", "flux-monitor": "monitor/", "flux-code": "code/"}  # built by tools/build-aur.sh
     LOCAL_PACKAGES = set(LOCAL_SOURCES)
     aur_set = set(lists["packages/aur.list"][0])
 

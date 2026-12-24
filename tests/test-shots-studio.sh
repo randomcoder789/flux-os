@@ -314,7 +314,12 @@ for f in FluxStudio.qml FluxPin.qml FluxRecPill.qml; do
 done
 pass "static checks list the new overlays"
 for p in ffmpeg wl-screenrec python-pillow tesseract tesseract-data-eng zbar mpv rubberband; do
-  grep -q "^$p\$" packages/base.list || bad "packages/base.list missing $p"
+  if [ "$p" = "wl-screenrec" ]; then
+    # wl-screenrec is AUR-only (not in Arch official repos), so it lives in aur.list.
+    grep -q "^$p\$" packages/aur.list || bad "packages/aur.list missing $p"
+  else
+    grep -q "^$p\$" packages/base.list || bad "packages/base.list missing $p"
+  fi
   grep -q "^$p\$" profiles/flux/packages.x86_64 || bad "profiles/flux/packages.x86_64 missing $p"
 done
 pass "Studio packages are in base and profile lists"

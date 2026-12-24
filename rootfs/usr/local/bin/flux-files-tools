@@ -536,7 +536,7 @@ def cmd_archive(args) -> int:
                     t.add(s, arcname=s.name)
         elif fmt == "7z":
             if not shutil.which("7z"):
-                return die("7z is not installed (install p7zip)")
+                return die("7z is not installed (install 7zip)")
             r = subprocess.run(["7z", "a", str(out)] + [str(s) for s in sources], capture_output=True, text=True)
             if r.returncode != 0:
                 return die(r.stderr.strip()[:300])
