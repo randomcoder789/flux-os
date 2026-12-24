@@ -1,5 +1,6 @@
 # Packages that exist only on the live USB. The installed system does not get these.
-# Kernel, firmware and Surface packages come from packages/base.list at build time.
+# Kernel, firmware and Surface packages come from packages/live-base.list at build time.
+# The live image stays minimal; Xournal stays in the installed system (schoolwork group).
 arch-install-scripts
 archiso
 calamares
@@ -31,5 +32,4 @@ udisks2
 dbus
 mesa
 libglvnd
-xournalpp
 python

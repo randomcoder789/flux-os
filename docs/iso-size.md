@@ -51,13 +51,28 @@ The ISO was **4.7 GB**, down from about 5.7 GB. That was not enough.
 
 Kept in the live image: linux-surface kernel, Intel firmware for Surface Pro 9,
 iptsd touch, iwd/BlueZ, Calamares, Xorg, Openbox, onboard touch keyboard,
-Xournal, Python and installer scripts.
+Python and installer scripts.
 
 Kept in the installed system: every Flux app, Flux Code, all Flux Red tools,
 the six themes, Surface drivers and touch support.
 
+## Second measured result (run 51608536270)
+
+- ISO: **2.8 GiB** (`du -h`: `2.8G`; `flux-iso` artifact zip 2,967,393,106
+  bytes), sha256 `b964527ff6d2522aeb7f4c73154508c2905e1a8dc1771c0cc8f4c6718b6c1105`.
+- `rootfs.squashfs`: 2.1 GB. The live squashfs is about 0.65 GB.
+- Static checks passed; QEMU idle RAM **337 MiB** (target <= 600 MiB), PASS.
+- That is under 3 GB, but with too little margin.
+
+## Third cut: drop Xournal and its GTK stack from the live image
+
+`xournalpp` moved out of `packages/live.list` (it stays installed on the
+system through the `schoolwork` group). Its Openbox menu entry is removed
+from the live image. This drops the GTK3/poppler/gtksourceview stack from the
+live squashfs only; the installed system keeps Xournal. `xournalpp` is still
+in `packages/base.list` so the installed system is unchanged.
+
 ## Target
 
-The live squashfs should now be about 2.6-2.8 GB (2.1 GB rootfs.squashfs
-plus a small live system), so the ISO should land well under 3 GB. The next
-build reports the exact ISO size and QEMU idle RAM in the `flux-iso` artifact.
+The next build should be around 2.6-2.7 GiB. The exact ISO size and QEMU idle
+RAM are reported by the build in the `flux-iso` artifact.
