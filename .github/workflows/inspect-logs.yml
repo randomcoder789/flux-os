@@ -1,0 +1,24 @@
+name: inspect-logs
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  show:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-logs
+          run-id: 51596102051
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: logs
+      - name: Show results
+        run: |
+          grep -n -E "Flux ISO artifact|flux-os-.*\.iso|idle|RAM|rootfs\.squashfs|Total|MiB|MB" logs/iso-build.log | tail -n 60
+          echo '--- tail ---'
+          tail -n 30 logs/iso-build.log
