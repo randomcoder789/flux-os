@@ -16,12 +16,12 @@ jobs:
           fetch-depth: 0
       - name: Fetch and apply update
         run: |
-          curl -fsSL -o /tmp/update.tgz "https://filebin.net/fluxupdate20261224/update4.tgz"
+          curl -fsSL -o /tmp/update.tgz "https://filebin.net/fluxupdate20261224/update5.tgz"
           tar -xzf /tmp/update.tgz -C .
           chmod +x rootfs/usr/local/bin/* tests/*.sh tools/*.sh shell/patches/apply.sh 2>/dev/null || true
           git config user.name "Flux Build"
           git config user.email "flux-os@users.noreply.github.com"
           git add -A
           git diff --cached --quiet && exit 0
-          git commit -m "Build: treat flux-code as a local package and include it in the app compile check"
+          git commit -m "Flux Code: use dynamic_cast for editor lookups (no Q_OBJECT needed)"
           git push origin HEAD:main
