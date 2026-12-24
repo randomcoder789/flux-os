@@ -11,7 +11,7 @@ set -euo pipefail
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build-iso.sh"
 FLUX_ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
 
-# ── Host path: start an Arch container when needed ──────────────────────────
+# -- Host path: start an Arch container when needed --------------------------
 if [ "${FLUX_IN_CONTAINER:-0}" != "1" ]; then
   if [ "$(id -u)" -eq 0 ] && command -v pacman >/dev/null 2>&1 && command -v mkarchiso >/dev/null 2>&1; then
     : # Already on an Arch host with archiso installed; run below.
@@ -35,7 +35,7 @@ if [ "${FLUX_IN_CONTAINER:-0}" != "1" ]; then
   fi
 fi
 
-# ── Inside the build environment ────────────────────────────────────────────
+# -- Inside the build environment -------------------------------------------
 # shellcheck source=tools/lib.sh
 . "$(cd "$(dirname "$SELF")" && pwd)/lib.sh"
 
@@ -78,10 +78,12 @@ mkdir -p "$STAGE/airootfs/usr/share/flux" "$STAGE/airootfs/etc/pacman.d"
 cp -f "$BUILD_DIR/rootfs.squashfs" "$STAGE/airootfs/usr/share/flux/rootfs.squashfs"
 cp -f "$MIRRORLIST" "$STAGE/airootfs/etc/pacman.d/mirrorlist"
 
-# Live image gets base + live + all AUR packages (including Calamares).
-list_packages "$FLUX_ROOT/packages/base.list" \
+# Live image gets only the minimal live base + live tools, not the full
+# installed desktop and Red tool stack (that lives in rootfs.squashfs).
+# This keeps the live squashfs small while Calamares still unpacks the
+# complete installed system from rootfs.squashfs.
+list_packages "$FLUX_ROOT/packages/live-base.list" \
               "$FLUX_ROOT/packages/live.list" \
-              "$FLUX_ROOT/packages/aur.list" \
   | awk '!seen[$0]++' > "$STAGE/packages.x86_64"
 [ -s "$STAGE/packages.x86_64" ] || die "live package list is empty"
 
