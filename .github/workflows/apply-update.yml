@@ -1,0 +1,27 @@
+name: apply-update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch and apply update
+        run: |
+          curl -fsSL -o /tmp/update.tgz "https://filebin.net/fluxupdate20261224/update6.tgz"
+          tar -xzf /tmp/update.tgz -C .
+          chmod +x rootfs/usr/local/bin/* tests/*.sh tools/*.sh shell/patches/apply.sh 2>/dev/null || true
+          git config user.name "Flux Build"
+          git config user.email "flux-os@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -m "Fix app tool panel shadowing, AI panel name clash and Monitor restart compile error"
+          git push origin HEAD:main
