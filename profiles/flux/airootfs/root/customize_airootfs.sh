@@ -28,7 +28,7 @@ systemctl set-default multi-user.target >/dev/null 2>&1 || true
 
 # Locale for Calamares and the X11 session.
 if [ -f /etc/locale.gen ]; then
-  sed -i 's/^#\\s*en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+  sed -i 's/^#\s*en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
   locale-gen >/dev/null 2>&1 || true
 fi
 printf 'LANG=en_US.UTF-8\n' > /etc/locale.conf
