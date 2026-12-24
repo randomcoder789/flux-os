@@ -1,4 +1,5 @@
 #include "filewindow.h"
+#include "toolspanel.h"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -18,6 +19,12 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QDialog>
+#include <QPlainTextEdit>
+#include <QSplitter>
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QAbstractItemView>
 #include <QByteArray>
 #include <QCoreApplication>
@@ -61,9 +68,18 @@ FileWindow::FileWindow(const QString &startPath, QWidget *parent)
     nav->addWidget(open);
     layout->addLayout(nav);
 
-    m_list = new QListWidget(central);
+    auto *toolsButton = new QPushButton(QStringLiteral("Flux Tools"), central);
+    nav->addWidget(toolsButton);
+    auto *split = new QSplitter(Qt::Horizontal, central);
+    m_list = new QListWidget(split);
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
-    layout->addWidget(m_list, 1);
+    m_preview = new QPlainTextEdit(split);
+    m_preview->setReadOnly(true);
+    m_preview->setPlaceholderText(QStringLiteral("Quick preview"));
+    split->addWidget(m_list);
+    split->addWidget(m_preview);
+    split->setSizes({560, 320});
+    layout->addWidget(split, 1);
 
     auto *actions = new QHBoxLayout();
     actions->addWidget(folder);
@@ -84,6 +100,35 @@ FileWindow::FileWindow(const QString &startPath, QWidget *parent)
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *) { openSelected(); });
     connect(m_list, &QListWidget::itemSelectionChanged, this, &FileWindow::selectionChanged);
     connect(m_path, &QLineEdit::returnPressed, this, &FileWindow::pathEntered);
+    connect(toolsButton, &QPushButton::clicked, this, [this] {
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("Flux Files tools"));
+        dlg.resize(780, 620);
+        auto *lay = new QVBoxLayout(&dlg);
+        QVector<flux::tools::Entry> entries = {
+            {QStringLiteral("1. Quick preview"), {QStringLiteral("preview")}, QStringLiteral("Extra: file path")},
+            {QStringLiteral("3. Tabs saved as groups"), {QStringLiteral("smart"), QStringLiteral("add")}, QStringLiteral("Extra: NAME --folder DIR --query \"type=video and size>1\"")},
+            {QStringLiteral("4. Duplicate finder"), {QStringLiteral("duplicates")}, QStringLiteral("Extra: folder")},
+            {QStringLiteral("5. Large file finder"), {QStringLiteral("large")}, QStringLiteral("Extra: folder --min 500 --top 20")},
+            {QStringLiteral("6. Disk usage map"), {QStringLiteral("diskmap")}, QStringLiteral("Extra: folder --html --out map.html")},
+            {QStringLiteral("7. Smart folders"), {QStringLiteral("smart"), QStringLiteral("run")}, QStringLiteral("Extra: optional folder name")},
+            {QStringLiteral("8. Tags, colours and ratings"), {QStringLiteral("tags"), QStringLiteral("list")}, QStringLiteral("Add: tags tag FILE --value work | rate FILE --value 5 | filter --value work")},
+            {QStringLiteral("9. Bulk rename"), {QStringLiteral("rename")}, QStringLiteral("Extra: files --pattern \"photo-{n}\" [--apply]")},
+            {QStringLiteral("10. Batch convert"), {QStringLiteral("convert")}, QStringLiteral("Extra: files --to webp --quality 85")},
+            {QStringLiteral("11. Batch resize and compress"), {QStringLiteral("resize")}, QStringLiteral("Extra: files --max 1600 --quality 80")},
+            {QStringLiteral("12. Copy path, copy checksum"), {QStringLiteral("checksum")}, QStringLiteral("Extra: file path (prints path and sha256)")},
+            {QStringLiteral("13. Undo for file actions"), {QStringLiteral("undo")}, QStringLiteral("Extra: step | status")},
+            {QStringLiteral("14. Queue for big copies"), {QStringLiteral("queue"), QStringLiteral("list")}, QStringLiteral("Add: queue add SRC DST, then run/pause/resume/cancel")},
+            {QStringLiteral("15. Open terminal here / in Flux AI"), {QStringLiteral("checksum")}, QStringLiteral("Use the file path shown above with flux-terminal or Flux AI")},
+            {QStringLiteral("16. Archive manager"), {QStringLiteral("archive"), QStringLiteral("create")}, QStringLiteral("Extra: --out a.zip files... or: archive extract a.zip --dest DIR")},
+            {QStringLiteral("32. Mobile view over Flux Link"), {QStringLiteral("send")}, QStringLiteral("Extra: file to send to your iPad over Flux Link")},
+        };
+        auto *panel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-files-tools"), entries, &dlg);
+        const QString sel = selectedPath();
+        if (!sel.isEmpty()) panel->setExtra(sel);
+        lay->addWidget(panel, 1);
+        dlg.exec();
+    });
 
     setFolder(cleanFolder(startPath));
 }
@@ -109,6 +154,7 @@ void FileWindow::refresh()
     }
     setWindowTitle(QStringLiteral("Flux Files - %1").arg(m_folder));
     m_status->setText(QStringLiteral("%1 items").arg(entries.size()));
+    if (m_preview) m_preview->clear();
     writeContext();
 }
 
@@ -239,4 +285,14 @@ void FileWindow::trashSelected()
 void FileWindow::selectionChanged()
 {
     writeContext();
+    const QString path = selectedPath();
+    if (!m_preview || path.isEmpty()) return;
+    QProcess p;
+    p.start(QStringLiteral("/usr/local/bin/flux-files-tools"), {QStringLiteral("preview"), path});
+    if (p.waitForFinished(4000)) {
+        const QByteArray out = p.readAllStandardOutput();
+        const QJsonObject o = QJsonDocument::fromJson(out).object();
+        if (o.contains(QStringLiteral("text"))) m_preview->setPlainText(o.value(QStringLiteral("text")).toString());
+        else m_preview->setPlainText(QString::fromUtf8(out.left(8000)));
+    }
 }

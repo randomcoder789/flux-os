@@ -1,0 +1,655 @@
+#!/usr/bin/env python3
+"""flux-files-tools - Flux Files tools: preview, duplicates, large files, disk
+map, smart folders, tags, bulk rename, convert, resize, checksum, undo, queue,
+archive and mobile share over Flux Link.
+
+State: ~/.local/state/flux/files-tools/ (FLUX_FILES_TOOLS_DIR overrides).
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+import zipfile
+from pathlib import Path
+
+VIDEO = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v"}
+IMAGE = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+
+
+def state_dir() -> Path:
+    base = os.environ.get("FLUX_FILES_TOOLS_DIR")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(root) / "flux" / "files-tools"
+
+
+def load_json(name, default):
+    p = state_dir() / name
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name, data):
+    d = state_dir(); d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def die(msg, code=1):
+    print(f"flux-files-tools: {msg}", file=sys.stderr)
+    return code
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or unit == "TB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{int(n)} B"
+        n /= 1024
+    return f"{n:.1f} TB"
+
+
+def file_hash(path: Path, limit=None):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            if limit is not None:
+                chunk = chunk[:limit]
+            h.update(chunk)
+            if limit is not None:
+                break
+    return h.hexdigest()
+
+
+def cmd_preview(args) -> int:
+    p = Path(args.file)
+    if not p.exists():
+        return die("file not found")
+    st = p.stat()
+    if p.is_dir():
+        print(json.dumps({"path": str(p), "kind": "folder", "items": len(list(p.iterdir()))}, indent=2))
+        return 0
+    ext = p.suffix.lower()
+    info = {"path": str(p), "kind": "file", "size": st.st_size, "size_text": human(st.st_size), "ext": ext}
+    if ext in IMAGE:
+        info["kind"] = "image"
+        try:
+            from PIL import Image
+            with Image.open(p) as im:
+                info["width"], info["height"] = im.size
+        except Exception:
+            pass
+    elif ext in VIDEO:
+        info["kind"] = "video"
+        ffprobe = shutil.which("ffprobe")
+        if ffprobe:
+            r = subprocess.run([ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(p)],
+                               capture_output=True, text=True, timeout=15)
+            try:
+                info["duration"] = round(float(r.stdout.strip()), 2)
+            except ValueError:
+                pass
+    elif ext == ".pdf":
+        info["kind"] = "pdf"
+        info["header_ok"] = p.read_bytes()[:5] == b"%PDF-"
+    elif ext in {".mp3", ".wav", ".flac", ".ogg", ".m4a"}:
+        info["kind"] = "audio"
+    else:
+        info["kind"] = "text"
+        try:
+            data = p.read_bytes()[:65536]
+            info["text"] = data.decode("utf-8", "replace") if b"\x00" not in data else ""
+            info["binary"] = b"\x00" in data
+        except OSError:
+            pass
+    print(json.dumps(info, indent=2))
+    return 0
+
+
+def cmd_duplicates(args) -> int:
+    root = Path(args.folder)
+    seen = {}
+    for p in root.rglob("*"):
+        if p.is_file() and not p.is_symlink() and p.stat().st_size > 0:
+            seen.setdefault(p.stat().st_size, []).append(p)
+    groups = []
+    for size, files in seen.items():
+        if len(files) < 2:
+            continue
+        by_hash = {}
+        for f in files:
+            by_hash.setdefault(file_hash(f), []).append(str(f))
+        for h, fs in by_hash.items():
+            if len(fs) > 1:
+                groups.append({"hash": h, "size": size, "files": fs})
+    print(json.dumps({"groups": groups, "duplicate_groups": len(groups)}, indent=2))
+    return 0
+
+
+def cmd_large(args) -> int:
+    root = Path(args.folder)
+    rows = []
+    for p in root.rglob("*"):
+        try:
+            if p.is_file():
+                rows.append((p.stat().st_size, str(p)))
+        except OSError:
+            pass
+    rows.sort(reverse=True)
+    rows = [r for r in rows if r[0] >= args.min * 1024 * 1024][:args.top]
+    print(json.dumps({"files": [{"size": s, "size_text": human(s), "path": p} for s, p in rows]}, indent=2))
+    return 0
+
+
+def cmd_diskmap(args) -> int:
+    root = Path(args.folder)
+    sizes = {}
+    total = 0
+    for p in root.rglob("*"):
+        try:
+            if p.is_file():
+                s = p.stat().st_size
+                sizes[str(p)] = s
+                total += s
+        except OSError:
+            pass
+    top = sorted(sizes.items(), key=lambda kv: -kv[1])[:100]
+    if args.html:
+        colors = ["#6ea8ff", "#8b7cf6", "#2dd4bf", "#f5b971", "#ff5d6c", "#6fd6a8"]
+        blocks = []
+        for i, (path, size) in enumerate(top):
+            pct = 0 if not total else max(1, int(size * 100 / total))
+            blocks.append(f'<div title="{html.escape(path)}" style="width:{pct}%;min-width:4px;height:28px;'
+                          f'background:{colors[i % len(colors)]}"></div>')
+        out = ("<!doctype html><meta charset='utf-8'><body style='background:#101624;color:#e8eefc;font-family:sans-serif'>"
+               "<h2>Disk usage map</h2><div style='display:flex;flex-wrap:wrap;gap:2px'>" + "".join(blocks) + "</div>"
+               "<pre>" + "\n".join(f"{human(s):>10}  {html.escape(p)}" for p, s in top) + "</pre></body>")
+        dest = Path(args.out) if args.out else state_dir() / "diskmap.html"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(out, encoding="utf-8")
+        print(f"disk usage map: {dest} ({human(total)} total)")
+    else:
+        print(json.dumps({"folder": str(root), "total": total, "top": [{"path": p, "size": s} for p, s in top]}, indent=2))
+    return 0
+
+
+def smart_match(path: Path, query: str) -> bool:
+    st = path.stat()
+    for cond in [c.strip() for c in query.lower().split(" and ")]:
+        m = re.fullmatch(r"(ext|type|size|name)\s*(=|>|<)\s*(.+)", cond)
+        if not m:
+            continue
+        key, op, val = m.groups()
+        if key == "ext":
+            if op == "=" and path.suffix.lower().lstrip(".") != val.strip("."):
+                return False
+        elif key == "type":
+            if val == "video" and path.suffix.lower() not in VIDEO:
+                return False
+            if val == "image" and path.suffix.lower() not in IMAGE:
+                return False
+            if val == "text" and path.suffix.lower() not in {".txt", ".md", ".csv", ".json"}:
+                return False
+        elif key == "size":
+            mb = float(re.sub(r"[a-z]+$", "", val.strip()) or 0)
+            if op == ">" and st.st_size <= mb * 1024 * 1024:
+                return False
+            if op == "<" and st.st_size >= mb * 1024 * 1024:
+                return False
+        elif key == "name":
+            if not fnmatch.fnmatch(path.name.lower(), val):
+                return False
+    return True
+
+
+def cmd_smart(args) -> int:
+    data = load_json("smart.json", {"folders": []})
+    if args.action == "add":
+        data["folders"].append({"name": args.name, "folder": str(Path(args.folder).resolve()), "query": args.query or ""})
+        save_json("smart.json", data)
+        print(f"smart folder saved: {args.name}")
+        return 0
+    if args.action == "remove":
+        data["folders"] = [f for f in data["folders"] if f["name"] != args.name]
+        save_json("smart.json", data)
+        return 0
+    if args.action == "run":
+        for f in data["folders"]:
+            if args.name and f["name"] != args.name:
+                continue
+            root = Path(f["folder"])
+            found = []
+            if root.is_dir():
+                for p in root.rglob("*"):
+                    try:
+                        if p.is_file() and smart_match(p, f["query"]):
+                            found.append(str(p))
+                    except OSError:
+                        pass
+            print(json.dumps({"name": f["name"], "folder": f["folder"], "query": f["query"], "files": found}, indent=2))
+        return 0
+    for f in data["folders"]:
+        print(f"{f['name']}: {f['query']} in {f['folder']}")
+    return 0
+
+
+def cmd_tags(args) -> int:
+    data = load_json("tags.json", {"files": {}})
+    files = data["files"]
+    action = args.action
+    if action in ("set", "tag", "rate"):
+        for f in args.files:
+            key = str(Path(f).resolve())
+            entry = files.setdefault(key, {"tags": [], "color": "", "rating": 0})
+            if action == "tag":
+                for t in args.value.split(","):
+                    if t.strip() and t.strip() not in entry["tags"]:
+                        entry["tags"].append(t.strip())
+            elif action == "rate":
+                entry["rating"] = int(args.value)
+            elif action == "set":
+                entry["tags"] = [t.strip() for t in args.value.split(",") if t.strip()]
+        save_json("tags.json", data)
+        print(f"tagged {len(args.files)} file(s)")
+        return 0
+    if action == "color":
+        key = str(Path(args.files[0]).resolve())
+        files.setdefault(key, {"tags": [], "color": "", "rating": 0})["color"] = args.value
+        save_json("tags.json", data)
+        return 0
+    if action == "filter":
+        want = args.value
+        hits = [f for f, e in files.items() if want in e.get("tags", []) or e.get("color") == want or str(e.get("rating", 0)) == want]
+        print(json.dumps(hits, indent=2))
+        return 0
+    for f, e in files.items():
+        print(f"{f}\ttags={','.join(e['tags'])}\tcolor={e['color']}\trating={e['rating']}")
+    if not files:
+        print("no tags yet")
+    return 0
+
+
+def rename_preview(files, pattern: str, start: int, regex: str, repl: str):
+    out = []
+    for i, f in enumerate(files, start):
+        p = Path(f)
+        if regex:
+            name = re.sub(regex, repl, p.name)
+        else:
+            name = pattern.replace("{n}", str(i)).replace("{name}", p.stem) + p.suffix
+        out.append((p, p.with_name(name)))
+    return out
+
+
+def cmd_rename(args) -> int:
+    files = sorted(args.files)
+    if not files and args.folder:
+        files = sorted(str(p) for p in Path(args.folder).iterdir() if (args.regex or args.pattern))
+    pairs = rename_preview(files, args.pattern or "{name}", args.start, args.regex or "", args.replace or "")
+    for src, dst in pairs:
+        print(f"{src.name} -> {dst.name}")
+    if not args.apply:
+        print("preview only (add --apply to rename)")
+        return 0
+    journal = load_json("journal.json", {"ops": []})
+    done = []
+    for src, dst in pairs:
+        if src == dst:
+            continue
+        if dst.exists():
+            return die(f"target exists: {dst.name}")
+        os.rename(src, dst)
+        done.append({"op": "rename", "from": str(src), "to": str(dst)})
+    journal["ops"].extend(done)
+    save_json("journal.json", journal)
+    print(f"renamed {len(done)} file(s)")
+    return 0
+
+
+def pil_convert(src: Path, dst: Path, fmt: str, quality: int, max_size: int = 0):
+    from PIL import Image
+    with Image.open(src) as im:
+        if max_size and (im.width > max_size or im.height > max_size):
+            im.thumbnail((max_size, max_size))
+        if fmt == "jpg":
+            im = im.convert("RGB")
+        if fmt == "pdf":
+            im.convert("RGB").save(dst, "PDF", resolution=100.0)
+        else:
+            im.save(dst, fmt.upper() if fmt != "jpg" else "JPEG", quality=quality)
+
+
+def cmd_convert(args) -> int:
+    fmt = args.to.lower().lstrip(".")
+    files = []
+    for f in args.files:
+        p = Path(f)
+        if p.is_dir():
+            files.extend(q for q in sorted(p.iterdir()) if q.suffix.lower() in IMAGE)
+        else:
+            files.append(p)
+    if fmt == "pdf":
+        from PIL import Image
+        imgs = []
+        for f in files:
+            try:
+                imgs.append(Image.open(f).convert("RGB"))
+            except Exception:
+                pass
+        if not imgs:
+            return die("no readable images")
+        out = Path(args.out) if args.out else files[0].with_suffix(".pdf")
+        imgs[0].save(out, "PDF", save_all=True, append_images=imgs[1:])
+        print(f"converted {len(imgs)} image(s) -> {out}")
+        return 0
+    if fmt not in ("png", "jpg", "jpeg", "webp"):
+        return die("format must be png, jpg, webp or pdf")
+    outdir = Path(args.out) if args.out else None
+    if outdir:
+        outdir.mkdir(parents=True, exist_ok=True)
+    done = 0
+    for f in files:
+        try:
+            dst = (outdir or f.parent) / (f.stem + "." + ("jpg" if fmt in ("jpg", "jpeg") else fmt))
+            pil_convert(f, dst, "jpg" if fmt in ("jpg", "jpeg") else fmt, args.quality, args.max_size)
+            print(f"{f.name} -> {dst.name}")
+            done += 1
+        except Exception as exc:
+            print(f"skip {f.name}: {exc}", file=sys.stderr)
+    print(f"converted {done} file(s)")
+    return 0 if done else 1
+
+
+def cmd_resize(args) -> int:
+    files = []
+    for f in args.files:
+        p = Path(f)
+        if p.is_dir():
+            files.extend(q for q in sorted(p.iterdir()) if q.suffix.lower() in IMAGE)
+        else:
+            files.append(p)
+    outdir = Path(args.out) if args.out else None
+    if outdir:
+        outdir.mkdir(parents=True, exist_ok=True)
+    fmt = args.format.lower().lstrip(".") if args.format else None
+    done = 0
+    for f in files:
+        try:
+            from PIL import Image
+            with Image.open(f) as im:
+                before = f.stat().st_size
+                if args.max_size and (im.width > args.max_size or im.height > args.max_size):
+                    im.thumbnail((args.max_size, args.max_size))
+                use_fmt = fmt or f.suffix.lower().lstrip(".")
+                if use_fmt == "jpeg":
+                    use_fmt = "jpg"
+                dst_fn = (outdir or f.parent) / (f.stem + "-small." + use_fmt)
+                target = im.convert("RGB") if use_fmt == "jpg" else im
+                target.save(dst_fn, ("JPEG" if use_fmt == "jpg" else use_fmt.upper()), quality=args.quality)
+                after = dst_fn.stat().st_size
+                print(f"{f.name}: {human(before)} -> {human(after)} ({dst_fn.name})")
+                done += 1
+        except Exception as exc:
+            print(f"skip {f.name}: {exc}", file=sys.stderr)
+    print(f"resized {done} file(s)")
+    return 0 if done else 1
+
+
+def cmd_checksum(args) -> int:
+    p = Path(args.file)
+    if not p.is_file():
+        return die("file not found")
+    print(f"path: {p.resolve()}")
+    print(f"sha256: {file_hash(p)}")
+    return 0
+
+
+def cmd_undo(args) -> int:
+    journal = load_json("journal.json", {"ops": []})
+    if args.action == "status":
+        for op in journal["ops"]:
+            print(f"{op['op']}: {op.get('from')} -> {op.get('to')}")
+        if not journal["ops"]:
+            print("undo history is empty")
+        return 0
+    if not journal["ops"]:
+        return die("nothing to undo")
+    op = journal["ops"][-1] if args.action == "undo" else None
+    if args.action == "step":
+        op = journal["ops"].pop() if journal["ops"] else None
+        save_json("journal.json", journal)
+    if not op:
+        return 0
+    if op["op"] in ("rename", "move"):
+        if Path(op["to"]).exists() and not Path(op["from"]).exists():
+            os.makedirs(Path(op["from"]).parent, exist_ok=True)
+            os.rename(op["to"], op["from"])
+            print(f"undone: {Path(op['to']).name} -> {Path(op['from']).name}")
+            if args.action != "step":
+                journal["ops"].pop(); save_json("journal.json", journal)
+            return 0
+    return die("could not undo the last action")
+
+
+def cmd_queue(args) -> int:
+    data = load_json("queue.json", {"items": [], "paused": False})
+    if args.action == "add":
+        qid = len(data["items"]) + 1
+        size = Path(args.src).stat().st_size if Path(args.src).is_file() else 0
+        data["items"].append({"id": qid, "src": str(Path(args.src).resolve()), "dst": str(Path(args.dst).resolve()),
+                              "size": size, "state": "waiting", "copied": 0, "sha256": "", "verify": False})
+        save_json("queue.json", data)
+        print(f"queue item #{qid} added ({human(size)})")
+        return 0
+    if args.action in ("pause", "resume", "cancel"):
+        if args.action == "pause":
+            data["paused"] = True
+        elif args.action == "resume":
+            data["paused"] = False
+        elif args.action == "cancel" and args.id:
+            data["items"] = [i for i in data["items"] if i["id"] != args.id]
+        save_json("queue.json", data)
+        print(f"queue {args.action}")
+        return 0
+    if args.action == "run":
+        if data.get("paused"):
+            print("queue is paused"); return 0
+        for it in data["items"]:
+            if it["state"] == "done":
+                continue
+            src, dst = Path(it["src"]), Path(it["dst"])
+            if not src.exists():
+                it["state"] = "error"
+                continue
+            it["state"] = "running"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dst.with_name(dst.name + ".fluxpart")
+            h = hashlib.sha256()
+            copied = 0
+            with src.open("rb") as fi, tmp.open("wb") as fo:
+                while True:
+                    chunk = fi.read(65536)
+                    if not chunk:
+                        break
+                    fo.write(chunk); h.update(chunk); copied += len(chunk)
+                    it["copied"] = copied
+                    it["state"] = "running"
+                    save_json("queue.json", data)
+            os.replace(tmp, dst)
+            it["copied"] = copied
+            it["state"] = "done"
+            it["sha256"] = h.hexdigest()
+            it["verify"] = file_hash(dst) == it["sha256"]
+            it["speed"] = round(copied / max(0.001, time.time() - (it.get("start") or time.time())))
+            save_json("queue.json", data)
+            print(f"copied {src.name} -> {dst} ({human(copied)}) verified={it['verify']}")
+        return 0
+    for it in data["items"]:
+        pct = 0 if not it["size"] else int(it["copied"] * 100 / it["size"])
+        print(f"#{it['id']} {it['state']} {pct}% {Path(it['src']).name} -> {Path(it['dst'])} verified={it.get('verify', False)}")
+    if not data["items"]:
+        print("queue is empty")
+    return 0
+
+
+def cmd_archive(args) -> int:
+    if args.action == "create":
+        out = Path(args.out)
+        fmt = args.format or out.suffix.lstrip(".").lower()
+        all_files = ([args.file] if args.file else []) + list(args.files)
+        sources = [Path(s) for s in all_files]
+        for s in sources:
+            if not s.exists():
+                return die(f"not found: {s}")
+        if fmt in ("zip", ""):
+            if args.volume_mb:
+                _multi_zip(out, sources, args.volume_mb)
+            else:
+                with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+                    for s in sources:
+                        if s.is_dir():
+                            for p in s.rglob("*"):
+                                if p.is_file():
+                                    z.write(p, p.relative_to(s.parent))
+                        else:
+                            z.write(s, s.name)
+        elif fmt in ("tar", "tar.gz", "tgz", "tar.xz", "tar.bz2"):
+            mode = "w" if fmt == "tar" else "w:" + ("gz" if fmt in ("tar.gz", "tgz") else fmt.split(".")[1])
+            with tarfile.open(out, mode) as t:
+                for s in sources:
+                    t.add(s, arcname=s.name)
+        elif fmt == "7z":
+            if not shutil.which("7z"):
+                return die("7z is not installed (install p7zip)")
+            r = subprocess.run(["7z", "a", str(out)] + [str(s) for s in sources], capture_output=True, text=True)
+            if r.returncode != 0:
+                return die(r.stderr.strip()[:300])
+        else:
+            return die("format must be zip, 7z, tar, tar.gz or tar.xz")
+        print(f"archive created: {out} ({human(out.stat().st_size)})")
+        return 0
+    if args.action == "extract":
+        src = Path(args.file)
+        dest = Path(args.dest or ".")
+        dest.mkdir(parents=True, exist_ok=True)
+        if zipfile.is_zipfile(src):
+            with zipfile.ZipFile(src) as z:
+                for name in z.namelist():
+                    target = (dest / name).resolve()
+                    if not str(target).startswith(str(dest.resolve())):
+                        return die("unsafe archive path")
+                z.extractall(dest)
+        elif src.name.endswith(".7z") or (src.suffix == ".001" and shutil.which("7z")):
+            if not shutil.which("7z"):
+                return die("7z is not installed")
+            r = subprocess.run(["7z", "x", "-o" + str(dest), str(src)], capture_output=True, text=True)
+            if r.returncode != 0:
+                return die(r.stderr.strip()[:300])
+        else:
+            with tarfile.open(src) as t:
+                for m in t.getmembers():
+                    if m.name.startswith("/") or ".." in Path(m.name).parts:
+                        return die("unsafe archive path")
+                t.extractall(dest)
+        print(f"extracted: {src} -> {dest}")
+        return 0
+    return die("unknown archive action")
+
+
+def _multi_zip(out: Path, sources, volume_mb: int):
+    parts = []
+    limit = volume_mb * 1024 * 1024
+    z = None
+    count = 0
+    idx = 1
+    def new_part():
+        nonlocal z, count, idx
+        if z:
+            z.close()
+        part = out.with_name(f"{out.name}.{idx:03d}")
+        parts.append(part)
+        z = zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED)
+        count = 0
+        idx += 1
+    new_part()
+    for s in sources:
+        files = [p for p in s.rglob("*") if p.is_file()] if s.is_dir() else [s]
+        for p in files:
+            data = p.read_bytes()
+            if count and count + len(data) > limit:
+                new_part()
+            z.writestr(str(p.relative_to(s.parent)) if s.is_dir() else p.name, data)
+            count += len(data)
+    z.close()
+    return parts
+
+
+def cmd_mobile(args) -> int:
+    link = shutil.which("flux-link") or "/usr/local/bin/flux-link"
+    r = subprocess.run([link, "send", "--file", args.file], capture_output=True, text=True, timeout=30)
+    print(r.stdout.strip() or r.stderr.strip())
+    return r.returncode
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="flux-files-tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("preview"); p.add_argument("file"); p.set_defaults(fn=cmd_preview)
+    p = sub.add_parser("duplicates"); p.add_argument("folder"); p.set_defaults(fn=cmd_duplicates)
+    p = sub.add_parser("large"); p.add_argument("folder"); p.add_argument("--min", type=float, default=100)
+    p.add_argument("--top", type=int, default=25); p.set_defaults(fn=cmd_large)
+    p = sub.add_parser("diskmap"); p.add_argument("folder"); p.add_argument("--html", action="store_true")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_diskmap)
+    p = sub.add_parser("smart"); p.add_argument("action", choices=["add", "list", "run", "remove"])
+    p.add_argument("name", nargs="?", default=""); p.add_argument("--folder", default="."); p.add_argument("--query", default="")
+    p.set_defaults(fn=cmd_smart)
+    p = sub.add_parser("tags"); p.add_argument("action", choices=["list", "set", "tag", "rate", "color", "filter"])
+    p.add_argument("files", nargs="*"); p.add_argument("--value", default=""); p.set_defaults(fn=cmd_tags)
+    p = sub.add_parser("rename"); p.add_argument("files", nargs="*"); p.add_argument("--folder", default="")
+    p.add_argument("--pattern", default="{name}-{n}"); p.add_argument("--regex", default=""); p.add_argument("--replace", default="")
+    p.add_argument("--start", type=int, default=1); p.add_argument("--apply", action="store_true"); p.set_defaults(fn=cmd_rename)
+    p = sub.add_parser("convert"); p.add_argument("files", nargs="+"); p.add_argument("--to", required=True)
+    p.add_argument("--quality", type=int, default=85); p.add_argument("--max-size", type=int, default=0)
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_convert)
+    p = sub.add_parser("resize"); p.add_argument("files", nargs="+"); p.add_argument("--max", dest="max_size", type=int, default=1600)
+    p.add_argument("--quality", type=int, default=82); p.add_argument("--format", default=""); p.add_argument("--out", default="")
+    p.set_defaults(fn=cmd_resize)
+    p = sub.add_parser("checksum"); p.add_argument("file"); p.set_defaults(fn=cmd_checksum)
+    p = sub.add_parser("undo"); p.add_argument("action", nargs="?", default="step"); p.set_defaults(fn=cmd_undo)
+    p = sub.add_parser("queue"); p.add_argument("action", choices=["add", "list", "run", "pause", "resume", "cancel"])
+    p.add_argument("src", nargs="?", default=""); p.add_argument("dst", nargs="?", default="")
+    p.add_argument("--id", type=int, default=0); p.set_defaults(fn=cmd_queue)
+    p = sub.add_parser("archive"); p.add_argument("action", choices=["create", "extract"])
+    p.add_argument("file", nargs="?", default=""); p.add_argument("files", nargs="*"); p.add_argument("--out", default="")
+    p.add_argument("--format", default=""); p.add_argument("--dest", default=""); p.add_argument("--volume-mb", type=int, default=0)
+    p.set_defaults(fn=cmd_archive)
+    p = sub.add_parser("send"); p.add_argument("file"); p.set_defaults(fn=cmd_mobile)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

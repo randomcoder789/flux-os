@@ -1,0 +1,696 @@
+#!/usr/bin/env python3
+"""flux-ai-tools - Flux AI tool engine.
+
+Uses the shared model picker `flux-ai-pick` (local model first, then OpenRouter
+with the keyring key, then Freebuff). Never stores or prints a key.
+
+State: ~/.config/flux/ai/ (FLUX_AI_TOOLS_DIR overrides) for preferences,
+scheduled jobs, saved recordings, flashcards and the AI undo history.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+def config_dir() -> Path:
+    base = os.environ.get("FLUX_AI_TOOLS_DIR")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(root) / "flux" / "ai"
+
+
+def load_json(name, default):
+    p = config_dir() / name
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name, data):
+    d = config_dir(); d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def die(msg, code=1):
+    print(f"flux-ai-tools: {msg}", file=sys.stderr)
+    return code
+
+
+def picker() -> str:
+    return os.environ.get("FLUX_AI_PICK") or shutil.which("flux-ai-pick") or "/usr/local/bin/flux-ai-pick"
+
+
+def ask(prompt: str, image: str = "") -> tuple[int, str]:
+    cmd = [picker(), "ask", prompt]
+    if image:
+        cmd += ["--image", image]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, f"AI unavailable: {exc}"
+    text = r.stdout.strip()
+    if r.returncode != 0 and not text:
+        text = r.stderr.strip() or "no AI model is ready"
+    return r.returncode, text
+
+
+def read_attachment(path: str) -> str:
+    p = Path(path)
+    if not p.exists():
+        return f"(missing attachment {path})"
+    ext = p.suffix.lower()
+    if ext in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"):
+        return f"[image attachment: {p.name}]"
+    if ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac"):
+        return f"[audio attachment: {p.name}]"
+    if p.is_dir():
+        names = sorted(x.name for x in p.iterdir())[:100]
+        return f"[folder {p.name}]\n" + "\n".join(names)
+    try:
+        data = p.read_bytes()[:65536]
+        return data.decode("utf-8", "replace")
+    except OSError:
+        return f"(could not read {p.name})"
+
+
+def cmd_chat(args) -> int:
+    parts = []
+    for f in args.file + args.folder:
+        p = Path(f)
+        if p.is_dir():
+            for q in sorted(p.rglob("*"))[:40]:
+                if q.is_file():
+                    parts.append(f"--- {q} ---\n" + read_attachment(str(q))[:4000])
+        else:
+            parts.append(f"--- {p.name} ---\n" + read_attachment(f)[:12000])
+    prompt = args.message or "Summarise the attached content."
+    if args.offline:
+        env = os.environ.copy(); env["FLUX_AI_PROVIDER"] = "local"
+        r = subprocess.run([picker(), "ask", prompt + "\n\n" + "\n\n".join(parts)], capture_output=True, text=True, env=env, timeout=600)
+        print(r.stdout.strip() or r.stderr.strip())
+        return 0 if r.returncode == 0 else 1
+    rc, out = ask(prompt + ("\n\n" + "\n\n".join(parts) if parts else ""), args.image or "")
+    print(out)
+    return rc
+
+
+def current_context() -> dict:
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    d = Path(runtime) / "flux" / "ai" / "context"
+    best = None
+    if d.is_dir():
+        for p in sorted(d.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if data.get("private"):
+                    continue
+                if best is None or p.stat().st_mtime > best[0]:
+                    best = (p.stat().st_mtime, data)
+            except Exception:
+                pass
+    return best[1] if best else {}
+
+
+def cmd_screen(args) -> int:
+    ctx = current_context()
+    if not ctx:
+        return die("no window context is available right now. Open the app and enable Read window in the AI panel.")
+    prompt = args.question or "What am I looking at, and how do I fix this?"
+    body = json.dumps(ctx, indent=2)[:12000]
+    rc, out = ask(prompt + "\n\nCurrent window context:\n" + body)
+    print(out)
+    return rc
+
+
+def cmd_voice(args) -> int:
+    if args.action == "in":
+        dictate = shutil.which("flux-dictate") or "/usr/local/bin/flux-dictate"
+        r = subprocess.run([dictate, "transcribe"], capture_output=True, text=True, timeout=120)
+        print(r.stdout.strip() or r.stderr.strip())
+        return r.returncode
+    if args.action == "out":
+        text = args.text or sys.stdin.read()
+        for engine in (["espeak-ng", text], ["espeak", text], ["spd-say", text]):
+            if shutil.which(engine[0]):
+                r = subprocess.run(engine, capture_output=True, text=True, timeout=120)
+                return r.returncode
+        return die("no offline speech engine found (install espeak-ng)")
+    print("voice actions: in (speech to text with flux-dictate), out (speak text)")
+    return 0
+
+
+def web_search(query: str, limit: int = 5):
+    url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
+    req = urllib.request.Request(url, headers={"User-Agent": "FluxAI/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        body = r.read(500000).decode("utf-8", "ignore")
+    links = re.findall(r'class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>', body, re.S)
+    out = []
+    for href, title in links[:limit]:
+        href = urllib.parse.unquote(href)
+        m = re.search(r"uddg=([^&]+)", href)
+        if m:
+            href = urllib.parse.unquote(m.group(1))
+        title = re.sub(r"<[^>]+>", "", title).strip()
+        out.append({"url": href, "title": title})
+    return out
+
+
+def fetch_page(url: str) -> str:
+    req = urllib.request.Request(url, headers={"User-Agent": "FluxAI/1.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        body = r.read(400000).decode("utf-8", "ignore")
+    body = re.sub(r"<script.*?</script>|<style.*?</style>", " ", body, flags=re.I | re.S)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
+
+
+def cmd_web(args) -> int:
+    if args.mode == "research":
+        try:
+            results = web_search(args.query, limit=args.pages)
+        except Exception as exc:
+            return die(f"search failed: {exc}")
+        corpus = []
+        for r in results:
+            try:
+                corpus.append(f"SOURCE: {r['url']}\nTITLE: {r['title']}\n{fetch_page(r['url'])[:5000]}")
+            except Exception:
+                pass
+        rc, out = ask("Write a research report with citations [1], [2] from these sources:\n\n" + "\n\n".join(corpus))
+        if args.out:
+            text = out + "\n\nSources:\n" + "\n".join(f"[{i}] {r['url']}" for i, r in enumerate(results, 1))
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"research report saved: {args.out}")
+        else:
+            print(out)
+            for i, r in enumerate(results, 1):
+                print(f"[{i}] {r['url']}")
+        return 0
+    try:
+        results = web_search(args.query, limit=5)
+    except Exception as exc:
+        return die(f"search failed: {exc}")
+    rc, out = ask("Answer the question using these web sources and cite [n]:\n" + args.query + "\n\n" +
+                  "\n".join(f"[{i}] {r['url']} {r['title']}" for i, r in enumerate(results, 1)))
+    print(out)
+    for i, r in enumerate(results, 1):
+        print(f"[{i}] {r['url']}")
+    return 0
+
+
+def cmd_offline(args) -> int:
+    ai_toml = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "flux" / "ai.toml"
+    if args.action == "status":
+        cfg = ai_toml.read_text(encoding="utf-8") if ai_toml.is_file() else ""
+        offline = 'provider = "local"' in cfg
+        print(json.dumps({"offline": offline, "provider": "local" if offline else "auto"}, indent=2))
+        return 0
+    # Reuse the shared model picker for the actual switch.
+    pick = subprocess.run([picker(), "model", "set", "local" if args.action == "on" else "auto",
+                           *(["offline"] if args.action == "on" else [])], capture_output=True, text=True)
+    print(pick.stdout.strip() or pick.stderr.strip())
+    return pick.returncode
+
+
+def cmd_models(args) -> int:
+    r = subprocess.run([picker(), "status"], capture_output=True, text=True, timeout=20)
+    print(r.stdout.strip() or r.stderr.strip())
+    print("\nProviders (fixed order):")
+    print("  local       cost: free   speed: fast on this Surface, works offline")
+    print("  openrouter  cost: per token (key stays in system keyring)   speed: depends on model")
+    print("  freebuff    cost: plan  speed: cloud coding agent")
+    return 0
+
+
+def cmd_command(args) -> int:
+    sentence = " ".join(args.sentence) if isinstance(args.sentence, list) else args.sentence
+    if not sentence:
+        return die("describe the command you want")
+    prompt = ("Turn this request into one safe shell command for Linux. Reply with one line "
+              "'COMMAND: ...' then 'EXPLAIN: ...'.\nRequest: " + sentence)
+    rc, out = ask(prompt)
+    cmd_line = ""
+    explain = out
+    for line in out.splitlines():
+        if line.upper().startswith("COMMAND:"):
+            cmd_line = line.split(":", 1)[1].strip()
+        elif line.upper().startswith("EXPLAIN:"):
+            explain = line.split(":", 1)[1].strip()
+    print(f"command: {cmd_line or '(no command returned)'}")
+    print(f"explain: {explain}")
+    if not cmd_line:
+        return 1
+    dangerous = re.search(r"\b(rm\s+-rf\s+/|mkfs|dd\s+if=|shutdown|reboot|:\(\)\{)", cmd_line)
+    if dangerous:
+        print("refused: this command looks destructive and cannot be auto-run", file=sys.stderr)
+        return 2
+    if not args.yes:
+        print("waiting for your yes: add --yes to run it")
+        return 0
+    history = load_json("undo-history.json", {"actions": []})
+    history["actions"].append({"type": "command", "detail": cmd_line, "time": int(time.time()), "undone": False})
+    save_json("undo-history.json", history)
+    r = subprocess.run(["bash", "-lc", cmd_line])
+    return r.returncode
+
+
+def cmd_control(args) -> int:
+    ct = shutil.which("flux-ai-control") or "/usr/local/bin/flux-ai-control"
+    state = load_json("virtual-input.json", {"pointer": 1, "color": "#ff5d6c", "label": "Flux AI", "panic": "Super+Shift+X"})
+    if args.action == "status":
+        print(json.dumps(state, indent=2))
+        r = subprocess.run([ct, "status"], capture_output=True, text=True)
+        print(r.stdout.strip())
+        return 0
+    if args.action == "panic":
+        for tool in ("flux-ai-panic", "flux-ai-control"):
+            exe = shutil.which(tool) or f"/usr/local/bin/{tool}"
+            if tool == "flux-ai-panic" and os.path.exists(exe):
+                subprocess.run([exe], timeout=15)
+                break
+            if tool == "flux-ai-control":
+                subprocess.run([ct, "off"], timeout=15)
+        print("virtual input stopped: panic")
+        return 0
+    if args.action in ("on", "off"):
+        if args.action == "on":
+            state["pointer"] = args.pointer or 2
+            state["color"] = args.color or state["color"]
+            save_json("virtual-input.json", state)
+        r = subprocess.run([ct, args.action, *(["--confirm", "ENABLE"] if args.action == "on" and args.confirm else [])],
+                           capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip())
+        return r.returncode
+    return die("virtual input actions: on, off, status, panic")
+
+
+def parse_schedule(text: str) -> dict:
+    low = text.lower()
+    days = {"monday": "Mon", "tuesday": "Tue", "wednesday": "Wed", "thursday": "Thu", "friday": "Fri",
+            "saturday": "Sat", "sunday": "Sun"}
+    spec = {"raw": text, "day": "*", "hour": 9, "minute": 0}
+    for d, short in days.items():
+        if d in low:
+            spec["day"] = short
+            break
+    if "every day" in low or "daily" in low:
+        spec["day"] = "*"
+    m = re.search(r"at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", low)
+    if m:
+        h = int(m.group(1)); mi = int(m.group(2) or 0)
+        if m.group(3) == "pm" and h < 12:
+            h += 12
+        if m.group(3) == "am" and h == 12:
+            h = 0
+        spec["hour"], spec["minute"] = h, mi
+    return spec
+
+
+def cmd_schedule(args) -> int:
+    data = load_json("jobs.json", {"jobs": []})
+    if args.action == "add":
+        text = " ".join(args.text) if isinstance(args.text, list) else args.text
+        spec = parse_schedule(text)
+        daily = text.lower().replace(spec["raw"].lower(), "")
+        job = {"id": len(data["jobs"]) + 1, "text": text, "day": spec["day"], "hour": spec["hour"],
+               "minute": spec["minute"], "cron": f"{spec['minute']} {spec['hour']} * * {spec['day']}",
+               "enabled": True, "last_run": None}
+        data["jobs"].append(job)
+        save_json("jobs.json", data)
+        print(f"job #{job['id']} scheduled: cron {job['cron']} -> {text}")
+        return 0
+    if args.action == "remove":
+        data["jobs"] = [j for j in data["jobs"] if j["id"] != args.id]
+        save_json("jobs.json", data)
+        return 0
+    if args.action == "run":
+        for j in data["jobs"]:
+            if args.id and j["id"] != args.id:
+                continue
+            j["last_run"] = int(time.time())
+            print(f"run job #{j['id']}: {j['text']}")
+            rc, out = ask("Turn this scheduled request into a short safe plan and the exact Flux command "
+                          "(available: flux files, flux-ai-tools, flux-link): " + j["text"])
+            print(out)
+        save_json("jobs.json", data)
+        return 0
+    for j in data["jobs"]:
+        print(f"#{j['id']} [{j['cron']}] {j['text']}")
+    if not data["jobs"]:
+        print("no scheduled jobs")
+    return 0
+
+
+def cmd_record(args) -> int:
+    data = load_json("recordings.json", {"recordings": []})
+    if args.action == "start":
+        data["recording"] = {"name": args.name or "task", "steps": [], "started": int(time.time())}
+        save_json("recordings.json", data)
+        print(f"recording started: {data['recording']['name']}")
+        return 0
+    if args.action == "step":
+        rec = data.get("recording")
+        if not rec:
+            return die("no recording in progress; run record start first")
+        rec["steps"].append(args.text or "")
+        save_json("recordings.json", data)
+        print(f"step {len(rec['steps'])} recorded")
+        return 0
+    if args.action == "stop":
+        rec = data.pop("recording", None)
+        if not rec:
+            return die("no recording in progress")
+        data["recordings"].append(rec)
+        save_json("recordings.json", data)
+        print(f"recording saved: {rec['name']} ({len(rec['steps'])} step(s))")
+        return 0
+    if args.action == "replay":
+        match = [r for r in data["recordings"] if r["name"] == args.name]
+        if not match:
+            return die("recording not found")
+        rec = match[-1]
+        for i, step in enumerate(rec["steps"]):
+            if args.dry_run:
+                print(f"[dry-run] {step}")
+            else:
+                print(f"step: {step}")
+                if step.startswith("run:"):
+                    subprocess.run(["bash", "-lc", step[4:].strip()])
+        if not args.dry_run:
+            rec["last_replay"] = int(time.time())
+            save_json("recordings.json", data)
+        return 0
+    for r in data["recordings"]:
+        print(f"{r['name']}: {len(r['steps'])} step(s)")
+    return 0
+
+
+def cmd_action(args) -> int:
+    text = " ".join(args.sentence) if isinstance(args.sentence, list) else args.sentence
+    low = text.lower()
+    presets = [("midnight-blue", "forest-night", "ocean-deep", "monochrome", "nord-frost", "terminal-green")]
+    if "theme" in low:
+        theme = next((p for p in presets[0] if p in low), None)
+        if not theme:
+            return die("say which theme: " + ", ".join(presets[0]))
+        r = subprocess.run([shutil.which("flux-theme") or "/usr/local/bin/flux-theme", "preset", theme], capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip() or f"theme: {theme}")
+        return r.returncode
+    if "focus" in low:
+        r = subprocess.run([shutil.which("flux-mode") or "/usr/local/bin/flux-mode", "focus"], capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip() or "focus mode on")
+        return r.returncode
+    if "screenshot" in low:
+        r = subprocess.run([shutil.which("flux-screenshot") or "/usr/local/bin/flux-screenshot", "area"], capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip() or "screenshot started")
+        return r.returncode
+    if "widget" in low:
+        w = shutil.which("flux-widgets") or "/usr/local/bin/flux-widgets"
+        r = subprocess.run([w, "toggle", "clock"], capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip() or "widget toggled")
+        return r.returncode
+    return die("I can do: change the theme, start focus mode, start a screenshot, or toggle a widget")
+
+
+def cmd_image(args) -> int:
+    out = Path(args.out) if args.out else Path.cwd() / f"flux-image-{int(time.time())}.png"
+    cmd = os.environ.get("FLUX_IMAGE_CMD", "")
+    prompt = args.prompt
+    if args.edit and args.edit.startswith(("http://", "https://")):
+        # remote image edit goes through the configured generator only; never uploads silently
+        prompt = f"Edit the image at URL {args.edit}. {prompt}"
+    elif args.edit:
+        prompt = f"Edit the image file {args.edit}. {prompt}"
+    if not cmd:
+        return die("no image generator is configured. Set FLUX_IMAGE_CMD to a local generator command "
+                   "(for example a Stable Diffusion CLI) and try again. Style=" + (args.style or "cozy") +
+                   " Size=" + (args.size or "1024x1024"))
+    try:
+        r = subprocess.run(cmd.split() + [prompt, str(out), args.style or "cozy", args.size or "1024x1024"],
+                           capture_output=True, text=True, timeout=600)
+    except Exception as exc:
+        return die(f"image generator failed: {exc}")
+    if r.returncode != 0 and not out.exists():
+        return die(r.stderr.strip()[:300])
+    print(f"image saved: {out}")
+    return 0
+
+
+def cmd_doc(args) -> int:
+    prompt = " ".join(args.prompt) if isinstance(args.prompt, list) else args.prompt
+    rc, out = ask("Create a clear study guide or document for this request. Use headings and bullet points:\n" + prompt)
+    if rc != 0 and not out:
+        return 1
+    out_path = Path(args.out) if args.out else Path.cwd() / "flux-doc.md"
+    out_path.write_text(out + "\n", encoding="utf-8")
+    print(f"document written: {out_path}")
+    if args.open:
+        office = shutil.which("flux-office") or "/usr/local/bin/flux-office"
+        if os.path.exists(office):
+            subprocess.Popen([office, str(out_path)])
+    return 0
+
+
+def cmd_table(args) -> int:
+    prompt = " ".join(args.prompt) if isinstance(args.prompt, list) else args.prompt
+    rc, out = ask("Return only a Markdown table or slide outline for: " + prompt)
+    if args.kind == "slides":
+        slides = [s.strip() for s in re.split(r"\n(?=#+ |Slide \d+|--)", out) if s.strip()]
+        out_path = Path(args.out) if args.out else Path.cwd() / "flux-deck.md"
+        out_path.write_text("\n\n---\n\n".join(slides) + "\n", encoding="utf-8")
+    else:
+        out_path = Path(args.out) if args.out else Path.cwd() / "flux-table.csv"
+        lines = [l for l in out.splitlines() if "|" in l and not re.fullmatch(r"[\|\s:-]+", l)]
+        rows = [[c.strip() for c in l.strip("|").split("|")] for l in lines]
+        import csv
+        with out_path.open("w", encoding="utf-8", newline="") as f:
+            csv.writer(f).writerows(rows)
+    print(f"{args.kind} written: {out_path}")
+    return 0
+
+
+def cmd_code(args) -> int:
+    src = Path(args.file).read_text(encoding="utf-8") if args.file and Path(args.file).is_file() else (args.text or "")
+    prompts = {"explain": "Explain this code clearly:", "write": "Write code for this request:",
+               "fix": "Find bugs and return a unified diff that fixes this code:",
+               "test": "Write unit tests for this code:"}
+    rc, out = ask(prompts[args.action] + "\n\n" + src + " " + (args.text or ""))
+    print(out)
+    if args.keep_diff and args.file:
+        diff_path = Path(args.file + ".flux.diff")
+        diff_path.write_text(out, encoding="utf-8")
+        print(f"diff saved: {diff_path}")
+    return 0
+
+
+def cmd_terminal(args) -> int:
+    text = Path(args.file).read_text(encoding="utf-8", errors="ignore") if args.file else (args.text or sys.stdin.read())
+    rc, out = ask("Explain this terminal error message and give the exact fix command:\n" + text[:4000])
+    print(out)
+    return rc
+
+
+def cmd_tutor(args) -> int:
+    q = " ".join(args.question) if isinstance(args.question, list) else args.question
+    full = args.full_answer
+    prompt = ("Give the full answer and explanation for: " if full else
+              "Act as a Socratic tutor. Give hints and guiding questions first, not the full answer, for: ") + q
+    rc, out = ask(prompt)
+    print(out)
+    return 0
+
+
+def cmd_cards(args) -> int:
+    data = load_json("flashcards.json", {"cards": []})
+    if args.action == "add":
+        q, a = (args.card.split("|", 1) + [""])[:2] if "|" in args.card else (args.card, "")
+        data["cards"].append({"q": q.strip(), "a": a.strip(), "box": 1, "due": time.time(), "reviews": 0})
+        save_json("flashcards.json", data)
+        print(f"flashcard added ({len(data['cards'])} total)")
+        return 0
+    if args.action == "review":
+        now = time.time()
+        due = [c for c in data["cards"] if c.get("due", 0) <= now]
+        for c in due:
+            print(f"Q: {c['q']}\nA: {c['a']}\n")
+        if not due:
+            print("no cards due now")
+        return 0
+    if args.action == "grade":
+        for c in data["cards"]:
+            if c["q"] == args.card or args.id and data["cards"].index(c) + 1 == args.id:
+                c["box"] = min(5, c["box"] + 1) if args.correct else 1
+                c["due"] = time.time() + [0, 1, 3, 7, 14, 30][c["box"]] * 86400
+                c["reviews"] += 1
+                save_json("flashcards.json", data)
+                print(f"card box {c['box']}, next review in {[0,1,3,7,14,30][c['box']]} day(s)")
+                return 0
+        return die("card not found")
+    if args.action == "sync":
+        dest = Path(args.dest or config_dir() / "cards-sync.json")
+        dest.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        print(f"flashcards synced to {dest}")
+        return 0
+    for i, c in enumerate(data["cards"], 1):
+        print(f"{i}. [box {c['box']}] {c['q']}")
+    return 0
+
+
+def cmd_meeting(args) -> int:
+    text = ""
+    if args.file:
+        if args.file.endswith((".txt", ".md")):
+            text = Path(args.file).read_text(encoding="utf-8", errors="ignore")
+        elif shutil.which("flux-dictate"):
+            r = subprocess.run([shutil.which("flux-dictate"), "transcribe", args.file], capture_output=True, text=True, timeout=300)
+            text = r.stdout.strip()
+    rc, out = ask("Summarise these meeting or class notes and list action items:\n" + text[:12000])
+    print(out)
+    return 0
+
+
+def cmd_translate(args) -> int:
+    text = Path(args.file).read_text(encoding="utf-8", errors="ignore") if args.file else (args.text or sys.stdin.read())
+    rc, out = ask(f"Translate to {args.lang}. Keep the original formatting and reply with only the translation:\n" + text[:12000])
+    if args.side_by_side and args.file:
+        left = text.splitlines()
+        right = out.splitlines()
+        width = max((len(l) for l in left), default=10)
+        for i in range(max(len(left), len(right))):
+            print(f"{left[i] if i < len(left) else '':<{width}} | {right[i] if i < len(right) else ''}")
+    else:
+        print(out)
+    return 0
+
+
+def cmd_memory(args) -> int:
+    data = load_json("memory.json", {"preferences": []})
+    if args.action == "add":
+        data["preferences"].append({"text": args.text, "time": int(time.time())})
+        save_json("memory.json", data)
+        print("preference remembered (view with: memory list; delete with: memory delete N)")
+    elif args.action == "delete":
+        idx = args.id - 1
+        if 0 <= idx < len(data["preferences"]):
+            removed = data["preferences"].pop(idx)
+            save_json("memory.json", data)
+            print(f"deleted: {removed['text']}")
+    elif args.action == "clear":
+        save_json("memory.json", {"preferences": []})
+        print("all stored preferences deleted")
+    else:
+        for i, p in enumerate(data["preferences"], 1):
+            print(f"{i}. {p['text']}")
+        if not data["preferences"]:
+            print("no preferences stored")
+    return 0
+
+
+def cmd_undo(args) -> int:
+    data = load_json("undo-history.json", {"actions": []})
+    if args.action == "clear":
+        save_json("undo-history.json", {"actions": []}); return 0
+    if args.action == "undo":
+        for a in reversed(data["actions"]):
+            if not a.get("undone") and a.get("backup") and Path(a["backup"]).exists():
+                Path(a["target"]).write_bytes(Path(a["backup"]).read_bytes())
+                a["undone"] = True
+                save_json("undo-history.json", data)
+                print(f"unedited: {a['target']}")
+                return 0
+        print("nothing to undo")
+        return 0
+    for i, a in enumerate(data["actions"], 1):
+        print(f"{i}. [{a.get('type')}] {a.get('detail')} {'(undone)' if a.get('undone') else ''}")
+    if not data["actions"]:
+        print("AI undo history is empty")
+    return 0
+
+
+def cmd_wheel(args) -> int:
+    # The wheel overlays fetch recent chats and a mic button from this state.
+    chats = load_json("wheel.json", {"recent": [], "mic": True})
+    if args.action == "add":
+        chats["recent"].insert(0, {"text": args.text, "time": int(time.time())})
+        chats["recent"] = chats["recent"][:5]
+    save_json("wheel.json", chats)
+    for c in chats["recent"]:
+        print(c["text"])
+    return 0
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="flux-ai-tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("chat"); p.add_argument("message", nargs="?", default=""); p.add_argument("--file", action="append", default=[])
+    p.add_argument("--folder", action="append", default=[]); p.add_argument("--image", default="")
+    p.add_argument("--offline", action="store_true"); p.set_defaults(fn=cmd_chat)
+    p = sub.add_parser("screen"); p.add_argument("question", nargs="?", default=""); p.set_defaults(fn=cmd_screen)
+    p = sub.add_parser("voice"); p.add_argument("action", choices=["in", "out", "status"]); p.add_argument("text", nargs="?", default="")
+    p.set_defaults(fn=cmd_voice)
+    p = sub.add_parser("web"); p.add_argument("query"); p.add_argument("--mode", choices=["answer", "research"], default="answer")
+    p.add_argument("--pages", type=int, default=5); p.add_argument("--out", default=""); p.set_defaults(fn=cmd_web)
+    p = sub.add_parser("offline"); p.add_argument("action", choices=["on", "off", "status"]); p.set_defaults(fn=cmd_offline)
+    p = sub.add_parser("models"); p.set_defaults(fn=cmd_models)
+    p = sub.add_parser("command"); p.add_argument("sentence", nargs="+"); p.add_argument("--yes", action="store_true"); p.set_defaults(fn=cmd_command)
+    p = sub.add_parser("control"); p.add_argument("action", choices=["on", "off", "status", "panic"])
+    p.add_argument("--pointer", type=int, default=2); p.add_argument("--color", default="#ff5d6c")
+    p.add_argument("--confirm", action="store_true"); p.set_defaults(fn=cmd_control)
+    p = sub.add_parser("schedule"); p.add_argument("action", choices=["add", "list", "run", "remove"])
+    p.add_argument("text", nargs="*"); p.add_argument("--id", type=int, default=0); p.set_defaults(fn=cmd_schedule)
+    p = sub.add_parser("record"); p.add_argument("action", choices=["start", "step", "stop", "replay", "list"])
+    p.add_argument("text", nargs="?", default=""); p.add_argument("--name", default=""); p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(fn=cmd_record)
+    p = sub.add_parser("action"); p.add_argument("sentence", nargs="+"); p.set_defaults(fn=cmd_action)
+    p = sub.add_parser("image"); p.add_argument("prompt"); p.add_argument("--edit", default=""); p.add_argument("--style", default="cozy")
+    p.add_argument("--size", default="1024x1024"); p.add_argument("--out", default=""); p.set_defaults(fn=cmd_image)
+    p = sub.add_parser("doc"); p.add_argument("prompt", nargs="+"); p.add_argument("--out", default=""); p.add_argument("--open", action="store_true")
+    p.set_defaults(fn=cmd_doc)
+    p = sub.add_parser("table"); p.add_argument("prompt", nargs="+"); p.add_argument("--kind", choices=["slides", "sheet"], default="sheet")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_table)
+    p = sub.add_parser("code"); p.add_argument("action", choices=["explain", "write", "fix", "test"]); p.add_argument("--file", default="")
+    p.add_argument("--text", default=""); p.add_argument("--keep-diff", action="store_true"); p.set_defaults(fn=cmd_code)
+    p = sub.add_parser("terminal"); p.add_argument("--file", default=""); p.add_argument("--text", default=""); p.set_defaults(fn=cmd_terminal)
+    p = sub.add_parser("tutor"); p.add_argument("question", nargs="+"); p.add_argument("--full-answer", action="store_true"); p.set_defaults(fn=cmd_tutor)
+    p = sub.add_parser("cards"); p.add_argument("action", choices=["add", "list", "review", "grade", "sync"])
+    p.add_argument("card", nargs="?", default=""); p.add_argument("--id", type=int, default=0); p.add_argument("--correct", action="store_true")
+    p.add_argument("--dest", default=""); p.set_defaults(fn=cmd_cards)
+    p = sub.add_parser("meeting"); p.add_argument("--file", default=""); p.set_defaults(fn=cmd_meeting)
+    p = sub.add_parser("translate"); p.add_argument("lang"); p.add_argument("--file", default=""); p.add_argument("--text", default="")
+    p.add_argument("--side-by-side", action="store_true"); p.set_defaults(fn=cmd_translate)
+    p = sub.add_parser("memory"); p.add_argument("action", choices=["list", "add", "delete", "clear"])
+    p.add_argument("text", nargs="?", default=""); p.add_argument("--id", type=int, default=0); p.set_defaults(fn=cmd_memory)
+    p = sub.add_parser("undo-history"); p.add_argument("action", choices=["list", "undo", "clear"], nargs="?", default="list")
+    p.set_defaults(fn=cmd_undo)
+    p = sub.add_parser("wheel"); p.add_argument("action", nargs="?", default="list"); p.add_argument("text", nargs="?", default="")
+    p.set_defaults(fn=cmd_wheel)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

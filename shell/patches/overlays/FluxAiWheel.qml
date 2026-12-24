@@ -48,8 +48,32 @@ PanelWindow {
         { id: "fix", label: "Fix", glyph: "!" },
         { id: "summarise", label: "Summarise", glyph: "=" },
         { id: "rewrite", label: "Rewrite", glyph: "~" },
-        { id: "screenshot", label: "Screenshot", glyph: "*" }
+        { id: "screenshot", label: "Screenshot", glyph: "*" },
+        { id: "mic", label: "Microphone", glyph: "M" }
     ]
+    property string recentText: ""
+
+    Process {
+        id: recentProc
+        command: ["/usr/local/bin/flux-ai-tools", "wheel", "list"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: root.recentText = String(this.text).trim()
+        }
+    }
+    Process {
+        id: micProc
+        command: ["/usr/local/bin/flux-dictate", "transcribe"]
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const t = String(this.text).trim()
+                if (t !== "") root.answer = t
+            }
+        }
+        onExited: root.status = ""
+    }
+    Component.onCompleted: recentProc.running = true
     // Honour ai.wheel_actions from the shared theme file; keep all actions as a fallback.
     readonly property var enabledActions: {
         const wanted = FluxTheme.wheelActions || []
@@ -70,6 +94,13 @@ PanelWindow {
     }
     function runAction(id) {
         Popups.aiWheelAction = ""
+        if (id === "mic") {
+            root.pendingAction = id
+            root.answer = ""
+            root.status = "Listening..."
+            micProc.running = true
+            return
+        }
         root.pendingAction = id
         root.answer = ""
         root.status = "Reading what is on screen..."
@@ -148,7 +179,7 @@ PanelWindow {
             border.color: FluxTheme.accentColor
             Text {
                 anchors.centerIn: parent
-                text: root.status !== "" ? root.status : "Flux AI"
+                text: root.status !== "" ? root.status : (root.recentText !== "" ? "Flux AI\n" + root.recentText : "Flux AI")
                 color: FluxTheme.text
                 font.family: "JetBrainsMono Nerd Font"
                 font.pixelSize: root.theme.typeCaption

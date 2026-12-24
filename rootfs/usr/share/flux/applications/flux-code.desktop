@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Code
+GenericName=Code Editor
+Comment=Light native code editor: tabs, split view, terminal, git, LSP, Copilot and Flux AI
+Exec=/usr/bin/flux-code
+Icon=/usr/share/flux/icons/flux-code.svg
+Terminal=false
+Categories=Development;TextEditor;IDE;
+Keywords=Code;editor;programming;git;copilot;
+StartupNotify=true
+StartupWMClass=flux-code
+MimeType=text/plain;text/x-python;text/x-csrc;text/x-chdr;text/x-c++src;application/json;

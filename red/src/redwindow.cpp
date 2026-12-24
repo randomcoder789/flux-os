@@ -1,6 +1,7 @@
 #include "redwindow.h"
 #include "runner.h"
 #include "store.h"
+#include "toolspanel.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -208,6 +209,38 @@ RedWindow::RedWindow(QWidget *parent) : QMainWindow(parent)
     rl->addWidget(draftButton);
     rl->addStretch(1);
     right->addTab(reportTab, QStringLiteral("Report"));
+
+    auto *toolsTab = new QWidget(right);
+    auto *tl = new QVBoxLayout(toolsTab);
+    QVector<flux::tools::Entry> redEntries = {
+        {QStringLiteral("1. Scope sheet (check target)"), {QStringLiteral("scope"), QStringLiteral("check")}, QStringLiteral("Extra: TARGET. Every active scan checks scope first.")},
+        {QStringLiteral("1b. Scope sheet (add asset)"), {QStringLiteral("scope"), QStringLiteral("add")}, QStringLiteral("Extra: example.com [--program NAME] [--out]")},
+        {QStringLiteral("2. Domain profile"), {QStringLiteral("domain-profile")}, QStringLiteral("Extra: domain")},
+        {QStringLiteral("3. Subdomain finder"), {QStringLiteral("subdomains")}, QStringLiteral("Extra: domain [--brute --wordlist FILE] [--json] [--out FILE]")},
+        {QStringLiteral("4. Port and service scan"), {QStringLiteral("portscan")}, QStringLiteral("Extra: host [--ports 1-1024]")},
+        {QStringLiteral("5. Email breach check"), {QStringLiteral("breach-check")}, QStringLiteral("Extra: your own email. No password is sent.")},
+        {QStringLiteral("6. Google dork builder"), {QStringLiteral("dork")}, QStringLiteral("Extra: domain --terms pdf,login")},
+        {QStringLiteral("7. Web health check"), {QStringLiteral("webhealth")}, QStringLiteral("Extra: https://your-site")},
+        {QStringLiteral("10. Form tester"), {QStringLiteral("formtest")}, QStringLiteral("Extra: https://your-site/form")},
+        {QStringLiteral("11. CORS and API checker"), {QStringLiteral("corscheck")}, QStringLiteral("Extra: https://your-site/api")},
+        {QStringLiteral("12. Saved findings"), {QStringLiteral("findings"), QStringLiteral("list")}, QStringLiteral("Extra: --target NAME, or add --title T --target X --severity High")},
+        {QStringLiteral("13. Password auditor"), {QStringLiteral("password-audit"), QStringLiteral("--password")}, QStringLiteral("Extra: the password after --password. Never stored.")},
+        {QStringLiteral("14. Offline hash checker"), {QStringLiteral("hash-crack")}, QStringLiteral("Extra: HASH --wordlist FILE")},
+        {QStringLiteral("15. Wordlist builder"), {QStringLiteral("wordlist")}, QStringLiteral("Extra: https://owned-site --out list.txt")},
+        {QStringLiteral("16. Passphrase maker"), {QStringLiteral("passphrase")}, QStringLiteral("Extra: --words 5 --number")},
+        {QStringLiteral("17. Account hygiene test"), {QStringLiteral("hygiene")}, QStringLiteral("Extra: check ACCOUNT --twofa yes --recovery yes")},
+        {QStringLiteral("18. LAN inventory"), {QStringLiteral("lan-inventory")}, QStringLiteral("Lists local devices from ARP and neighbours.")},
+        {QStringLiteral("19. Packet capture"), {QStringLiteral("packet-capture")}, QStringLiteral("Extra: IFACE --filter \"tcp port 80\" --count 20")},
+        {QStringLiteral("20. Wi-Fi audit"), {QStringLiteral("wifi-audit")}, QStringLiteral("Extra: optional interface name")},
+        {QStringLiteral("21. DNS leak test"), {QStringLiteral("dns-leak")}, QStringLiteral("Shows the DNS servers your traffic uses.")},
+        {QStringLiteral("22. Firewall watch"), {QStringLiteral("firewall-watch")}, QStringLiteral("Extra: baseline (save first) or check")},
+        {QStringLiteral("28. Report builder"), {QStringLiteral("report")}, QStringLiteral("Extra: TARGET --out report.pdf")},
+        {QStringLiteral("32. VPN and Tor check"), {QStringLiteral("vpn-tor")}, QStringLiteral("Shows VPN interfaces, Tor proxy and DNS.")},
+        {QStringLiteral("33. Email header reader"), {QStringLiteral("email-header")}, QStringLiteral("Extra: path to .eml file, or - for stdin")},
+    };
+    auto *redPanel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-red-tools"), redEntries, toolsTab);
+    tl->addWidget(redPanel, 1);
+    right->addTab(toolsTab, QStringLiteral("Tools"));
 
     auto *auditTab = new QWidget(right);
     auto *al = new QVBoxLayout(auditTab);

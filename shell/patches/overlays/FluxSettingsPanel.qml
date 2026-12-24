@@ -59,7 +59,7 @@ PanelWindow {
         ["browser", "Flux Browser"], ["office", "Flux Office"], ["files", "Flux Files"],
         ["ai", "Flux AI"], ["red", "Flux Red"], ["terminal", "Terminal"],
         ["settings", "Flux Settings"], ["camera", "Flux Camera"], ["monitor", "Flux Monitor"],
-        ["shots", "Flux Shots"]
+        ["shots", "Flux Shots"], ["code", "Flux Code"], ["link", "Flux Link"]
     ]
     readonly property var keyRows: [
         { id: "emoji", label: "Emoji key (AI wheel)" },

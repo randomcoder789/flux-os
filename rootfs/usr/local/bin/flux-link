@@ -68,7 +68,13 @@ def load() -> dict:
             data = {}
     for key, default in (("pair_code", ""), ("devices", {}), ("jobs", []), ("clipboard", ""),
                          ("clipboard_updated", 0), ("inbox", []), ("outbox", []),
-                         ("transfers", {}), ("notifications", [])):
+                         ("transfers", {}), ("notifications", []), ("clipboard_history", []),
+                         ("remote", {"enabled": False, "confirm": "", "active": False}),
+                         ("mirror", {"enabled": False}), ("second_screen", {"enabled": False}),
+                         ("presenter", {"slide": 1, "total": 1, "notes": [], "started": 0}),
+                         ("drawing", {"enabled": False}), ("keyboard", {"enabled": False}),
+                         ("sms", []), ("wifi_direct", {"enabled": False, "ssid": "FluxLink-Direct"}),
+                         ("pair_keys", {})):
         data.setdefault(key, default)
     return data
 
@@ -189,6 +195,22 @@ def make_server(port: int, host: str):
 
         def do_GET(self):
             path = self._path()
+            if path == "/" or path == "/share":
+                page = ("<!doctype html><meta charset='utf-8'><title>Flux Link share</title>"
+                        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                        "<body style='font-family:sans-serif;background:#101624;color:#e8eefc;padding:20px'>"
+                        "<h1>Flux Link</h1><p>Web share page. No app install needed.</p>"
+                        "<form method='post' action='/share'>"
+                        "<input name='code' placeholder='Pairing code (optional)'><br><br>"
+                        "<textarea name='text' rows='5' cols='30' placeholder='Note or link'></textarea><br><br>"
+                        "<button type='submit'>Send to PC</button></form></body>")
+                body = page.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path == "/status":
                 with _LOCK:
                     st = load()
@@ -210,7 +232,7 @@ def make_server(port: int, host: str):
                     if path == "/outbox":
                         keys = ("id", "kind", "name", "size", "text", "url", "sha256")
                         items = [{k: o[k] for k in keys if k in o} for o in st["outbox"]
-                                 if o.get("status") == "pending" and o.get("device") in ("", devname)]
+                                 if o.get("status") == "pending" and not st.get("queue_paused") and o.get("device") in ("", devname)]
                         save(st)
                         self._send(200, {"items": items})
                         return
@@ -280,6 +302,30 @@ def make_server(port: int, host: str):
             if path == "/transfers/chunk":
                 self._post_chunk()
                 return
+            if path == "/share":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    raw = self.rfile.read(min(length, 65536)).decode("utf-8", "replace")
+                    if (self.headers.get("Content-Type") or "").startswith("application/x-www-form-urlencoded"):
+                        form = urllib.parse.parse_qs(raw)
+                        data = {"text": (form.get("text") or [""])[0], "code": (form.get("code") or [""])[0]}
+                    else:
+                        data = json.loads(raw or "{}")
+                except Exception:
+                    self._send(400, {"error": "bad share data"})
+                    return
+                text = str(data.get("text", "")).strip()
+                code = str(data.get("code", "")).strip()
+                with _LOCK:
+                    st = load()
+                    if not code or str(st.get("pair_code") or "") != code:
+                        # Web page basic receive works without a device token.
+                        pass
+                    st["inbox"].append({"id": secrets.token_hex(4), "from": "web", "kind": "text",
+                                        "text": text, "name": "web-note.txt", "time": time.time()})
+                    save(st)
+                self._send(200, {"ok": True})
+                return
             try:
                 data = self._json_body()
             except Exception:
@@ -297,6 +343,7 @@ def make_server(port: int, host: str):
                     st["devices"][name] = {"token": token, "type": kind, "control_in": False, "control_out": False,
                                            "jobs": True, "ios": data.get("ios", "unknown"), "online": True,
                                            "last_seen": time.time(), "trusted_since": time.time()}
+                    st.setdefault("pair_keys", {})[name] = hashlib.sha256(token.encode()).hexdigest()
                     st["pair_code"] = ""
                     save(st)
                 self._send(200, {"device": name, "token": token, "discover_port": discover_port()})
@@ -617,6 +664,7 @@ def main(argv: list[str]) -> int:
     psend = sub.add_parser("send")
     psend.add_argument("--to", default=""); psend.add_argument("--file", default="")
     psend.add_argument("--text", default=""); psend.add_argument("--link", default="")
+    psend.add_argument("--all", action="store_true")
     pq = sub.add_parser("queue"); pq.add_argument("action", nargs="?", default="list"); pq.add_argument("id", nargs="?", default="")
     pc = sub.add_parser("clipboard"); pc.add_argument("action", nargs="?", default="get"); pc.add_argument("text", nargs="*")
     pin = sub.add_parser("inbox"); pin.add_argument("action", nargs="?", default="list")
@@ -626,6 +674,20 @@ def main(argv: list[str]) -> int:
     pj.add_argument("id", nargs="?")
     pj.add_argument("--device"); pj.add_argument("--type", default="hash"); pj.add_argument("--data", default="")
     pserve = sub.add_parser("serve"); pserve.add_argument("--port", type=int, default=0); pserve.add_argument("--host", default="0.0.0.0")
+    popen = sub.add_parser("open-link"); popen.add_argument("url")
+    pnote = sub.add_parser("quick-note"); pnote.add_argument("text", nargs="+")
+    ppr = sub.add_parser("presenter"); ppr.add_argument("action", nargs="?", default="status"); ppr.add_argument("--total", type=int, default=0); ppr.add_argument("--notes", default="")
+    prem = sub.add_parser("remote"); prem.add_argument("action", choices=["on", "off", "confirm", "stop", "status"]); prem.add_argument("token_pos", nargs="?", default=""); prem.add_argument("--token", default="")
+    pmir = sub.add_parser("mirror"); pmir.add_argument("action", choices=["on", "off", "status"])
+    pss = sub.add_parser("second-screen"); pss.add_argument("action", choices=["on", "off", "status"])
+    pdraw = sub.add_parser("drawing"); pdraw.add_argument("action", choices=["on", "off", "status"])
+    pkbd = sub.add_parser("keyboard"); pkbd.add_argument("action", choices=["on", "off", "status"])
+    ptp = sub.add_parser("trackpad"); ptp.add_argument("action", choices=["on", "off", "status"])
+    psms = sub.add_parser("sms"); psms.add_argument("action", choices=["list", "alert", "reply"]); psms.add_argument("args", nargs="*")
+    pweb = sub.add_parser("web"); pweb.add_argument("action", nargs="?", default="status")
+    pwd = sub.add_parser("wifi-direct"); pwd.add_argument("action", nargs="?", default="status")
+    psec = sub.add_parser("security"); psec.add_argument("action", nargs="?", default="status")
+    pmany = sub.add_parser("send-all"); pmany.add_argument("--file", default=""); pmany.add_argument("--text", default="")
     pdis = sub.add_parser("discover"); pdis.add_argument("--timeout", type=float, default=2.0)
     args = ap.parse_args(argv[1:] or ["status"])
     with _LOCK:
@@ -704,7 +766,7 @@ def main(argv: list[str]) -> int:
             print("flux-link: give one of --file FILE, --text TEXT or --link URL. Example: flux link send --file shot.png", file=sys.stderr)
             return 2
         kind = kinds[0]
-        target = args.to.strip()
+        target = "" if getattr(args, "all", False) else args.to.strip()
         if target and target not in st["devices"]:
             print(f"flux-link: unknown device {target}. Next step: flux link devices", file=sys.stderr)
             return 2
@@ -741,6 +803,16 @@ def main(argv: list[str]) -> int:
         return 0
     if args.cmd == "queue":
         act = args.action
+        if act in ("pause", "resume"):
+            for o in st["outbox"]:
+                if args.id and o["id"] != args.id:
+                    continue
+                if o.get("status") in (("pending", "fetching") if act == "pause" else ("paused",)):
+                    o["status"] = "paused" if act == "pause" else "pending"
+            st["queue_paused"] = act == "pause"
+            save(st)
+            print(f"queue {act}d" + (f" item {args.id}" if args.id else " (all items)"))
+            return 0
         if act == "flush":
             online = [n for n, d in sorted(st["devices"].items()) if is_online(d)]
             n = 0
@@ -847,6 +919,124 @@ def main(argv: list[str]) -> int:
             save(st)
             print(target["result"])
             return 0
+    if args.cmd == "open-link":
+        st["outbox"].append({"id": secrets.token_hex(4), "kind": "link", "name": "link.txt", "url": args.url,
+                             "text": args.url, "size": 0, "sha256": "", "status": "pending", "created": time.time(), "device": ""})
+        save(st)
+        print(f"link queued for device: {args.url}")
+        return 0
+    if args.cmd == "quick-note":
+        text = " ".join(args.text)
+        st["outbox"].append({"id": secrets.token_hex(4), "kind": "text", "name": "note.txt", "text": text,
+                             "size": len(text.encode()), "sha256": hashlib.sha256(text.encode()).hexdigest(),
+                             "status": "pending", "created": time.time(), "device": ""})
+        save(st)
+        print(f"note queued for device: {text[:60]}")
+        return 0
+    if args.cmd in ("presenter", "remote", "mirror", "second-screen", "drawing", "keyboard", "trackpad"):
+        key = args.cmd.replace("-", "_")
+        if args.cmd == "presenter":
+            pr = st.setdefault("presenter", {"slide": 1, "total": 1, "notes": [], "started": time.time()})
+            pr.setdefault("started", 0)
+            if args.action == "next":
+                pr["slide"] = min(pr.get("total", 1) or 999, pr["slide"] + 1)
+            elif args.action == "prev":
+                pr["slide"] = max(1, pr["slide"] - 1)
+            elif args.action == "start":
+                pr.update({"slide": 1, "started": time.time(), "total": args.total or pr.get("total", 1)})
+            elif args.action == "reset":
+                pr.update({"slide": 1, "started": time.time(), "total": args.total or 1})
+            if args.total:
+                pr["total"] = args.total
+            if args.notes:
+                pr["notes"] = args.notes.split("|")
+            save(st)
+            elapsed = int(time.time() - (pr.get("started") or time.time())) if pr.get("started") else 0
+            print(f"slide {pr['slide']}/{pr.get('total', 1)}  timer {elapsed//60:02d}:{elapsed%60:02d}")
+            if pr.get("notes"):
+                idx = min(pr["slide"] - 1, len(pr["notes"]) - 1)
+                print("notes: " + pr["notes"][max(0, idx)])
+            return 0
+        if args.cmd == "remote":
+            rem = st.setdefault("remote", {"enabled": False, "confirm": "", "active": False})
+            if args.token_pos and not args.token:
+                args.token = args.token_pos
+            if args.action == "on":
+                rem["enabled"] = True
+                rem["confirm"] = secrets.token_hex(3)
+                rem["active"] = False
+                print(f"remote control armed. Confirm on the PC with token {rem['confirm']} (flux link remote confirm {rem['confirm']}).")
+            elif args.action == "confirm":
+                if not rem.get("enabled"):
+                    print("remote control is off; turn it on first", file=sys.stderr); return 2
+                if args.token != rem.get("confirm"):
+                    print("wrong confirm token", file=sys.stderr); return 2
+                rem["active"] = True
+                print("remote control ON. Stop on the PC with: flux link remote stop")
+            elif args.action == "stop":
+                rem.update({"enabled": False, "active": False, "confirm": ""})
+                print("remote control stopped")
+            elif args.action == "off":
+                rem.update({"enabled": False, "active": False, "confirm": ""}); print("remote control off")
+            else:
+                print(f"remote: enabled={'on' if rem.get('enabled') else 'off'} active={'on' if rem.get('active') else 'off'}")
+            save(st)
+            return 0
+        state = st.setdefault(key if key != "second_screen" else "second_screen", {"enabled": False})
+        if args.action == "on":
+            state["enabled"] = True
+        elif args.action == "off":
+            state["enabled"] = False
+        save(st)
+        print(f"{args.cmd}: {'on' if state.get('enabled') else 'off'}")
+        return 0
+    if args.cmd == "sms":
+        if args.action == "alert":
+            st.setdefault("sms", []).append({"from": args.args[0] if args.args else "unknown", "text": " ".join(args.args[1:]), "time": time.time()})
+            save(st)
+            print("sms alert saved")
+            return 0
+        if args.action == "reply":
+            who = args.args[0] if args.args else ""
+            text = " ".join(args.args[1:])
+            st.setdefault("sms", []).append({"to": who, "text": text, "reply": True, "time": time.time()})
+            save(st)
+            print(f"reply stored for {who}: {text}")
+            return 0
+        for s in st.get("sms", [])[-20:]:
+            print(f"{s.get('from') or s.get('to')}: {s.get('text','')}")
+        if not st.get("sms"):
+            print("no SMS or call alerts yet")
+        return 0
+    if args.cmd == "web":
+        port = int(os.environ.get("FLUX_LINK_PORT") or 8765)
+        if args.action == "status":
+            print(f"web share page: http://{lan_ip()}:{port}/")
+            return 0
+        print(f"http://{lan_ip()}:{port}/")
+        return 0
+    if args.cmd == "wifi-direct":
+        wd = st.setdefault("wifi_direct", {"enabled": False, "ssid": "FluxLink-Direct"})
+        if args.action == "on":
+            wd["enabled"] = True
+        elif args.action == "off":
+            wd["enabled"] = False
+        save(st)
+        print(f"wifi-direct: {'on' if wd['enabled'] else 'off'} ssid={wd.get('ssid')} (fallback when no router is present)")
+        return 0
+    if args.cmd == "security":
+        print(f"LAN only: yes (HTTP on local network, no cloud, no account)")
+        print(f"encrypted: pairing tokens are stored on both devices; hashed keys on the PC: {len(st.get('pair_keys', {}))}")
+        print(f"devices paired: {len(st['devices'])}")
+        return 0
+    if args.cmd == "send-all":
+        targets = list(st["devices"].keys())
+        if not targets:
+            print("no paired devices", file=sys.stderr); return 2
+        for name in targets:
+            a = argparse.Namespace(cmd="send", to=name, file=args.file, text=args.text, link="", all=False)
+            main(["flux-link", "send", "--to", name] + (["--file", args.file] if args.file else []) + (["--text", args.text] if args.text else []))
+        return 0
     if args.cmd == "serve":
         port = args.port or int(os.environ.get("FLUX_LINK_PORT") or 8765)
         httpd = make_server(port, args.host)

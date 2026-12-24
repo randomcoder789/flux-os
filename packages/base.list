@@ -60,6 +60,12 @@ matugen
 awww
 imagemagick
 
+# Flux app tools: PDF edit, OCR text, 7z archives and offline read-aloud.
+qpdf
+poppler
+p7zip
+espeak-ng
+
 # Two font packages only: the shell font and a small fallback font.
 ttf-jetbrains-mono-nerd
 ttf-dejavu

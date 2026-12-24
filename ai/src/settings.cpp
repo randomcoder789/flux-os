@@ -1,5 +1,6 @@
 #include "socketclient.h"
 #include "flux_theme.h"
+#include "toolspanel.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -542,6 +543,40 @@ int main(int argc, char *argv[])
     });
     refreshAi();
     tabs.addTab(ai, QStringLiteral("AI"));
+
+    // ── Flux AI tools ────────────────────────────────────────────────────
+    auto *aiTools = new QWidget;
+    auto *aitl = new QVBoxLayout(aiTools);
+    QVector<flux::tools::Entry> aiEntries = {
+        {QStringLiteral("1. Chat with attachments"), {QStringLiteral("chat")}, QStringLiteral("Extra: \"question\" --file doc.txt --image pic.png --folder dir")},
+        {QStringLiteral("2. Screen-aware help"), {QStringLiteral("screen")}, QStringLiteral("Optional question, e.g. \"how do I fix this?\"")},
+        {QStringLiteral("3. Voice in and out"), {QStringLiteral("voice"), QStringLiteral("in")}, QStringLiteral("in = speech to text, out = speak text")},
+        {QStringLiteral("4. Web answers with sources"), {QStringLiteral("web")}, QStringLiteral("Extra: your question")},
+        {QStringLiteral("5. Deep research mode"), {QStringLiteral("web"), QStringLiteral("--mode"), QStringLiteral("research")}, QStringLiteral("Extra: topic --pages 5 --out report.md")},
+        {QStringLiteral("6. Offline mode"), {QStringLiteral("offline")}, QStringLiteral("on | off | status (local model only)")},
+        {QStringLiteral("7. Model picker (cost and speed)"), {QStringLiteral("models")}, QStringLiteral("Shows local, OpenRouter and Freebuff status")},
+        {QStringLiteral("8. Command builder"), {QStringLiteral("command")}, QStringLiteral("Extra: what you want to do (add --yes to run)")},
+        {QStringLiteral("9. Extra virtual mouse and keyboard"), {QStringLiteral("control")}, QStringLiteral("status | on --confirm | off | panic")},
+        {QStringLiteral("10. Record and repeat"), {QStringLiteral("record"), QStringLiteral("list")}, QStringLiteral("start --name task | step \"run: cmd\" | stop | replay --name task")},
+        {QStringLiteral("11. Scheduled jobs in plain words"), {QStringLiteral("schedule"), QStringLiteral("list")}, QStringLiteral("Extra: add \"every Friday at 6 tidy Downloads\" | run | remove --id 1")},
+        {QStringLiteral("12. App actions"), {QStringLiteral("action")}, QStringLiteral("Extra: \"change the theme to ocean-deep\" | \"start focus mode\" | \"start a screenshot\"")},
+        {QStringLiteral("13. Image generator"), {QStringLiteral("image")}, QStringLiteral("Extra: prompt --style cozy --size 1024x1024 --out pic.png")},
+        {QStringLiteral("14. Document creation"), {QStringLiteral("doc")}, QStringLiteral("Extra: \"make a 2-page study guide on X\" --out guide.md")},
+        {QStringLiteral("15. Slides and spreadsheet builder"), {QStringLiteral("table")}, QStringLiteral("Extra: prompt --kind slides|sheet --out file")},
+        {QStringLiteral("16. Code helper"), {QStringLiteral("code"), QStringLiteral("explain")}, QStringLiteral("explain|write|fix|test --file main.cpp --text \"...\"")},
+        {QStringLiteral("17. Terminal assistant"), {QStringLiteral("terminal")}, QStringLiteral("Extra: --file error.log or --text \"error message\"")},
+        {QStringLiteral("18. Tutor mode"), {QStringLiteral("tutor")}, QStringLiteral("Extra: question (add --full-answer for the full answer)")},
+        {QStringLiteral("19. Quiz maker"), {QStringLiteral("chat")}, QStringLiteral("Extra: \"make a quiz from\" --file notes.txt --folder scans/")},
+        {QStringLiteral("20. Flashcards with spaced review"), {QStringLiteral("cards"), QStringLiteral("review")}, QStringLiteral("add \"Q|A\" | review | grade --id N --correct | sync --dest cards.json")},
+        {QStringLiteral("21. Meeting and class notes"), {QStringLiteral("meeting")}, QStringLiteral("Extra: --file notes.txt or audio file")},
+        {QStringLiteral("22. Translation side by side"), {QStringLiteral("translate"), QStringLiteral("French")}, QStringLiteral("Extra: --file doc.txt --side-by-side")},
+        {QStringLiteral("23. Preference memory"), {QStringLiteral("memory"), QStringLiteral("list")}, QStringLiteral("add \"I like short answers\" | delete --id 1 | clear")},
+        {QStringLiteral("27. Undo history for AI actions"), {QStringLiteral("undo-history"), QStringLiteral("list")}, QStringLiteral("list | undo | clear")},
+        {QStringLiteral("28. Flux AI wheel extras"), {QStringLiteral("wheel"), QStringLiteral("list")}, QStringLiteral("Shows recent chats and the mic button in the wheel")},
+    };
+    auto *aiPanel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-ai-tools"), aiEntries, aiTools);
+    aitl->addWidget(aiPanel, 1);
+    tabs.addTab(aiTools, QStringLiteral("AI tools"));
 
     const QString wanted = app.arguments().size() > 1 ? app.arguments().at(1).toLower() : QString();
     if (!wanted.isEmpty()) {

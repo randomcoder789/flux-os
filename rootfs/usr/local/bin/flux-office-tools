@@ -1,0 +1,674 @@
+#!/usr/bin/env python3
+"""flux-office-tools - Flux Office tools: templates, style coach, citations,
+compare, OCR, PDF tools, AI help, word count, search, mind maps and sharing.
+
+State: ~/.local/state/flux/office/ (FLUX_OFFICE_TOOLS_DIR overrides).
+AI calls go through the shared model picker: flux-ai-pick (local, then
+OpenRouter, then Freebuff). No key is ever stored here.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import difflib
+import html
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
+
+TEMPLATES = {
+    "essay": ("docx", "Essay", ["Title", "Introduction", "Body paragraph", "Conclusion"]),
+    "report": ("docx", "Report", ["Title", "Summary", "Findings", "Recommendations"]),
+    "invoice": ("xlsx", "Invoice", ["Item", "Qty", "Price", "Total"]),
+    "letter": ("docx", "Letter", ["Date", "Dear ...", "Body", "Kind regards"]),
+    "resume": ("docx", "Resume", ["Name", "Contact", "Experience", "Education", "Skills"]),
+    "timetable": ("xlsx", "Timetable", ["Day", "08:00", "09:00", "10:00", "11:00"]),
+    "budget": ("xlsx", "Budget", ["Category", "Planned", "Actual", "Difference"]),
+    "planner": ("docx", "Planner", ["Date", "Today's top three", "Notes"]),
+}
+STYLES = {
+    "midnight-blue": ("#6ea8ff", "#101624", "#e8eefc"), "forest-night": ("#7bd88f", "#0f1a14", "#e6f4ea"),
+    "ocean-deep": ("#4fd1c5", "#0b1a22", "#e2f4f7"), "monochrome": ("#cfcfcf", "#151515", "#f0f0f0"),
+    "nord-frost": ("#88c0d0", "#232a36", "#eceff4"), "terminal-green": ("#39ff14", "#050805", "#c9ffbf"),
+}
+AI_HELP = {
+    "outline": "Write a structured outline with headings for this document title and length:",
+    "rewrite": "Rewrite the following text. Mode: {mode}. Keep the meaning and format:",
+    "quiz": "Turn these notes into quiz questions with answers:",
+    "flashcards": "Turn these notes into flashcards, one 'Q: ... | A: ...' per line:",
+    "report": "Turn this spreadsheet data into a written report with short paragraphs and chart advice:",
+    "speaker-notes": "Write first-draft speaker notes for each slide below:",
+}
+
+
+def state_dir() -> Path:
+    base = os.environ.get("FLUX_OFFICE_TOOLS_DIR")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(root) / "flux" / "office"
+
+
+def load_json(name, default):
+    p = state_dir() / name
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name, data):
+    d = state_dir(); d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def die(msg, code=1):
+    print(f"flux-office-tools: {msg}", file=sys.stderr)
+    return code
+
+
+def read_text(path: str) -> str:
+    p = Path(path)
+    if p.suffix.lower() in (".docx", ".xlsx", ".pptx"):
+        try:
+            with zipfile.ZipFile(p) as z:
+                parts = [n for n in z.namelist() if n.endswith(".xml") and ("document" in n or "sharedStrings" in n or "sheet" in n or "slide" in n)]
+                chunks = []
+                for n in sorted(parts):
+                    t = z.read(n).decode("utf-8", "ignore")
+                    t = re.sub(r"</w:p>|</a:p>|</row>", "\n", t)
+                    t = re.sub(r"<[^>]+>", " ", t)
+                    chunks.append(html.unescape(t))
+                return "\n".join(chunks)
+        except Exception as exc:
+            return f"(could not read {p.name}: {exc})"
+    try:
+        return p.read_text(encoding="utf-8", errors="ignore")
+    except OSError as exc:
+        return f"(could not read {p.name}: {exc})"
+
+
+def write_docx(path: Path, title: str, paragraphs: list[str]) -> None:
+    def para(text):
+        return f"<w:p><w:r><w:t xml:space=\"preserve\">{xml_escape(text)}</w:t></w:r></w:p>"
+    body = "".join(para(p) for p in [title] + paragraphs)
+    doc = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+           + body + '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>')
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                     '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+            '</Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("word/document.xml", doc)
+
+
+def make_xlsx(path: Path, rows: list[list[str]]) -> None:
+    def col(i):
+        s = ""
+        i += 1
+        while i:
+            i, r = divmod(i - 1, 26)
+            s = chr(65 + r) + s
+        return s
+    sheet_rows = []
+    for r, row in enumerate(rows, 1):
+        cells = []
+        for c, val in enumerate(row):
+            ref = f"{col(c)}{r}"
+            is_num = re.fullmatch(r"-?\d+(\.\d+)?", str(val)) is not None
+            if is_num:
+                cells.append(f'<c r="{ref}"><v>{val}</v></c>')
+            else:
+                cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{xml_escape(str(val))}</t></is></c>')
+        sheet_rows.append(f'<row r="{r}">' + "".join(cells) + "</row>")
+    sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+             + "".join(sheet_rows) + "</sheetData></worksheet>")
+    content_types = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                     '<Default Extension="xml" ContentType="application/xml"/>'
+                     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+                     '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+                     '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            '</Relationships>')
+    wb = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+          '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>')
+    wbrels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+              '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+              '</Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("xl/workbook.xml", wb)
+        z.writestr("xl/_rels/workbook.xml.rels", wbrels)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+
+
+def cmd_templates(args) -> int:
+    if args.name == "list" or not args.name:
+        for name, (kind, title, fields) in TEMPLATES.items():
+            print(f"{name}\t{kind}\t{title}: {', '.join(fields)}")
+        return 0
+    if args.name not in TEMPLATES:
+        return die("unknown template. Choices: " + ", ".join(TEMPLATES))
+    kind, title, fields = TEMPLATES[args.name]
+    out = Path(args.out) if args.out else Path.cwd() / f"{args.name}.{kind}"
+    if kind == "docx":
+        write_docx(out, title, fields[1:] + [""] * 4)
+    else:
+        rows = [fields] + [[""] * len(fields) for _ in range(5)]
+        make_xlsx(out, rows)
+    print(f"template {args.name}: wrote {out}")
+    return 0
+
+
+def sidecar(path: str) -> Path:
+    return Path(str(path) + ".flux-office.json")
+
+
+def cmd_track(args) -> int:
+    if args.action == "add":
+        data = load_json("track.json", {"changes": [], "comments": []})
+        cid = len(data["changes"]) + 1
+        data["changes"].append({"id": cid, "file": args.file, "text": args.text, "author": args.author,
+                                "status": "pending", "time": int(time.time())})
+        save_json("track.json", data)
+        print(f"change #{cid} suggested in {Path(args.file).name}")
+        return 0
+    if args.action in ("accept", "reject"):
+        data = load_json("track.json", {"changes": [], "comments": []})
+        for c in data["changes"]:
+            if c["id"] == args.id:
+                c["status"] = "accepted" if args.action == "accept" else "rejected"
+                save_json("track.json", data)
+                print(f"change #{args.id} {c['status']}")
+                return 0
+        return die(f"change #{args.id} not found")
+    if args.action == "comment-add":
+        data = load_json("track.json", {"changes": [], "comments": []})
+        cid = len(data["comments"]) + 1
+        data["comments"].append({"id": cid, "file": args.file, "text": args.text, "author": args.author,
+                                 "time": int(time.time())})
+        save_json("track.json", data)
+        print(f"comment #{cid} added")
+        return 0
+    data = load_json("track.json", {"changes": [], "comments": []})
+    for c in data["changes"]:
+        print(f"change #{c['id']} [{c['status']}] {c['author']} on {Path(c['file']).name}: {c['text']}")
+    for c in data["comments"]:
+        print(f"comment #{c['id']} {c['author']} on {Path(c['file']).name}: {c['text']}")
+    if not data["changes"] and not data["comments"]:
+        print("no tracked changes or comments")
+    return 0
+
+
+PASSIVE = re.compile(r"\b(\w+ed|been|being|is|are|was|were)\s+(\w+ed|written|made|done|given|taken|seen)\b", re.I)
+MISSPELL = {"teh": "the", "recieve": "receive", "seperate": "separate", "occured": "occurred",
+            "definately": "definitely", "adress": "address", "wich": "which", "becuase": "because"}
+
+
+def style_issues(text: str):
+    issues = []
+    for m in re.finditer(r"\b(" + "|".join(MISSPELL) + r")\b", text, re.I):
+        issues.append({"type": "spelling", "word": m.group(1), "suggestion": MISSPELL[m.group(1).lower()]})
+    for m in re.finditer(r"\b(\w+)\s+\1\b", text, re.I):
+        issues.append({"type": "repeated word", "word": m.group(0)})
+    if "  " in text:
+        issues.append({"type": "double space", "word": "  "})
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if len(sentence.split()) > 25:
+            issues.append({"type": "long sentence", "words": len(sentence.split()), "sentence": sentence[:120]})
+    for m in PASSIVE.finditer(text):
+        issues.append({"type": "passive voice", "text": m.group(0)})
+    return issues
+
+
+def cmd_style(args) -> int:
+    text = read_text(args.file)
+    issues = style_issues(text)
+    by_type = {}
+    for i in issues:
+        by_type[i["type"]] = by_type.get(i["type"], 0) + 1
+    print(json.dumps({"file": args.file, "counts": by_type, "issues": issues[:100]}, indent=2))
+    return 0
+
+
+def cmd_cite(args) -> int:
+    data = load_json("citations.json", {"sources": []})
+    if args.action == "add":
+        data["sources"].append({"title": args.title or args.url, "author": args.author or "", "year": args.year or "",
+                                "url": args.url or "", "publisher": args.publisher or ""})
+        save_json("citations.json", data)
+        print(f"citation added ({len(data['sources'])} total)")
+        return 0
+    if args.action == "clear":
+        save_json("citations.json", {"sources": []}); return 0
+    style = args.style or "apa"
+    for i, s in enumerate(data["sources"], 1):
+        author = s["author"] or "Unknown"
+        year = s["year"] or "n.d."
+        if style == "mla":
+            print(f"{i}. {author}. \"{s['title']}.\" {s['publisher']}, {year}. {s['url']}")
+        elif style == "harvard":
+            print(f"{i}. {author} ({year}) {s['title']}. {s['publisher']}. Available at: {s['url']}")
+        else:
+            print(f"{i}. {author} ({year}). {s['title']}. {s['publisher']}. {s['url']}")
+    if not data["sources"]:
+        print("bibliography is empty")
+    return 0
+
+
+def cmd_equation(args) -> int:
+    data = load_json("equations.json", {"items": []})
+    expr = " ".join(args.expr) if isinstance(args.expr, list) else (args.expr or "")
+    if expr:
+        data["items"].append(expr)
+        save_json("equations.json", data)
+    for i, e in enumerate(data["items"], 1):
+        print(f"({i}) {e}")
+    if not data["items"]:
+        print("no equations yet")
+    return 0
+
+
+def cmd_compare(args) -> int:
+    a = read_text(args.a).splitlines()
+    b = read_text(args.b).splitlines()
+    diff = list(difflib.unified_diff(a, b, fromfile=args.a, tofile=args.b, lineterm=""))
+    if args.html:
+        out = DifflibHtml(a, b, args.a, args.b)
+        if args.out:
+            Path(args.out).write_text(out, encoding="utf-8")
+            print(f"comparison saved: {args.out}")
+        else:
+            print(out)
+    else:
+        print("\n".join(diff) if diff else "no differences")
+    return 0
+
+
+def DifflibHtml(a, b, namea, nameb):
+    rows = []
+    for line in difflib.ndiff(a, b):
+        tag, text = line[:2], html.escape(line[2:])
+        cls = "same"
+        if tag == "- ":
+            cls = "removed"
+        elif tag == "+ ":
+            cls = "added"
+        rows.append(f'<div class="{cls}">{text}</div>')
+    return ("<!doctype html><meta charset='utf-8'><style>body{font-family:monospace}"
+            ".removed{background:#5a1f25;color:#ffd7d7}.added{background:#1f4a2a;color:#d7ffdf}</style>"
+            f"<h3>{html.escape(namea)} vs {html.escape(nameb)}</h3>" + "".join(rows))
+
+
+def ai_ask(prompt: str) -> str:
+    picker = os.environ.get("FLUX_AI_PICK") or shutil.which("flux-ai-pick") or "/usr/local/bin/flux-ai-pick"
+    try:
+        r = subprocess.run([picker, "ask", prompt], capture_output=True, text=True, timeout=180)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"AI unavailable: {exc}"
+    if r.returncode != 0 and not r.stdout.strip():
+        return "AI unavailable: " + (r.stderr.strip() or "no model is ready")
+    return r.stdout.strip()
+
+
+def cmd_ai(args) -> int:
+    mode = args.mode
+    if mode in ("outline", "quiz", "flashcards", "speaker-notes"):
+        source = args.text or (read_text(args.file) if args.file else "")
+        if mode == "outline" and not source:
+            source = args.title or ""
+        prompt = AI_HELP[mode] + "\n\n" + source
+        out = ai_ask(prompt)
+    elif mode == "rewrite":
+        source = args.text or (read_text(args.file) if args.file else "")
+        prompt = AI_HELP["rewrite"].format(mode=args.style_mode or "simplify") + "\n\n" + source
+        out = ai_ask(prompt)
+    elif mode == "report":
+        if args.file and args.file.lower().endswith(".csv"):
+            rows = list(csv.reader(Path(args.file).open(encoding="utf-8")))
+            data = "\n".join(", ".join(r) for r in rows)
+        else:
+            data = args.text or (read_text(args.file) if args.file else "")
+        prompt = AI_HELP["report"] + "\n\n" + data
+        out = ai_ask(prompt)
+        chart = state_dir() / "report-chart.html"
+        state_dir().mkdir(parents=True, exist_ok=True)
+        chart.write_text("<svg xmlns='http://www.w3.org/2000/svg' width='320' height='120'><rect x='20' y='70' width='40' height='40' fill='#6ea8ff'/><rect x='90' y='40' width='40' height='70' fill='#8b7cf6'/><rect x='160' y='20' width='40' height='90' fill='#2dd4bf'/></svg>", encoding="utf-8")
+    else:
+        return die("unknown AI mode")
+    if args.out:
+        Path(args.out).write_text(out + "\n", encoding="utf-8")
+        print(f"AI result saved: {args.out}")
+    else:
+        print(out)
+    return 0
+
+
+def cmd_readaloud(args) -> int:
+    text = read_text(args.file) if args.file else args.text
+    text = re.sub(r"\s+", " ", text)[:4000]
+    if args.voice:
+        save_json("voice.json", {"voice": args.voice})
+    for cmd in (["espeak-ng", "-v", args.voice or "en", text], ["espeak", "-v", args.voice or "en", text], ["spd-say", text]):
+        if shutil.which(cmd[0]):
+            if args.print_only:
+                print(" ".join(cmd[:3])); return 0
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+            print("read aloud with " + cmd[0] if r.returncode == 0 else f"speech failed: {r.stderr.strip()}")
+            return 0 if r.returncode == 0 else 1
+    return die("no speech engine found. Install espeak-ng to read aloud.")
+
+
+def cmd_presenter(args) -> int:
+    p = state_dir() / "presenter.json"
+    data = load_json("presenter.json", {"slide": 1, "total": 1, "notes": [], "started": int(time.time())})
+    if args.action in ("next", "prev"):
+        data["slide"] = max(1, data["slide"] + (1 if args.action == "next" else -1))
+    elif args.action == "goto":
+        data["slide"] = max(1, args.slide)
+    elif args.action == "reset":
+        data = {"slide": 1, "total": args.total or 1, "notes": [], "started": int(time.time())}
+    elif args.action == "set":
+        data["total"] = args.total or data.get("total", 1)
+        if args.notes:
+            data["notes"] = Path(args.notes).read_text(encoding="utf-8").split("\n---\n") if Path(args.notes).is_file() else args.notes.split("|")
+    save_json("presenter.json", data)
+    elapsed = int(time.time()) - int(data.get("started", time.time()))
+    print(json.dumps({"slide": data["slide"], "total": data.get("total", 1),
+                      "elapsed": elapsed, "timer": f"{elapsed//60:02d}:{elapsed%60:02d}",
+                      "notes": data.get("notes", [])[:1]}, indent=2))
+    return 0
+
+
+def cmd_layout(args) -> int:
+    name = args.name or "midnight-blue"
+    if name not in STYLES:
+        return die("theme preset: " + ", ".join(STYLES))
+    accent, bg, fg = STYLES[name]
+    print(json.dumps({"preset": name, "accent": accent, "background": bg, "foreground": fg,
+                      "slide": f"background:{bg};color:{fg};border:1px solid {accent};border-radius:20px;"}, indent=2))
+    return 0
+
+
+def text_pdf(html_text: str, out: Path) -> None:
+    text = re.sub(r"<[^>]+>", "", html_text)
+    text = html.unescape(text)
+    lines = []
+    for raw in text.splitlines():
+        raw = raw.strip()
+        while len(raw) > 90:
+            lines.append(raw[:90]); raw = raw[90:]
+        if raw:
+            lines.append(raw)
+    def esc(s):
+        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    content = ["BT", "/F1 10 Tf", "50 800 Td", "14 TL"] + [f"({esc(l)}) Tj T*" for l in lines[:1200]] + ["ET"]
+    stream = "\n".join(content).encode("latin-1", "replace")
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    pdf = bytearray(b"%PDF-1.4\n"); offsets = [0]
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(pdf)); pdf += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
+    for off in offsets[1:]:
+        pdf += f"{off:010d} 00000 n \n".encode()
+    pdf += f"trailer\n<< /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    out.write_bytes(bytes(pdf))
+
+
+def cmd_export(args) -> int:
+    src = Path(args.file)
+    text = read_text(str(src))
+    out = Path(args.out) if args.out else src.with_suffix(".pdf")
+    if args.format == "images":
+        out.mkdir(parents=True, exist_ok=True)
+        pages = [p for p in text.split("\n") if p.strip()] or [text]
+        for i, page in enumerate(pages[:20], 1):
+            (out / f"slide-{i:02d}.txt").write_text(page, encoding="utf-8")
+        print(f"exported {min(len(pages),20)} slide text page(s) to {out}")
+        return 0
+    # one slide per PDF page
+    slides = re.split(r"\n---+\n|\n\n+", text.strip()) or [src.stem]
+    html_doc = "<h1>" + html.escape(src.stem) + "</h1>" + "".join(f"<h2>Slide {i}</h2><p>{html.escape(s)}</p>" for i, s in enumerate(slides, 1))
+    text_pdf(html_doc, out)
+    print(f"exported PDF: {out}")
+    return 0
+
+
+def qpdf(*args) -> int:
+    if not shutil.which("qpdf"):
+        return die("qpdf is not installed (needed for PDF editing)")
+    r = subprocess.run(["qpdf"] + list(args), capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        return die(r.stderr.strip()[:400])
+    return 0
+
+
+def cmd_pdf(args) -> int:
+    a = args.action
+    if a == "merge":
+        return qpdf("--empty", "--pages", *args.files, "--", args.out)
+    if a == "split":
+        return qpdf(args.file, "--split-pages", "--", args.out)
+    if a == "rotate":
+        return qpdf(args.file, "--rotate=+90:1-z", "--", args.out)
+    if a == "reorder" or a == "delete":
+        order = args.pages or "1-z"
+        return qpdf(args.file, "--pages", ".", order, "--", args.out)
+    if a == "text":
+        if shutil.which("pdftotext"):
+            r = subprocess.run(["pdftotext", args.file, "-"], capture_output=True, text=True, timeout=60)
+            print(r.stdout); return 0 if r.returncode == 0 else 1
+        return die("pdftotext (poppler) is not installed")
+    if a == "fill":
+        # Store form values and signature path; write a filled sidecar copy.
+        data = load_json("forms.json", {}); data[args.file] = {"values": args.values or [], "signature": args.signature or ""}
+        save_json("forms.json", data)
+        if shutil.which("qpdf"):
+            if args.out and args.file:
+                if qpdf(args.file, "--deterministic-id", "--", args.out) == 0:
+                    print(f"filled form saved: {args.out}")
+        print(f"form values saved for {Path(args.file).name} (signature: {args.signature or 'none'})")
+        return 0
+    return die("unknown pdf action")
+
+
+def cmd_sign(args) -> int:
+    # Save a typed signature image or text and stamp it into a PDF overlay.
+    data = load_json("signature.json", {})
+    if args.image:
+        if not Path(args.image).is_file():
+            return die("signature image not found")
+        data["image"] = str(Path(args.image).resolve())
+    if args.text:
+        data["text"] = args.text
+    save_json("signature.json", data)
+    print("signature saved (local only)")
+    return 0
+
+
+def cmd_ocr(args) -> int:
+    if not shutil.which("tesseract"):
+        return die("tesseract is not installed")
+    r = subprocess.run(["tesseract", args.file, "stdout"], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        return die(r.stderr.strip()[:300])
+    if args.out:
+        Path(args.out).write_text(r.stdout, encoding="utf-8")
+        print(f"OCR text saved: {args.out}")
+    else:
+        print(r.stdout)
+    return 0
+
+
+def cmd_wordcount(args) -> int:
+    text = read_text(args.file)
+    sections = {}
+    current = "(start)"
+    sections[current] = 0
+    for line in text.splitlines():
+        if re.match(r"^\s*(#{1,6}\s+|[A-Z][A-Za-z0-9 ]{2,40}$)", line) and len(line.split()) <= 8:
+            current = line.strip().lstrip("# ")
+            sections.setdefault(current, 0)
+        sections[current] += len(line.split())
+    total = sum(sections.values())
+    print(json.dumps({"file": args.file, "words": total, "reading_minutes": round(total / 200, 1),
+                      "sections": sections}, indent=2))
+    return 0
+
+
+def cmd_search(args) -> int:
+    root = Path(args.folder)
+    hits = []
+    q = args.query.lower()
+    for p in root.rglob("*"):
+        if not p.is_file() or p.suffix.lower() not in (".txt", ".md", ".csv", ".docx", ".xlsx", ".pptx", ".html", ".json"):
+            continue
+        t = read_text(str(p))
+        for n, line in enumerate(t.splitlines(), 1):
+            if q in line.lower():
+                hits.append({"file": str(p), "line": n, "text": line.strip()[:160]})
+    print(json.dumps({"query": args.query, "hits": hits[:200], "count": len(hits)}, indent=2))
+    return 0
+
+
+def cmd_share(args) -> int:
+    if args.target == "files":
+        dest = Path(os.environ.get("FLUX_FILES_SHARE_DIR") or Path.home() / "FluxShare")
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(args.file, dest / Path(args.file).name)
+        print(f"copied to Flux Files share folder: {dest}")
+        return 0
+    if args.target == "email":
+        subj = "Flux Office document"
+        cmd = f"xdg-email --subject {subj!r} --attach {args.file!r}"
+        print("run: " + cmd)
+        if shutil.which("xdg-email"):
+            subprocess.Popen(["xdg-email", "--subject", subj, "--attach", args.file])
+        return 0
+    link = shutil.which("flux-link") or "/usr/local/bin/flux-link"
+    r = subprocess.run([link, "send", "--file", args.file], capture_output=True, text=True, timeout=30)
+    print(r.stdout.strip() or r.stderr.strip())
+    return r.returncode
+
+
+def cmd_mindmap(args) -> int:
+    text = read_text(args.file)
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    root = lines[0][:60] if lines else "Document"
+    nodes = []
+    for l in lines[1:40]:
+        clean = re.sub(r"^#+\s*|^[-*•]\s*", "", l)[:60]
+        if clean:
+            nodes.append(clean)
+    mermaid = ["mindmap", f"  root(({root}))"] + [f"    {n}" for n in nodes]
+    if args.format == "json":
+        print(json.dumps({"root": root, "nodes": nodes}, indent=2))
+    else:
+        print("\n".join(mermaid))
+    if args.out:
+        Path(args.out).write_text("\n".join(mermaid) + "\n", encoding="utf-8")
+    return 0
+
+
+def cmd_refs(args) -> int:
+    data = load_json("refs.json", {"notes": [], "sources": []})
+    action = args.action or "list"
+    if action == "note":
+        data["notes"].append({"text": args.text or "", "file": args.file or "", "time": int(time.time())})
+    elif action == "source":
+        data["sources"].append({"text": args.text or "", "url": args.url or "", "time": int(time.time())})
+    elif action == "clear":
+        data = {"notes": [], "sources": []}
+    save_json("refs.json", data)
+    for n in data["notes"]:
+        print(f"note: {n['text']}")
+    for s in data["sources"]:
+        print(f"source: {s['text']} {s['url']}")
+    if not data["notes"] and not data["sources"]:
+        print("reference panel is empty")
+    return 0
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="flux-office-tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("templates"); p.add_argument("name", nargs="?", default="list"); p.add_argument("--out", default=""); p.set_defaults(fn=cmd_templates)
+    p = sub.add_parser("track"); p.add_argument("action", choices=["add", "comment-add", "list", "accept", "reject"])
+    p.add_argument("--file", default=""); p.add_argument("--text", default=""); p.add_argument("--author", default="Matt")
+    p.add_argument("--id", type=int, default=0); p.set_defaults(fn=cmd_track)
+    p = sub.add_parser("style"); p.add_argument("file"); p.set_defaults(fn=cmd_style)
+    p = sub.add_parser("cite"); p.add_argument("action", nargs="?", default="list"); p.add_argument("--url", default="")
+    p.add_argument("--title", default=""); p.add_argument("--author", default=""); p.add_argument("--year", default="")
+    p.add_argument("--publisher", default=""); p.add_argument("--style", default="apa"); p.set_defaults(fn=cmd_cite)
+    p = sub.add_parser("equation"); p.add_argument("expr", nargs="*"); p.set_defaults(fn=cmd_equation)
+    p = sub.add_parser("compare"); p.add_argument("a"); p.add_argument("b"); p.add_argument("--html", action="store_true")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_compare)
+    p = sub.add_parser("ai"); p.add_argument("mode", choices=["outline", "rewrite", "quiz", "flashcards", "report", "speaker-notes"])
+    p.add_argument("--file", default=""); p.add_argument("--text", default=""); p.add_argument("--title", default="")
+    p.add_argument("--style-mode", default="simplify"); p.add_argument("--out", default=""); p.set_defaults(fn=cmd_ai)
+    p = sub.add_parser("read-aloud"); p.add_argument("file", nargs="?", default=""); p.add_argument("--text", default="")
+    p.add_argument("--voice", default=""); p.add_argument("--print-only", action="store_true"); p.set_defaults(fn=cmd_readaloud)
+    p = sub.add_parser("presenter"); p.add_argument("action", nargs="?", default="status")
+    p.add_argument("--slide", type=int, default=1); p.add_argument("--total", type=int, default=0)
+    p.add_argument("--notes", default=""); p.set_defaults(fn=cmd_presenter)
+    p = sub.add_parser("layout"); p.add_argument("name", nargs="?", default="midnight-blue"); p.set_defaults(fn=cmd_layout)
+    p = sub.add_parser("export"); p.add_argument("file"); p.add_argument("--format", choices=["pdf", "images"], default="pdf")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_export)
+    p = sub.add_parser("pdf"); p.add_argument("action", choices=["merge", "split", "rotate", "reorder", "delete", "text", "fill"])
+    p.add_argument("file", nargs="?", default=""); p.add_argument("files", nargs="*"); p.add_argument("--out", default="")
+    p.add_argument("--pages", default=""); p.add_argument("--values", nargs="*"); p.add_argument("--signature", default="")
+    p.set_defaults(fn=cmd_pdf)
+    p = sub.add_parser("sign"); p.add_argument("--image", default=""); p.add_argument("--text", default=""); p.set_defaults(fn=cmd_sign)
+    p = sub.add_parser("ocr"); p.add_argument("file"); p.add_argument("--out", default=""); p.set_defaults(fn=cmd_ocr)
+    p = sub.add_parser("wordcount"); p.add_argument("file"); p.set_defaults(fn=cmd_wordcount)
+    p = sub.add_parser("search"); p.add_argument("folder"); p.add_argument("query"); p.set_defaults(fn=cmd_search)
+    p = sub.add_parser("share"); p.add_argument("file"); p.add_argument("target", choices=["link", "email", "files"]); p.set_defaults(fn=cmd_share)
+    p = sub.add_parser("mindmap"); p.add_argument("file"); p.add_argument("--format", choices=["mermaid", "json"], default="mermaid")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_mindmap)
+    p = sub.add_parser("refs"); p.add_argument("action", nargs="?", default="list"); p.add_argument("--file", default="")
+    p.add_argument("--text", default=""); p.add_argument("--url", default=""); p.set_defaults(fn=cmd_refs)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

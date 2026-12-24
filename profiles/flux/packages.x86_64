@@ -53,6 +53,12 @@ gammastep
 matugen
 awww
 imagemagick
+
+# Flux app tools: PDF edit, OCR text, 7z archives and offline read-aloud.
+qpdf
+poppler
+p7zip
+espeak-ng
 ttf-jetbrains-mono-nerd
 ttf-dejavu
 xdg-desktop-portal
@@ -115,6 +121,7 @@ flux-ai
 flux-red
 flux-camera
 flux-monitor
+flux-code
 nmap
 zaproxy
 hashcat

@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""flux-code-tools - Flux Code helper: extensions, language packs, LSP,
+GitHub Copilot sign-in (OAuth device flow) and AI providers.
+
+State: ~/.config/flux/code/ (FLUX_CODE_DIR overrides). Tokens for Copilot live
+in the system keyring through secret-tool, never in a plain file.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+EXTENSIONS = [
+    {"id": "flux.python", "name": "Python", "desc": "Python syntax, LSP (pyright/pylsp), debug via debugpy", "size": "120 KB", "pack": "python"},
+    {"id": "flux.javascript", "name": "JavaScript and TypeScript", "desc": "JS/TS highlighting, LSP (typescript-language-server)", "size": "90 KB", "pack": "js"},
+    {"id": "flux.cpp", "name": "C and C++", "desc": "Highlighting, LSP (clangd), gdb debugging", "size": "70 KB", "pack": "cpp"},
+    {"id": "flux.rust", "name": "Rust", "desc": "Highlighting, LSP (rust-analyzer)", "size": "80 KB", "pack": "rust"},
+    {"id": "flux.go", "name": "Go", "desc": "Highlighting, LSP (gopls)", "size": "60 KB", "pack": "go"},
+    {"id": "flux.shell", "name": "Shell", "desc": "Bash highlighting and shellcheck diagnostics", "size": "30 KB", "pack": "shell"},
+    {"id": "flux.markdown", "name": "Markdown", "desc": "Preview helpers and lint", "size": "25 KB", "pack": "markdown"},
+    {"id": "flux.git", "name": "Git", "desc": "Status, diff, commit, branches, push", "size": "40 KB", "pack": ""},
+    {"id": "flux.copilot", "name": "GitHub Copilot", "desc": "Inline suggestions and chat with your own GitHub sign-in", "size": "50 KB", "pack": ""},
+    {"id": "flux.ai", "name": "Flux AI", "desc": "Local model, OpenRouter or Freebuff through the Flux model picker", "size": "35 KB", "pack": ""},
+]
+LANGUAGES = {
+    "python": {"lsp": "pylsp", "alt": "pyright-langserver", "ext": [".py"], "packages": ["python-lsp-server", "python-debugpy"], "debug": "debugpy"},
+    "js": {"lsp": "typescript-language-server", "alt": "vscode-eslint-language-server", "ext": [".js", ".jsx", ".ts", ".tsx"], "packages": ["typescript-language-server"], "debug": "node --inspect"},
+    "cpp": {"lsp": "clangd", "alt": "", "ext": [".c", ".h", ".cpp", ".hpp", ".cc"], "packages": ["clang", "lldb"], "debug": "gdb"},
+    "rust": {"lsp": "rust-analyzer", "alt": "", "ext": [".rs"], "packages": ["rust-analyzer"], "debug": "rust-gdb"},
+    "go": {"lsp": "gopls", "alt": "", "ext": [".go"], "packages": ["gopls"], "debug": "dlv"},
+    "shell": {"lsp": "bash-language-server", "alt": "", "ext": [".sh"], "packages": ["bash-language-server", "shellcheck"], "debug": "bash -x"},
+    "markdown": {"lsp": "marksman", "alt": "", "ext": [".md"], "packages": ["marksman"], "debug": ""},
+}
+COPILOT_CLIENT_ID = os.environ.get("FLUX_COPILOT_CLIENT_ID") or "Iv1.b507a08c87ecfe98"
+COPILOT_DEVICE_CODE = "https://github.com/login/device/code"
+COPILOT_ACCESS_TOKEN = "https://github.com/login/oauth/access_token"
+
+
+def config_dir() -> Path:
+    base = os.environ.get("FLUX_CODE_DIR")
+    if base:
+        return Path(base)
+    return Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "flux" / "code"
+
+
+def load_json(name, default):
+    p = config_dir() / name
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name, data):
+    d = config_dir(); d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def die(msg, code=1):
+    print(f"flux-code-tools: {msg}", file=sys.stderr)
+    return code
+
+
+def cmd_extensions(args) -> int:
+    installed = set(load_json("extensions.json", {"installed": []})["installed"])
+    registry = {e["id"]: e for e in EXTENSIONS}
+    if args.action == "list":
+        for e in EXTENSIONS:
+            mark = "installed" if e["id"] in installed else "available"
+            print(f"{e['id']}\t{mark}\t{e['name']} - {e['desc']} ({e['size']})")
+        return 0
+    if args.action == "install":
+        if args.id not in registry:
+            return die("unknown extension. Run: flux-code-tools extensions list")
+        installed.add(args.id)
+        pack = registry[args.id].get("pack", "")
+        if pack:
+            packs = set(load_json("languages.json", {"installed": []})["installed"])
+            packs.add(pack); save_json("languages.json", {"installed": sorted(packs)})
+            lang = LANGUAGES.get(pack)
+            if lang:
+                for pkg in lang["packages"]:
+                    print(f"language pack {pack} needs system package: {pkg} (install with sudo pacman -S {pkg})")
+        save_json("extensions.json", {"installed": sorted(installed)})
+        print(f"installed {args.id}")
+        return 0
+    if args.action in ("remove", "uninstall"):
+        installed.discard(args.id)
+        save_json("extensions.json", {"installed": sorted(installed)})
+        print(f"removed {args.id}")
+        return 0
+    if args.action == "import":
+        # Practical slice of the VS Code extension format: read package.json
+        # contributes.grammars/languages and register the language, with a note.
+        src = Path(args.path) if args.path else None
+        if src and (src / "package.json").is_file():
+            pkg = json.loads((src / "package.json").read_text(encoding="utf-8"))
+            name = pkg.get("name", "local.extension")
+            save_json(f"vscode-{name}.json", {"name": name, "publisher": pkg.get("publisher", ""),
+                                              "grammars": pkg.get("contributes", {}).get("grammars", []),
+                                              "languages": pkg.get("contributes", {}).get("languages", []),
+                                              "note": "grammar and language metadata imported; arbitrary Node code does not run"})
+            print(f"imported VS Code extension metadata: {name} (grammars/languages only; Node activation code is not run)")
+            return 0
+        print("VS Code compatibility: language and grammar metadata in package.json is imported. "
+              "Commands and activation code that need the Node runtime are not run. Supported extensions: " +
+              ", ".join(e["id"] for e in EXTENSIONS))
+        return 0
+    return 0
+
+
+def cmd_languages(args) -> int:
+    installed = set(load_json("languages.json", {"installed": []})["installed"])
+    if args.action == "list":
+        for name, info in LANGUAGES.items():
+            lsp = info["lsp"]
+            ready = shutil.which(lsp) or (info["alt"] and shutil.which(info["alt"]))
+            print(f"{name}\t{'installed' if name in installed else 'available'}\tLSP {lsp}: {'found' if ready else 'not installed'}\tdebug: {info['debug'] or 'none'}\tfiles: {' '.join(info['ext'])}")
+        return 0
+    if args.action == "install":
+        if args.name not in LANGUAGES:
+            return die("unknown language pack: " + ", ".join(LANGUAGES))
+        installed.add(args.name)
+        save_json("languages.json", {"installed": sorted(installed)})
+        info = LANGUAGES[args.name]
+        lsp = shutil.which(info["lsp"]) or (info["alt"] and shutil.which(info["alt"]))
+        print(f"language pack {args.name} installed in Flux Code")
+        print(f"LSP: {info['lsp']} " + ("found" if lsp else "not found; install: sudo pacman -S " + " ".join(info["packages"])))
+        print(f"IntelliSense: via {info['lsp']}; debugging: {info['debug'] or 'not available'}")
+        return 0
+    if args.action == "remove":
+        installed.discard(args.name)
+        save_json("languages.json", {"installed": sorted(installed)})
+        print(f"language pack {args.name} removed")
+        return 0
+    if args.action == "lsp":
+        info = LANGUAGES.get(args.name)
+        if not info:
+            return die("unknown language")
+        exe = shutil.which(info["lsp"]) or (info["alt"] and shutil.which(info["alt"]))
+        if not exe:
+            return die(f"{info['lsp']} is not installed; run: sudo pacman -S " + " ".join(info["packages"]))
+        print(f"LSP ready: {exe} --stdio ({args.name})")
+        return 0
+    return 0
+
+
+def secret_set(service, account, value: str) -> bool:
+    exe = shutil.which("secret-tool")
+    if not exe:
+        return False
+    r = subprocess.run([exe, "store", "--label=Flux Code", "service", service, "account", account],
+                       input=value + "\n", capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def secret_get(service, account) -> str:
+    exe = shutil.which("secret-tool")
+    if not exe:
+        return os.environ.get("FLUX_COPILOT_TOKEN", "")
+    r = subprocess.run([exe, "lookup", "service", service, "account", account], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else os.environ.get("FLUX_COPILOT_TOKEN", "")
+
+
+def oauth_device_flow(timeout: int = 5) -> int:
+    # Never asks for a password here: the user signs in on github.com.
+    body = urllib.parse.urlencode({"client_id": COPILOT_CLIENT_ID, "scope": "read:user"}).encode()
+    req = urllib.request.Request(COPILOT_DEVICE_CODE, data=body, headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read().decode())
+    except Exception as exc:
+        return die(f"could not start GitHub sign-in: {exc}")
+    device = data.get("device_code", "")
+    user_code = data.get("user_code", "")
+    url = data.get("verification_uri", "https://github.com/login/device")
+    interval = int(data.get("interval", 5))
+    save_json("copilot.json", {"pending": True, "user_code": user_code, "started": int(time.time())})
+    print(f"Open {url} and enter this code: {user_code}")
+    print("Flux Code never asks for your GitHub password. Waiting for approval...")
+    deadline = time.time() + timeout * 60
+    while time.time() < deadline:
+        time.sleep(interval)
+        poll = urllib.parse.urlencode({"client_id": COPILOT_CLIENT_ID, "device_code": device,
+                                       "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}).encode()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(COPILOT_ACCESS_TOKEN, data=poll, headers={"Accept": "application/json"}), timeout=15) as r:
+                res = json.loads(r.read().decode())
+        except Exception:
+            continue
+        if res.get("access_token"):
+            stored = secret_set("flux-code-copilot", "github", res["access_token"])
+            if not stored:
+                return die("GitHub approved, but the system keyring is locked; unlock it and sign in again")
+            save_json("copilot.json", {"pending": False, "signed_in": True, "time": int(time.time())})
+            print("GitHub Copilot signed in. The token is in the system keyring.")
+            return 0
+        if res.get("error") not in ("authorization_pending", "slow_down"):
+            return die("GitHub sign-in failed: " + str(res.get("error")))
+    return die("GitHub sign-in timed out. Run the sign-in command again for a new code.")
+
+
+def cmd_copilot(args) -> int:
+    state = load_json("copilot.json", {})
+    if args.action == "login":
+        return oauth_device_flow(timeout=args.timeout)
+    if args.action == "status":
+        token = secret_get("flux-code-copilot", "github")
+        signed = bool(token)
+        print(json.dumps({"signed_in": signed, "provider": "GitHub Copilot", "sign_in": "GitHub OAuth device flow",
+                          "token_storage": "system keyring" if signed else "none"}, indent=2))
+        return 0 if signed else 1
+    if args.action == "logout":
+        exe = shutil.which("secret-tool")
+        if exe:
+            subprocess.run([exe, "clear", "service", "flux-code-copilot", "account", "github"])
+        save_json("copilot.json", {})
+        print("signed out of GitHub Copilot")
+        return 0
+    if args.action == "complete":
+        token = secret_get("flux-code-copilot", "github")
+        code = Path(args.file).read_text(encoding="utf-8") if args.file and Path(args.file).is_file() else args.text or ""
+        prompt = ("Continue this code. Reply with only the completion:\n" + code[-4000:])
+        if token:
+            # With a user token the Copilot chat endpoint is used (editor version header required).
+            req = urllib.request.Request(
+                "https://api.githubcopilot.com/chat/completions",
+                data=json.dumps({"model": "gpt-4o-mini", "messages": [{"role": "user", "content": prompt}]}).encode(),
+                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json",
+                         "Copilot-Integration-Id": "vscode-chat", "Editor-Version": "FluxCode/0.1"})
+            try:
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    data = json.loads(r.read().decode())
+                print(data["choices"][0]["message"]["content"].strip())
+                return 0
+            except Exception as exc:
+                print(f"copilot request failed ({exc}); trying Flux AI picker", file=sys.stderr)
+        picker = os.environ.get("FLUX_AI_PICK") or shutil.which("flux-ai-pick") or "/usr/local/bin/flux-ai-pick"
+        r = subprocess.run([picker, "ask", prompt], capture_output=True, text=True, timeout=120)
+        print(r.stdout.strip() or r.stderr.strip())
+        return 0 if r.returncode == 0 else 1
+    if args.action == "chat":
+        q = " ".join(args.message) if isinstance(args.message, list) else args.message
+        return cmd_copilot(argparse.Namespace(action="complete", file="", text="Question: " + q))
+    return 0
+
+
+def cmd_check(args) -> int:
+    p = Path(args.file)
+    if not p.is_file():
+        return die("file not found")
+    ext = p.suffix.lower()
+    if ext == ".py":
+        r = subprocess.run([sys.executable, "-m", "py_compile", str(p)], capture_output=True, text=True)
+    elif ext in (".sh", ".bash") and shutil.which("bash"):
+        r = subprocess.run(["bash", "-n", str(p)], capture_output=True, text=True)
+    elif ext in (".json",):
+        try:
+            json.loads(p.read_text(encoding="utf-8")); print("no problems"); return 0
+        except Exception as exc:
+            print(f"{p}: {exc}"); return 1
+    elif ext in (".js", ".mjs", ".cjs") and shutil.which("node"):
+        r = subprocess.run(["node", "--check", str(p)], capture_output=True, text=True)
+    else:
+        print("no problems (no checker for this file type)"); return 0
+    out = (r.stdout + r.stderr).strip()
+    print(out or "no problems")
+    return 0 if r.returncode == 0 else 1
+
+
+def cmd_ai(args) -> int:
+    picker = os.environ.get("FLUX_AI_PICK") or shutil.which("flux-ai-pick") or "/usr/local/bin/flux-ai-pick"
+    code = Path(args.file).read_text(encoding="utf-8") if args.file and Path(args.file).is_file() else args.text
+    prompts = {"explain": "Explain this code:", "fix": "Return a fix for this code:", "test": "Write tests for this code:",
+               "chat": ""}
+    prompt = prompts.get(args.action, "") + ("\n" + code if code else "") + " " + " ".join(args.extra or [])
+    r = subprocess.run([picker, "ask", prompt], capture_output=True, text=True, timeout=180)
+    print(r.stdout.strip() or r.stderr.strip())
+    return r.returncode
+
+
+def cmd_search(args) -> int:
+    root = Path(args.folder)
+    pattern = re.compile(args.query)
+    hits = []
+    skip = {".git", "node_modules", "build", "__pycache__"}
+    for p in root.rglob("*"):
+        if any(part in skip for part in p.parts) or not p.is_file():
+            continue
+        try:
+            if p.stat().st_size > 2 * 1024 * 1024:
+                continue
+            for n, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if pattern.search(line):
+                    hits.append({"file": str(p.relative_to(root)), "line": n, "text": line.strip()[:200]})
+                    if len(hits) >= 500:
+                        break
+        except OSError:
+            continue
+    if args.json:
+        print(json.dumps(hits, indent=2))
+    else:
+        for h in hits:
+            print(f"{h['file']}:{h['line']}: {h['text']}")
+        if not hits:
+            print("no matches")
+    return 0
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="flux-code-tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("extensions"); p.add_argument("action", choices=["list", "install", "remove", "uninstall", "import"])
+    p.add_argument("id", nargs="?", default=""); p.add_argument("--path", default=""); p.set_defaults(fn=cmd_extensions)
+    p = sub.add_parser("languages"); p.add_argument("action", choices=["list", "install", "remove", "lsp"])
+    p.add_argument("name", nargs="?", default=""); p.set_defaults(fn=cmd_languages)
+    p = sub.add_parser("copilot"); p.add_argument("action", choices=["login", "status", "logout", "complete", "chat"])
+    p.add_argument("message", nargs="*"); p.add_argument("--file", default=""); p.add_argument("--text", default="")
+    p.add_argument("--timeout", type=int, default=5); p.set_defaults(fn=cmd_copilot)
+    p = sub.add_parser("check"); p.add_argument("file"); p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("ai"); p.add_argument("action", choices=["explain", "fix", "test", "chat"]); p.add_argument("extra", nargs="*")
+    p.add_argument("--file", default=""); p.add_argument("--text", default=""); p.set_defaults(fn=cmd_ai)
+    p = sub.add_parser("search"); p.add_argument("folder"); p.add_argument("query"); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_search)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

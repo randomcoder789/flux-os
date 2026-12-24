@@ -121,12 +121,48 @@ fi
 log "building initramfs for linux-surface"
 mkinitcpio -P
 
-log "trimming docs, man pages, unused locales and build state"
+log "trimming docs, man pages, unused locales, firmware and build state"
 rm -rf /usr/share/doc /usr/share/info /usr/share/man /usr/share/gtk-doc /usr/share/help
 if [ -d /usr/share/locale ]; then
   find /usr/share/locale -mindepth 1 -maxdepth 1 -type d ! -name 'en*' ! -name 'C' ! -name 'C.*' -exec rm -rf {} +
 fi
-rm -rf /var/cache/pacman/pkg/* /var/tmp/* /tmp/* 2>/dev/null || true
+# Build-only leftovers: headers, static libraries, Python bytecode, package cache.
+rm -rf /usr/include /usr/share/aclocal /var/cache/pacman/pkg/* /var/lib/pacman/sync/* /var/tmp/* /tmp/* 2>/dev/null || true
+find /usr/lib /usr/lib64 -name '*.a' -type f -delete 2>/dev/null || true
+find /usr -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
+find /usr -name '*.pyc' -type f -delete 2>/dev/null || true
+# Locale source tables are only needed when locale-gen runs (done above).
+rm -rf /usr/share/i18n/charmaps /usr/share/i18n/locales 2>/dev/null || true
+# Keep Surface Pro 9 firmware only (Intel Wi-Fi/Bluetooth/GPU/IPU camera + regulatory DB).
+# Trim the very large GPU/SoC firmware sets for hardware this image does not target.
+if [ -d /usr/lib/firmware ]; then
+  for entry in /usr/lib/firmware/*; do
+    base="$(basename "$entry")"
+    case "$base" in
+      intel|i915|xe|iwlwifi|regulatory.db|regulatory.db.p7s|ibt-*|LICENSE*|WHENCE*) ;;
+      *) rm -rf "$entry" ;;
+    esac
+  done
+  # Deduplicate identical firmware files with hardlinks (same bytes, one block).
+  python - <<'PYEOF'
+import hashlib, os
+from pathlib import Path
+root = Path("/usr/lib/firmware")
+seen = {}
+for p in root.rglob("*"):
+    if not p.is_file() or p.is_symlink() or p.stat().st_size < 1024:
+        continue
+    h = hashlib.sha256(p.read_bytes()).hexdigest()
+    if h in seen:
+        try:
+            p.unlink(); os.link(seen[h], p)
+        except OSError:
+            pass
+    else:
+        seen[h] = p
+PYEOF
+fi
+# Extra archive/PDF/speech helpers used by the Flux app tools.
 rm -f /root/flux-build-setup.sh
 CHROOT
 chmod 0755 "$ROOTFS/root/flux-build-setup.sh"
@@ -142,6 +178,6 @@ rm -f "$ROOTFS/root/flux-build-setup.sh"
 
 log "packing rootfs.squashfs"
 mksquashfs "$ROOTFS" "$BUILD_DIR/rootfs.squashfs" \
-  -comp zstd -Xcompression-level 15 -b 1M -noappend -quiet
+  -comp xz -Xbcj x86 -Xdict-size 100% -b 1M -noappend -quiet
 ls -lh "$BUILD_DIR/rootfs.squashfs"
 log "rootfs build complete"

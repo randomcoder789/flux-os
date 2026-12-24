@@ -5,6 +5,7 @@
 #include "ui/slideshow.h"
 #include "ui/slideview.h"
 #include "ui/warningbar.h"
+#include "toolspanel.h"
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDir>
@@ -19,6 +20,11 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QDialog>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QProcess>
+#include <QPlainTextEdit>
 #include <QFileDevice>
 #include <QIODevice>
 #include <QString>
@@ -53,7 +59,56 @@ AppWindow::AppWindow(QWidget *parent) : QMainWindow(parent)
     m_stack->addWidget(m_sheetView);
     m_stack->addWidget(m_slideView);
     lay->addWidget(m_stack, 1);
+    auto *toolRow = new QHBoxLayout();
+    auto *toolsButton = new QPushButton(QStringLiteral("Flux Tools"), central);
+    auto *presenterButton = new QPushButton(QStringLiteral("Presenter mode"), central);
+    toolRow->addStretch(1);
+    toolRow->addWidget(presenterButton);
+    toolRow->addWidget(toolsButton);
+    lay->addLayout(toolRow);
     setCentralWidget(central);
+
+    connect(toolsButton, &QPushButton::clicked, this, [this] {
+        QDialog dlg(this);
+        dlg.setWindowTitle(QStringLiteral("Flux Office tools"));
+        dlg.resize(800, 640);
+        auto *dl = new QVBoxLayout(&dlg);
+        QVector<flux::tools::Entry> entries = {
+            {QStringLiteral("1. Templates gallery"), {QStringLiteral("templates"), QStringLiteral("list")}, QStringLiteral("Make: templates essay --out essay.docx | report | invoice | letter | resume | timetable | budget | planner")},
+            {QStringLiteral("2. Track changes and comments"), {QStringLiteral("track"), QStringLiteral("list")}, QStringLiteral("add --file F --text \"change\" | accept --id 1 | reject --id 1 | comment-add --file F --text \"note\"")},
+            {QStringLiteral("3. Local style coach"), {QStringLiteral("style")}, QStringLiteral("Extra: file path (offline spelling, grammar, passive voice, long sentences)")},
+            {QStringLiteral("4. Citations and bibliography"), {QStringLiteral("cite"), QStringLiteral("list")}, QStringLiteral("Add: cite add --title T --author A --year 2026 --url U ; list --style apa|mla|harvard")},
+            {QStringLiteral("5. Equation editor"), {QStringLiteral("equation")}, QStringLiteral("Extra: expression text (preview and numbered list)")},
+            {QStringLiteral("7. Document compare"), {QStringLiteral("compare")}, QStringLiteral("Extra: old.docx new.docx [--html --out diff.html]")},
+            {QStringLiteral("8. Read aloud"), {QStringLiteral("read-aloud")}, QStringLiteral("Extra: file path --voice en")},
+            {QStringLiteral("9. AI outline writer"), {QStringLiteral("ai"), QStringLiteral("outline")}, QStringLiteral("Extra: --title \"My essay\" --text \"title and length\"")},
+            {QStringLiteral("10. Summarise and rewrite"), {QStringLiteral("ai"), QStringLiteral("rewrite")}, QStringLiteral("Extra: --file F --style-mode simplify|formal|casual|translate")},
+            {QStringLiteral("11. Quiz and flashcards from notes"), {QStringLiteral("ai"), QStringLiteral("quiz")}, QStringLiteral("Extra: --file notes.txt (or mode flashcards)")},
+            {QStringLiteral("12. Report from spreadsheet"), {QStringLiteral("ai"), QStringLiteral("report")}, QStringLiteral("Extra: --file budget.csv --out report.txt")},
+            {QStringLiteral("19. Presenter mode"), {QStringLiteral("presenter"), QStringLiteral("status")}, QStringLiteral("next | prev | start --total 10 --notes \"n1|n2\" (phone remote over Flux Link)")},
+            {QStringLiteral("20. Layout themes"), {QStringLiteral("layout")}, QStringLiteral("Extra: midnight-blue | forest-night | ocean-deep | monochrome | nord-frost | terminal-green")},
+            {QStringLiteral("21. Speaker notes generator"), {QStringLiteral("ai"), QStringLiteral("speaker-notes")}, QStringLiteral("Extra: --file slides.pptx --out notes.txt")},
+            {QStringLiteral("22. Export to PDF and images"), {QStringLiteral("export")}, QStringLiteral("Extra: file.pptx --format pdf|images --out out")},
+            {QStringLiteral("23. PDF editor"), {QStringLiteral("pdf"), QStringLiteral("merge")}, QStringLiteral("merge --out m.pdf a.pdf b.pdf | split a.pdf --out dir | rotate a.pdf --out r.pdf | text a.pdf")},
+            {QStringLiteral("24. Fill and sign forms"), {QStringLiteral("pdf"), QStringLiteral("fill")}, QStringLiteral("Extra: form.pdf --values Name=Matt --out filled.pdf ; sign --image sig.png")},
+            {QStringLiteral("25. Scan to text (OCR)"), {QStringLiteral("ocr")}, QStringLiteral("Extra: photo.png --out text.txt (offline tesseract)")},
+            {QStringLiteral("28. Reference panel"), {QStringLiteral("refs"), QStringLiteral("list")}, QStringLiteral("note --text \"...\" | source --text \"Title\" --url https://...")},
+            {QStringLiteral("29. Word count and reading time"), {QStringLiteral("wordcount")}, QStringLiteral("Extra: file path")},
+            {QStringLiteral("30. Distraction-free writing mode"), {QStringLiteral("wordcount")}, QStringLiteral("Use full-window writing in Flux Office (one page, one font)")},
+            {QStringLiteral("31. Mind map and diagram"), {QStringLiteral("mindmap")}, QStringLiteral("Extra: file.docx --format mermaid|json --out map.mmd")},
+            {QStringLiteral("32. Quick document search"), {QStringLiteral("search")}, QStringLiteral("Extra: folder query")},
+            {QStringLiteral("34. Share sheet"), {QStringLiteral("share")}, QStringLiteral("Extra: file link|email|files")},
+        };
+        auto *panel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-office-tools"), entries, &dlg);
+        if (!m_path.isEmpty()) panel->setExtra(m_path);
+        dl->addWidget(panel, 1);
+        dlg.exec();
+    });
+    connect(presenterButton, &QPushButton::clicked, this, [this] {
+        QProcess::startDetached(QStringLiteral("/usr/local/bin/flux-office-tools"),
+                               {QStringLiteral("presenter"), QStringLiteral("start"),
+                                QStringLiteral("--total"), QString::number(m_deck.slides.size())});
+    });
 
     connect(m_modeBar, &flux::ui::ModeBar::modeChosen, this, [this](int mode) {
         if (mode == int(m_mode)) return;

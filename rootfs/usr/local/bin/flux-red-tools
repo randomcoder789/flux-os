@@ -1,0 +1,980 @@
+#!/usr/bin/env python3
+"""flux-red-tools - Flux Red's white-hat tool engine.
+
+Every active scan runs a scope check first. Targets must be listed in the
+scope sheet (or be loopback for the local practice lab). Local tools
+(password audit, hash check, passphrase, email header reader, report) do not
+touch the network and need no scope entry.
+
+State: ~/.local/state/flux/red-tools/ (FLUX_RED_TOOLS_DIR overrides).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DORKS = {
+    "pdf": "filetype:pdf", "doc": "filetype:doc OR filetype:docx", "xls": "filetype:xls OR filetype:xlsx",
+    "login": "inurl:login OR inurl:signin", "admin": "inurl:admin", "config": "intitle:index.of",
+    "env": "filetype:env", "backup": "filetype:bak OR filetype:old", "password": "intext:password",
+    "cameras": "inurl:view/index.shtml", "git": "inurl:.git", "sql": "filetype:sql",
+}
+COMMON_PASSWORDS = {"password", "123456", "123456789", "qwerty", "111111", "12345678", "abc123",
+                    "letmein", "welcome", "admin", "iloveyou", "monkey", "dragon", "1234567",
+                    "password1", "sunshine", "princess", "football", "whatever", "qazwsx"}
+DICE_WORDS = (
+    "able acid aged also area army away baby back bake ball band bank base bath bean bear beat "
+    "bell belt bend bike bird blue boat body boil bold bone book boot born bowl burn busy cake "
+    "calm camp card care cart case cash cast cave cell chat chef chin city clay clip club coal "
+    "coat code coin cold cook cool copy corn cost crew crop crow cube cure curl cute dark data "
+    "date dawn deal dear deck deep deer desk dial dice diet dirt dish dock does done door down "
+    "draw drop drum duck dust each earn east easy echo edge edit else epic even ever face fact "
+    "fade fair fall farm fast fate fear feed feel fern file fill film find fine fire fish five "
+    "flag flat flow foam fold folk food foot fork form four free frog fuel full fund game gate "
+    "gear gift girl give glow glue goal goat gold good gray grow gulf hair half hall hand hang "
+    "hard hare harm harp hash hawk head heal heap heat help herb hero hide hill hint hold hole "
+    "home hood hook hope horn host hour huge hunt idea inch into iron item jazz join joke jump "
+    "june keen keep kelp kick kind king kite knee knit knob knot lace lake lamb lamp land lane "
+    "lark last late lava lawn lazy leaf lean left lens life lift like lily lime line link lion "
+    "list live load loaf loan lock loft long look loop lord lose loud love luck lump lunch lung "
+    "made mail main make mall many map mark mask mast mate maze meal mean meet melt memo menu "
+    "mesh mild milk mill mind mine mint mist mode mold mood moon more moss most moth move much "
+    "mule muse must name nap need nest news next nice nine node noon norm nose note noun null "
+    "oath obey odor oil old once only open oral oven over pace pack page pain pair pale palm "
+    "park part pass past path peak pear peel peer pest pick pile pine pink pipe plan play plot "
+    "plum poem poet pole pond pony pool poor porch port pose post pour pray pull pump pure push "
+    "quiz race rain rake ramp rang rank rare rate read real reef rein rest rice rich ride ring "
+    "rise risk road roam rock role roll roof room root rope rose rule rush safe sage sail salt "
+    "same sand save scan scar seal seam seat seed seek self sell send silk sill sing sink site "
+    "size skin skit sled slim slip slow snap snow soap sock soft soil sole some song soon sort "
+    "soul soup sour spin spot star stay stem step stew stir stop such suit sure swan swim tail "
+    "take tale talk tank tape task taxi team tear tech tell tent term test text than that them "
+    "then thin this tide tile time tiny tire toad told tone tool torn tour town trap tree trim "
+    "trio trip true tube tune turn twin type unit urge used user vine void vote wade wage wait "
+    "wake walk wall wand want warm warn wash wasp wave weak wear weed week well west wide wild "
+    "will wind wine wing wire wise wish wolf wood wool word work worm wrap yard yarn yawn year "
+    "yell zero zone"
+).split()
+
+
+def state_dir() -> Path:
+    base = os.environ.get("FLUX_RED_TOOLS_DIR")
+    if base:
+        return Path(base)
+    root = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(root) / "flux" / "red-tools"
+
+
+def load_json(name: str, default):
+    p = state_dir() / name
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def save_json(name: str, data) -> None:
+    d = state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / name
+    p.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    try:
+        os.chmod(p, 0o600)
+    except OSError:
+        pass
+
+
+def die(msg: str, code: int = 1) -> int:
+    print(f"flux-red-tools: {msg}", file=sys.stderr)
+    return code
+
+
+def host_of(target: str) -> str:
+    t = target.strip()
+    if "://" in t:
+        t = urllib.parse.urlparse(t).hostname or ""
+    else:
+        t = t.split("/")[0].split(":")[0]
+    return t.lower().strip(".")
+
+
+def scope_entries():
+    return load_json("scope.json", {"assets": []})["assets"]
+
+
+def host_in_scope(host: str, entry: str) -> bool:
+    e = host_of(entry)
+    h = host_of(host)
+    if not e or not h:
+        return False
+    if e.startswith("*."):
+        return h.endswith(e[1:]) or h == e[2:]
+    return h == e or h.endswith("." + e)
+
+
+def scope_check(target: str, quiet: bool = False) -> int:
+    entries = scope_entries()
+    host = host_of(target)
+    if not host:
+        return die("scope check: no target host", 3)
+    allowed = [e for e in entries if e.get("in_scope", True)]
+    if any(host_in_scope(host, e["asset"]) for e in allowed):
+        return 0
+    if host in ("127.0.0.1", "localhost", "::1"):
+        # The local practice lab is always in scope, nothing leaves the machine.
+        return 0
+    out = [f"SCOPE BLOCKED: {target} ({host}) is not in the scope sheet.",
+           "Add it under Scope first. Flux Red runs active scans only on your own devices,",
+           "your own lab, or targets with written permission."]
+    if not quiet:
+        print("\n".join(out), file=sys.stderr)
+    if any(not e.get("in_scope", True) and host_in_scope(host, e["asset"]) for e in entries):
+        if not quiet:
+            print("This target is marked OUT of scope.", file=sys.stderr)
+    return 3
+
+
+def fetch(url: str, timeout: float = 8.0, method: str = "GET", headers: dict | None = None):
+    h = {"User-Agent": "FluxRed/1.0 (authorised testing)"}
+    if headers:
+        h.update(headers)
+    req = urllib.request.Request(url, method=method, headers=h)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.status, dict(r.headers), r.read(1024 * 1024)
+
+
+def cmd_scope(args) -> int:
+    data = load_json("scope.json", {"assets": []})
+    assets = data["assets"]
+    if args.action == "add":
+        for asset in args.assets:
+            assets.append({"program": args.program or "", "asset": asset,
+                           "rules": args.rules or "", "in_scope": not args.out})
+        save_json("scope.json", data)
+        print(f"scope: added {len(args.assets)} asset(s); {len(assets)} total")
+        return 0
+    if args.action == "set":
+        data["assets"] = [{"program": args.program or "", "asset": a, "rules": args.rules or "",
+                           "in_scope": not args.out} for a in args.assets]
+        save_json("scope.json", data)
+        print(f"scope: sheet set with {len(assets)} asset(s)")
+        return 0
+    if args.action == "remove":
+        data["assets"] = [a for a in assets if a["asset"] not in args.assets]
+        save_json("scope.json", data)
+        return 0
+    if args.action == "clear":
+        save_json("scope.json", {"assets": []})
+        return 0
+    if args.action == "check":
+        if not args.assets:
+            return die("usage: scope check TARGET")
+        rc = scope_check(args.assets[0])
+        if rc == 0:
+            print(f"IN SCOPE: {args.assets[0]}")
+        return rc
+    for a in assets:
+        print(f"[{'IN' if a.get('in_scope', True) else 'OUT'}] {a['asset']}  program={a.get('program','')}  rules={a.get('rules','')}")
+    if not assets:
+        print("scope sheet is empty")
+    return 0
+
+
+def dns_records(host: str) -> dict:
+    out = {"A": [], "AAAA": []}
+    try:
+        for info in socket.getaddrinfo(host, None):
+            ip = info[4][0]
+            key = "AAAA" if ":" in ip else "A"
+            if ip not in out[key]:
+                out[key].append(ip)
+    except OSError as exc:
+        out["error"] = str(exc)
+    for qtype, key in (("MX", "MX"), ("NS", "NS"), ("TXT", "TXT")):
+        try:
+            r = subprocess.run(["dig", "+short", qtype, host], capture_output=True, text=True, timeout=6)
+            vals = [l.strip() for l in r.stdout.splitlines() if l.strip()]
+            if vals:
+                out[key] = vals
+        except Exception:
+            pass
+    return out
+
+
+def cmd_domain_profile(args) -> int:
+    rc = scope_check(args.target)
+    if rc:
+        return rc
+    host = host_of(args.target)
+    profile = {"target": host, "dns": dns_records(host)}
+    # Certificate history / current cert
+    try:
+        ctx = ssl.create_default_context()
+        with socket.create_connection((host, 443), timeout=6) as s:
+            with ctx.wrap_socket(s, server_hostname=host) as ss:
+                cert = ss.getpeercert()
+                profile["tls"] = {"version": ss.version(), "cipher": list(ss.cipher())[0] if ss.cipher() else "",
+                                  "subject": str(cert.get("subject", "")), "issuer": str(cert.get("issuer", "")),
+                                  "not_after": cert.get("notAfter", "")}
+    except Exception as exc:
+        profile["tls"] = {"error": str(exc)}
+    try:
+        import ssl as _ssl
+        r = subprocess.run(["whois", host], capture_output=True, text=True, timeout=8)
+        if r.returncode == 0:
+            lines = [l.strip() for l in r.stdout.splitlines()
+                     if re.match(r"(?i)^(registrar|creation date|created|updated|expiry|expiration|name server)", l.strip())]
+            profile["whois"] = lines[:12]
+    except Exception:
+        pass
+    tech = []
+    try:
+        st, hdrs, body = fetch(f"https://{host}/", timeout=6)
+        server = hdrs.get("Server")
+        if server:
+            tech.append(server)
+        low = hdrs.get("X-Powered-By")
+        if low:
+            tech.append(low)
+        text = body.decode("utf-8", "ignore").lower()
+        for name, sig in (("wordpress", "wp-content"), ("drupal", "drupal"), ("react", "react"),
+                          ("nginx", "nginx"), ("cloudflare", "cloudflare"), ("jquery", "jquery")):
+            if sig in text or sig in str(hdrs).lower():
+                tech.append(name)
+    except Exception:
+        pass
+    profile["technologies"] = sorted(set(tech))
+    print(json.dumps(profile, indent=2))
+    return 0
+
+
+def cmd_subdomains(args) -> int:
+    rc = scope_check(args.target)
+    if rc:
+        return rc
+    domain = host_of(args.target)
+    found = set()
+    if not args.no_passive:
+        try:
+            st, hdrs, body = fetch(f"https://crt.sh/?q=%25.{domain}&output=json", timeout=8)
+            for row in json.loads(body.decode("utf-8", "ignore") or "[]"):
+                for name in str(row.get("name_value", "")).splitlines():
+                    name = name.strip().lower().lstrip("*.")
+                    if name.endswith(domain):
+                        found.add(name)
+        except Exception:
+            pass
+    if args.brute and args.wordlist:
+        try:
+            words = [w.strip() for w in Path(args.wordlist).read_text(encoding="utf-8").splitlines() if w.strip()]
+        except OSError as exc:
+            return die(f"wordlist: {exc}")
+        for w in words[:args.limit]:
+            cand = f"{w}.{domain}"
+            try:
+                socket.gethostbyname(cand)
+                found.add(cand)
+            except OSError:
+                pass
+    result = sorted(found)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"{domain}: {len(result)} subdomain(s)")
+        for name in result:
+            print(name)
+    if args.out:
+        Path(args.out).write_text("\n".join(result) + ("\n" if result else ""), encoding="utf-8")
+    return 0
+
+
+def parse_ports(spec: str):
+    ports = []
+    for part in spec.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            ports.extend(range(int(a), int(b) + 1))
+        else:
+            ports.append(int(part))
+    return ports
+
+
+def cmd_portscan(args) -> int:
+    rc = scope_check(args.target)
+    if rc:
+        return rc
+    host = host_of(args.target)
+    ports = parse_ports(args.ports)
+    rows = []
+    for port in ports:
+        try:
+            with socket.create_connection((host, port), timeout=args.timeout):
+                try:
+                    name = socket.getservbyport(port)
+                except OSError:
+                    name = "unknown"
+                rows.append({"port": port, "service": name, "state": "open"})
+        except OSError:
+            pass
+    saved = load_json("portscans.json", {})
+    saved[host] = {"time": int(time.time()), "ports": rows}
+    save_json("portscans.json", saved)
+    if args.json:
+        print(json.dumps({"target": host, "ports": rows}, indent=2))
+    else:
+        print(f"port scan {host}: {len(rows)} open port(s)")
+        for r in rows:
+            print(f"{r['port']}\t{r['service']}\t{r['state']}")
+    return 0
+
+
+def cmd_breach(args) -> int:
+    email = args.email.strip()
+    if "@" not in email:
+        return die("enter your email address")
+    # Never send or ask for a password. HIBP public API is read-only for email
+    # breach names; without network access it says so plainly.
+    url = "https://haveibeenpwned.com/api/v3/breachedaccount/" + urllib.parse.quote(email) + "?truncateResponse=false"
+    try:
+        st, hdrs, body = fetch(url, timeout=8, headers={"hibp-api-key": os.environ.get("HIBP_API_KEY", "")})
+        breaches = json.loads(body.decode("utf-8", "ignore") or "[]")
+        names = [b.get("Name") for b in breaches]
+        print(json.dumps({"email": email, "breaches": names, "count": len(names)}, indent=2))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            print(json.dumps({"email": email, "breaches": [], "count": 0, "note": "not found in known breaches"}))
+        elif exc.code == 401:
+            print(json.dumps({"email": email, "breaches": [], "count": 0,
+                              "note": "HIBP needs an API key for exact lookup (HIBP_API_KEY)"}))
+        else:
+            print(json.dumps({"email": email, "breaches": [], "count": 0, "note": f"lookup failed: {exc.code}"}))
+    except Exception as exc:
+        print(json.dumps({"email": email, "breaches": [], "count": 0, "note": f"offline: {exc}"}))
+    return 0
+
+
+def cmd_dork(args) -> int:
+    domain = args.target.strip()
+    terms = []
+    for t in (args.terms or "").split(","):
+        t = t.strip()
+        if t:
+            terms.append(DORKS.get(t, t))
+    query = f"site:{domain} " + " ".join(terms)
+    url = "https://www.google.com/search?q=" + urllib.parse.quote(query)
+    print(f"query: {query}")
+    print(f"url: {url}")
+    if args.terms:
+        picked = [DORKS.get(t.strip(), t.strip()) for t in args.terms.split(",") if t.strip()]
+        print("terms: " + " | ".join(picked))
+    return 0
+
+
+def cmd_webhealth(args) -> int:
+    rc = scope_check(args.url)
+    if rc:
+        return rc
+    parsed = urllib.parse.urlparse(args.url if "://" in args.url else "https://" + args.url)
+    host = parsed.hostname or ""
+    checks = []
+    score = 100
+    st, hdrs, body = fetch(parsed.geturl(), timeout=8)
+    lowh = {k.lower(): v for k, v in hdrs.items()}
+    sec_headers = ["strict-transport-security", "content-security-policy", "x-frame-options",
+                   "x-content-type-options", "referrer-policy", "permissions-policy"]
+    for h in sec_headers:
+        ok = h in lowh
+        checks.append({"check": f"header {h}", "ok": ok})
+        if not ok:
+            score -= 8
+    # TLS
+    tls_version = "none"
+    try:
+        ctx = ssl.create_default_context()
+        with socket.create_connection((host, parsed.port or 443), timeout=6) as s:
+            with ctx.wrap_socket(s, server_hostname=host) as ss:
+                tls_version = ss.version() or ""
+    except Exception:
+        pass
+    tls_ok = tls_version in ("TLSv1.3", "TLSv1.2")
+    checks.append({"check": f"TLS {tls_version or 'unavailable'}", "ok": tls_ok})
+    if not tls_ok:
+        score -= 15
+    cookies = lowh.get("set-cookie", "")
+    cookie_flags = all(flag in cookies.lower() for flag in ("secure", "httponly")) if cookies else True
+    checks.append({"check": "cookie flags", "ok": cookie_flags})
+    if not cookie_flags:
+        score -= 10
+    html_text = body.decode("utf-8", "ignore")
+    mixed = bool(re.search(r"http://", html_text)) and parsed.scheme == "https"
+    checks.append({"check": "mixed content", "ok": not mixed})
+    if mixed:
+        score -= 10
+    # open redirect probe: look for redirect params echoed in Location only
+    redirect_ok = parsed.netloc not in lowh.get("location", "")
+    checks.append({"check": "open redirect", "ok": redirect_ok})
+    if not redirect_ok:
+        score -= 5
+    print(json.dumps({"url": parsed.geturl(), "score": max(0, score), "checks": checks}, indent=2))
+    return 0
+
+
+def cmd_formtest(args) -> int:
+    rc = scope_check(args.url)
+    if rc:
+        return rc
+    st, hdrs, body = fetch(args.url, timeout=8)
+    text = body.decode("utf-8", "ignore")
+    forms = re.findall(r"<form\b[^>]*>.*?</form>", text, re.I | re.S)
+    out = []
+    safe = ["'", "\"", "<b>flux-test</b>", "1 OR 1=1"]
+    for i, f in enumerate(forms):
+        action = re.search(r'action=["\']([^"\']*)', f, re.I)
+        method = re.search(r'method=["\']([^"\']*)', f, re.I)
+        inputs = re.findall(r"<input\b[^>]*>", f, re.I)
+        names = [re.search(r'name=["\']([^"\']+)', x, re.I).group(1) for x in inputs if re.search(r'name=["\']([^"\']+)', x, re.I)]
+        has_token = any("csrf" in n.lower() or "token" in n.lower() for n in names)
+        types = [re.search(r'type=["\']([^"\']+)', x, re.I).group(1).lower() for x in inputs if re.search(r'type=["\']([^"\']+)', x, re.I)]
+        out.append({"form": i, "action": action.group(1) if action else "", "method": (method.group(1) if method else "get").lower(),
+                    "fields": names, "csrf_token": has_token,
+                    "password_field": "password" in types, "issues": [] if has_token else ["no CSRF token seen"]})
+    # Safe, read-only check: no destructive payloads are sent. Test strings are shown for manual use.
+    print(json.dumps({"url": args.url, "forms": out, "safe_test_strings": safe,
+                      "note": "no test strings were sent by this check"}, indent=2))
+    return 0
+
+
+def cmd_cors(args) -> int:
+    rc = scope_check(args.url)
+    if rc:
+        return rc
+    st, hdrs, body = fetch(args.url, timeout=8, headers={"Origin": "https://flux-check.example"})
+    low = {k.lower(): v for k, v in hdrs.items()}
+    acao = low.get("access-control-allow-origin", "")
+    permissive = acao in ("*", "https://flux-check.example")
+    print(json.dumps({"url": args.url, "status": st, "allow_origin": acao,
+                      "allow_methods": low.get("access-control-allow-methods", ""),
+                      "allow_credentials": low.get("access-control-allow-credentials", ""),
+                      "permissive_cors": permissive}, indent=2))
+    return 0
+
+
+def cmd_findings(args) -> int:
+    data = load_json("findings.json", {"findings": []})
+    items = data["findings"]
+    if args.action == "add":
+        fid = len(items) + 1
+        items.append({"id": fid, "title": args.title or "finding", "target": args.target or "",
+                      "severity": args.severity or "Info", "status": "open",
+                      "notes": args.notes or "", "evidence": sys.stdin.read() if args.stdin else "",
+                      "time": int(time.time())})
+        save_json("findings.json", data)
+        print(f"finding #{fid} saved for {args.target}")
+        return 0
+    if args.action == "update":
+        for it in items:
+            if it["id"] == args.id:
+                if args.status:
+                    it["status"] = args.status
+                if args.notes is not None:
+                    it["notes"] = args.notes
+                save_json("findings.json", data)
+                print(f"finding #{args.id} updated to {it['status']}")
+                return 0
+        return die(f"finding #{args.id} not found")
+    if args.action == "remove":
+        data["findings"] = [it for it in items if it["id"] != args.id]
+        save_json("findings.json", data)
+        return 0
+    target = args.target
+    shown = [it for it in items if not target or it.get("target") == target]
+    if args.json:
+        print(json.dumps(shown, indent=2))
+    else:
+        for it in shown:
+            print(f"#{it['id']} [{it['status']}] {it['severity']} {it['title']} - {it['target']}")
+        if not shown:
+            print("no saved findings")
+    return 0
+
+
+def password_score(pw: str):
+    length = len(pw)
+    classes = sum([any(c.islower() for c in pw), any(c.isupper() for c in pw),
+                   any(c.isdigit() for c in pw), any(not c.isalnum() for c in pw)])
+    score = min(4, (length // 4) + (classes - 1)) if length else 0
+    common = pw.lower() in COMMON_PASSWORDS
+    return {"length": length, "classes": classes, "score": 0 if common else max(0, score),
+            "common": common, "strong": (not common) and score >= 3 and length >= 12}
+
+
+def cmd_password_audit(args) -> int:
+    pw = args.password
+    if pw is None:
+        pw = sys.stdin.readline().rstrip("\n")
+    if not pw:
+        return die("enter a password on stdin or --password (never stored)")
+    res = password_score(pw)
+    # Show a stronger suggestion; neither value is written to disk.
+    suggestion = "-".join(secrets.choice(DICE_WORDS) for _ in range(4)) + str(secrets.randbelow(90) + 10)
+    res["suggestion"] = suggestion
+    res["stored"] = False
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"score: {res['score']}/4  length: {res['length']}  common: {res['common']}")
+        print(f"stronger suggestion: {suggestion}")
+        print("not stored anywhere")
+    return 0
+
+
+def crack_hash(target_hash: str, words) -> str | None:
+    h = target_hash.strip().lower()
+    alg = {32: "md5", 40: "sha1", 64: "sha256"}.get(len(h))
+    if not alg:
+        return None
+    for w in words:
+        w = w.rstrip("\r\n")
+        if hashlib.new(alg, w.encode("utf-8")).hexdigest() == h:
+            return w
+    return None
+
+
+def cmd_hash_crack(args) -> int:
+    try:
+        words = Path(args.wordlist).read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError as exc:
+        return die(f"wordlist: {exc}")
+    found = crack_hash(args.hash, words)
+    if found is not None:
+        print(f"CRACKED: {found} (local wordlist, {len(words)} words)")
+    else:
+        print(f"not found in {len(words)} word(s)")
+    return 0
+
+
+def cmd_wordlist(args) -> int:
+    source = args.target
+    if source.startswith(("http://", "https://")):
+        rc = scope_check(source)
+        if rc:
+            return rc
+        st, hdrs, body = fetch(source, timeout=8)
+        text = body.decode("utf-8", "ignore")
+    else:
+        try:
+            text = Path(source).read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            return die(f"read: {exc}")
+    text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", text, flags=re.I | re.S)
+    words = sorted({w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]{2,}", text)})
+    words = words[:args.limit]
+    if args.out:
+        Path(args.out).write_text("\n".join(words) + "\n", encoding="utf-8")
+    print(f"wordlist: {len(words)} word(s)" + (f" -> {args.out}" if args.out else ""))
+    for w in ([] if args.out else words):
+        print(w)
+    return 0
+
+
+def cmd_passphrase(args) -> int:
+    n = max(3, min(10, args.words))
+    words = [secrets.choice(DICE_WORDS) for _ in range(n)]
+    sep = args.sep
+    phrase = sep.join(words)
+    if args.number:
+        phrase += str(secrets.randbelow(90) + 10)
+    print(phrase)
+    return 0
+
+
+def cmd_hygiene(args) -> int:
+    data = load_json("hygiene.json", {"accounts": {}})
+    acct = args.account
+    if args.action in ("set", "check"):
+        entry = data["accounts"].setdefault(acct or "me", {})
+        for k in ("twofa", "recovery", "unique", "passkey"):
+            v = getattr(args, k, None)
+            if v is not None:
+                entry[k] = bool(v)
+        save_json("hygiene.json", data)
+    entries = data["accounts"]
+    print("Account hygiene checklist (your own accounts only):")
+    for name, e in ({(acct or "me"): entries.get(acct or "me", {})} if acct else entries).items():
+        tips = []
+        for key, label in (("twofa", "turn on 2FA / passkey"), ("recovery", "add a recovery method"),
+                           ("unique", "use a unique password"), ("passkey", "add a passkey")):
+            if not e.get(key):
+                tips.append(label)
+        print(f"- {name}: {'OK' if not tips else '; '.join(tips)}")
+    if not entries:
+        print("- no accounts recorded yet; use: hygiene check ACCOUNT --twofa yes --recovery yes")
+    return 0
+
+
+def cmd_lan(args) -> int:
+    devices = {}
+    try:
+        for line in Path("/proc/net/arp").read_text(encoding="utf-8").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 4 and parts[3] != "00:00:00:00:00:00":
+                devices[parts[0]] = {"ip": parts[0], "mac": parts[3], "vendor": "unknown"}
+    except OSError:
+        pass
+    try:
+        r = subprocess.run(["ip", "-j", "neigh"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            for n in json.loads(r.stdout or "[]"):
+                ip = n.get("dst", "")
+                if ip:
+                    devices.setdefault(ip, {"ip": ip, "mac": n.get("lladdr", ""), "vendor": "unknown"})
+                    if n.get("lladdr"):
+                        devices[ip]["mac"] = n["lladdr"]
+    except Exception:
+        pass
+    for d in devices.values():
+        d["name"] = None
+        d["ports"] = []
+    print(json.dumps(list(devices.values()), indent=2))
+    return 0
+
+
+def cmd_packet(args) -> int:
+    tool = os.environ.get("FLUX_TCPDUMP") or ("tcpdump" if subprocess.run(["bash", "-lc", "command -v tcpdump"], capture_output=True, text=True).stdout.strip() else "")
+    if not tool:
+        return die("tcpdump is not installed", 2)
+    if not args.iface:
+        return die("choose an interface: --iface IFACE", 2)
+    cmd = [tool, "-i", args.iface, "-c", str(args.count)]
+    if args.filter:
+        cmd.append(args.filter)
+    if args.file:
+        cmd = [tool, "-i", args.iface, "-c", str(args.count), "-w", args.file]
+        if args.filter:
+            cmd.append(args.filter)
+    print("capture: " + " ".join(cmd))
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=args.seconds)
+        if r.stdout:
+            print(r.stdout[:20000])
+        if r.returncode != 0 and r.stderr:
+            print(r.stderr.strip()[:2000], file=sys.stderr)
+        return 0
+    except subprocess.TimeoutExpired:
+        print("capture stopped (time limit)")
+        return 0
+
+
+def cmd_wifi(args) -> int:
+    iw = os.environ.get("FLUX_IW") or "iw"
+    networks = []
+    try:
+        r = subprocess.run([iw, "dev"], capture_output=True, text=True, timeout=5)
+        ifaces = re.findall(r"Interface\s+(\S+)", r.stdout)
+        if not ifaces:
+            return die("no Wi-Fi interface found (or iw is missing)", 2)
+        iface = args.iface or ifaces[0]
+        sc = subprocess.run([iw, "dev", iface, "scan"], capture_output=True, text=True, timeout=15)
+        cur = None
+        for line in sc.stdout.splitlines():
+            line = line.strip()
+            if line.startswith("BSS "):
+                cur = {"bssid": line.split()[1].split("(")[0], "ssid": "", "encryption": "open", "signal": ""}
+                networks.append(cur)
+            elif cur is not None:
+                if line.startswith("SSID:"):
+                    cur["ssid"] = line.split(":", 1)[1].strip()
+                elif line.startswith("RSN:") or line.startswith("WPA:"):
+                    cur["encryption"] = line.split(":", 1)[0].lower()
+                elif line.startswith("signal:"):
+                    cur["signal"] = line.split(":", 1)[1].strip()
+    except FileNotFoundError:
+        return die("iw is not installed", 2)
+    except Exception as exc:
+        return die(f"Wi-Fi scan failed: {exc}", 2)
+    weak = [n for n in networks if n["encryption"] == "open"]
+    print(json.dumps({"networks": networks, "weak": weak, "count": len(networks)}, indent=2))
+    return 0
+
+
+def cmd_dnsleak(args) -> int:
+    servers = []
+    try:
+        for line in Path("/etc/resolv.conf").read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("nameserver"):
+                servers.append(line.split()[1])
+    except OSError:
+        pass
+    resolved = {}
+    for d in args.domain or ["example.com"]:
+        try:
+            resolved[d] = sorted({x[4][0] for x in socket.getaddrinfo(d, 443)})
+        except OSError as exc:
+            resolved[d] = [f"error: {exc}"]
+    print(json.dumps({"dns_servers": servers, "resolved": resolved,
+                      "note": "DoT is on when systemd-resolved uses DNSOverTLS=yes"}, indent=2))
+    return 0
+
+
+def listening_ports():
+    ports = []
+    try:
+        r = subprocess.run(["ss", "-tulpnH"], capture_output=True, text=True, timeout=5)
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 5:
+                ports.append({"proto": parts[0], "local": parts[4], "process": parts[6] if len(parts) > 6 else ""})
+    except Exception:
+        pass
+    if not ports:
+        for f in ("/proc/net/tcp", "/proc/net/tcp6", "/proc/net/udp"):
+            try:
+                for line in Path(f).read_text().splitlines()[1:]:
+                    fields = line.split()
+                    if fields[3] == "0A":
+                        port = int(fields[1].split(":")[1], 16)
+                        ports.append({"proto": f.split("/")[-1], "local": f"port {port}", "process": ""})
+            except OSError:
+                pass
+    return ports
+
+
+def cmd_firewall_watch(args) -> int:
+    current = listening_ports()
+    prev = load_json("listeners.json", {"ports": []})["ports"]
+    key = lambda p: f"{p.get('proto')}:{p.get('local')}"
+    before = {key(p) for p in prev}
+    new = [p for p in current if key(p) not in before]
+    save_json("listeners.json", {"ports": current, "time": int(time.time())})
+    if args.action == "baseline":
+        print(f"firewall watch: baseline saved ({len(current)} listening port(s))")
+        return 0
+    if new:
+        print(f"ALERT: {len(new)} new listening port(s)")
+        for p in new:
+            print(f"  {key(p)}  {p.get('process','')}")
+        return 0
+    print(f"no new listening ports ({len(current)} total)")
+    return 0
+
+
+def text_pdf(html_text: str, out: Path) -> None:
+    text = re.sub(r"<[^>]+>", "", html_text)
+    text = html.unescape(text)
+    lines = []
+    for raw in text.splitlines():
+        raw = raw.strip()
+        while len(raw) > 90:
+            lines.append(raw[:90])
+            raw = raw[90:]
+        if raw:
+            lines.append(raw)
+    def esc(s: str) -> str:
+        return s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    content = ["BT", "/F1 10 Tf", "50 800 Td", "14 TL"]
+    for line in lines[:1200]:
+        content.append(f"({esc(line)}) Tj T*")
+    content.append("ET")
+    stream = "\n".join(content).encode("latin-1", "replace")
+    objs = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(pdf))
+        pdf += f"{i} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(objs)+1}\n0000000000 65535 f \n".encode()
+    for off in offsets[1:]:
+        pdf += f"{off:010d} 00000 n \n".encode()
+    pdf += f"trailer\n<< /Size {len(objs)+1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    out.write_bytes(bytes(pdf))
+
+
+def cmd_report(args) -> int:
+    findings = load_json("findings.json", {"findings": []})["findings"]
+    scope = scope_entries()
+    runs = load_json("runs.json", {"runs": []})["runs"]
+    target = args.target or ""
+    shown = [f for f in findings if not target or f.get("target") == target]
+    lines = ["<h1>Flux Red Security Assessment</h1>",
+             f"<p>Target: {html.escape(target or 'all')} - authorised testing only</p>", "<h2>Scope</h2>"]
+    for s in scope:
+        lines.append(f"<p>{'IN' if s.get('in_scope', True) else 'OUT'}: {html.escape(s['asset'])} ({html.escape(s.get('rules',''))})</p>")
+    lines.append("<h2>Findings</h2>")
+    if not shown:
+        lines.append("<p>No findings recorded.</p>")
+    for f in shown:
+        lines.append(f"<h3>{html.escape(f['severity'])} - {html.escape(f['title'])}</h3>")
+        lines.append(f"<p>Proof: <pre>{html.escape(f.get('evidence',''))}</pre></p>")
+        lines.append(f"<p>Risk and fix: {html.escape(f.get('notes',''))}</p>")
+        lines.append(f"<p>Status: {html.escape(f.get('status','open'))}</p>")
+    doc = "\n".join(lines)
+    if args.out:
+        out = Path(args.out)
+        if out.suffix.lower() == ".pdf":
+            text_pdf(doc, out)
+        else:
+            out.write_text(doc, encoding="utf-8")
+        print(f"report written: {out}")
+    else:
+        print(re.sub(r"<[^>]+>", "", doc))
+    return 0
+
+
+def cmd_vpn_tor(args) -> int:
+    ifaces = []
+    try:
+        r = subprocess.run(["ip", "-o", "link", "show"], capture_output=True, text=True, timeout=5)
+        ifaces = [l.split(":")[1].strip() for l in r.stdout.splitlines() if ":" in l]
+    except Exception:
+        try:
+            ifaces = [n for _, n in socket.if_nameindex()]
+        except OSError:
+            pass
+    vpn = [i for i in ifaces if re.match(r"^(tun|tap|wg|tailscale|nordlynx|proton)", i)]
+    tor_port = False
+    try:
+        with socket.create_connection(("127.0.0.1", 9050), timeout=0.4):
+            tor_port = True
+    except OSError:
+        pass
+    try:
+        st, hdrs, body = fetch("https://ifconfig.me/ip", timeout=5)
+        public_ip = body.decode("utf-8", "ignore").strip()
+    except Exception:
+        public_ip = "unknown (offline)"
+    dns = []
+    try:
+        for line in Path("/etc/resolv.conf").read_text(encoding="utf-8").splitlines():
+            if line.strip().startswith("nameserver"):
+                dns.append(line.split()[1])
+    except OSError:
+        pass
+    print(json.dumps({"vpn_interfaces": vpn, "vpn_on": bool(vpn), "tor_proxy": tor_port,
+                      "public_ip": public_ip, "dns_servers": dns,
+                      "leak_warning": (not vpn and not tor_port)}, indent=2))
+    return 0
+
+
+def cmd_email_header(args) -> int:
+    if args.file == "-":
+        raw = sys.stdin.read()
+    else:
+        raw = Path(args.file).read_text(encoding="utf-8", errors="ignore")
+    # unfold headers
+    raw = re.sub(r"\r?\n[ \t]+", " ", raw)
+    head = raw.split("\n\n", 1)[0]
+    headers = {}
+    received = []
+    for line in head.splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        k, v = k.strip().lower(), v.strip()
+        if k == "received":
+            received.append(v)
+        headers.setdefault(k, v)
+    auth = headers.get("authentication-results", "")
+    issues = []
+    if headers.get("from") and headers.get("reply-to") and headers.get("from") != headers.get("reply-to"):
+        issues.append("From and Reply-To differ")
+    if "spf=pass" not in auth.lower() and auth:
+        issues.append("SPF did not pass")
+    if "dkim=pass" not in auth.lower() and auth:
+        issues.append("DKIM did not pass")
+    if "dmarc=pass" not in auth.lower() and auth:
+        issues.append("DMARC did not pass")
+    print(json.dumps({"from": headers.get("from", ""), "reply_to": headers.get("reply-to", ""),
+                      "return_path": headers.get("return-path", ""), "subject": headers.get("subject", ""),
+                      "received_hops": received, "authentication_results": auth,
+                      "issues": issues,
+                      "explanation": ("The last Received header is the hop closest to you. "
+                                      "Read from bottom to top to follow the path.")}, indent=2))
+    return 0
+
+
+def build_parser():
+    ap = argparse.ArgumentParser(prog="flux-red-tools", description="Flux Red white-hat tools")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("scope"); p.add_argument("action", choices=["list", "add", "set", "remove", "check", "clear"])
+    p.add_argument("assets", nargs="*"); p.add_argument("--program", default=""); p.add_argument("--rules", default="")
+    p.add_argument("--out", action="store_true"); p.set_defaults(fn=cmd_scope)
+
+    p = sub.add_parser("domain-profile"); p.add_argument("target"); p.set_defaults(fn=cmd_domain_profile)
+    p = sub.add_parser("subdomains"); p.add_argument("target"); p.add_argument("--brute", action="store_true")
+    p.add_argument("--wordlist", default=""); p.add_argument("--limit", type=int, default=200)
+    p.add_argument("--no-passive", action="store_true"); p.add_argument("--json", action="store_true")
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_subdomains)
+    p = sub.add_parser("portscan"); p.add_argument("target"); p.add_argument("--ports", default="1-1024")
+    p.add_argument("--timeout", type=float, default=0.25); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_portscan)
+    p = sub.add_parser("breach-check"); p.add_argument("email"); p.set_defaults(fn=cmd_breach)
+    p = sub.add_parser("dork"); p.add_argument("target"); p.add_argument("--terms", default=""); p.set_defaults(fn=cmd_dork)
+    p = sub.add_parser("webhealth"); p.add_argument("url"); p.set_defaults(fn=cmd_webhealth)
+    p = sub.add_parser("formtest"); p.add_argument("url"); p.set_defaults(fn=cmd_formtest)
+    p = sub.add_parser("corscheck"); p.add_argument("url"); p.set_defaults(fn=cmd_cors)
+    p = sub.add_parser("findings"); p.add_argument("action", choices=["add", "list", "update", "remove"])
+    p.add_argument("--id", type=int, default=0); p.add_argument("--title", default=""); p.add_argument("--target", default="")
+    p.add_argument("--severity", default="Info"); p.add_argument("--status", default="")
+    p.add_argument("--notes", default=None); p.add_argument("--stdin", action="store_true"); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_findings)
+    p = sub.add_parser("password-audit"); p.add_argument("--password", default=None); p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_password_audit)
+    p = sub.add_parser("hash-crack"); p.add_argument("hash"); p.add_argument("--wordlist", required=True); p.set_defaults(fn=cmd_hash_crack)
+    p = sub.add_parser("wordlist"); p.add_argument("target"); p.add_argument("--limit", type=int, default=500)
+    p.add_argument("--out", default=""); p.set_defaults(fn=cmd_wordlist)
+    p = sub.add_parser("passphrase"); p.add_argument("--words", type=int, default=4); p.add_argument("--sep", default="-")
+    p.add_argument("--number", action="store_true"); p.set_defaults(fn=cmd_passphrase)
+    p = sub.add_parser("hygiene"); p.add_argument("action", nargs="?", default="check")
+    p.add_argument("account", nargs="?", default=""); p.add_argument("--twofa", default=None)
+    p.add_argument("--recovery", default=None); p.add_argument("--unique", default=None); p.add_argument("--passkey", default=None)
+    p.set_defaults(fn=cmd_hygiene)
+    p = sub.add_parser("lan-inventory"); p.set_defaults(fn=cmd_lan)
+    p = sub.add_parser("packet-capture"); p.add_argument("iface", nargs="?", default=""); p.add_argument("--filter", default="")
+    p.add_argument("--count", type=int, default=20); p.add_argument("--seconds", type=int, default=15)
+    p.add_argument("--file", default=""); p.set_defaults(fn=cmd_packet)
+    p = sub.add_parser("wifi-audit"); p.add_argument("iface", nargs="?", default=""); p.set_defaults(fn=cmd_wifi)
+    p = sub.add_parser("dns-leak"); p.add_argument("domain", nargs="*"); p.set_defaults(fn=cmd_dnsleak)
+    p = sub.add_parser("firewall-watch"); p.add_argument("action", nargs="?", default="check"); p.set_defaults(fn=cmd_firewall_watch)
+    p = sub.add_parser("report"); p.add_argument("target", nargs="?", default=""); p.add_argument("--out", default="")
+    p.set_defaults(fn=cmd_report)
+    p = sub.add_parser("vpn-tor"); p.set_defaults(fn=cmd_vpn_tor)
+    p = sub.add_parser("email-header"); p.add_argument("file"); p.set_defaults(fn=cmd_email_header)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return int(args.fn(args) or 0)
+    except BrokenPipeError:
+        os._exit(0)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

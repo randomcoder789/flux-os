@@ -13,6 +13,7 @@ flux-ai
 flux-red
 flux-camera
 flux-monitor
+flux-code
 # Python libraries from the AUR needed by dnsrecon and theHarvester.
 python-limits
 python-slowapi

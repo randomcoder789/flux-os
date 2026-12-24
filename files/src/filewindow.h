@@ -8,6 +8,7 @@
 #include <QWidget>
 
 class QLabel;
+class QPlainTextEdit;
 class QLineEdit;
 class QListWidget;
 
@@ -33,6 +34,7 @@ private:
     QLineEdit *m_path = nullptr;
     QLabel *m_status = nullptr;
     QListWidget *m_list = nullptr;
+    QPlainTextEdit *m_preview = nullptr;
 
     void refresh();
     QString selectedPath() const;

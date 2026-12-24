@@ -72,7 +72,7 @@ dest = Path(sys.argv[1])
 
 def patch(rel, replacements):
     p = dest / rel
-    text = p.read_text(encoding="utf-8", newline="")
+    text = open(p, "r", encoding="utf-8", newline="").read()
     # Work in LF; QML does not care and diffs get simpler.
     text = text.replace("\r\n", "\n")
     for old, new in replacements:
@@ -82,7 +82,7 @@ def patch(rel, replacements):
         text = text.replace(old, new, 1)
     if "Flux" not in text and "flux" not in text:
         raise SystemExit(f"apply.sh: {rel}: patch produced no Flux marker")
-    p.write_text(text, encoding="utf-8", newline="\n")
+    open(p, "w", encoding="utf-8", newline="\n").write(text)
     print(f"apply.sh: patched {rel}")
 
 # ── Lock screen: in-surface keyboard, toggle, reset on each lock ────────────

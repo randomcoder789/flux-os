@@ -37,7 +37,7 @@ done
 
 # ── 2. Python syntax ────────────────────────────────────────────────────────
 py_ok=0
-for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py; do
+for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools rootfs/usr/local/bin/flux-code-tools rootfs/usr/local/bin/flux-link; do
   if python -m py_compile "$f" 2>"$TMP/pyerr"; then py_ok=$((py_ok + 1)); else bad "python syntax: $f: $(cat "$TMP/pyerr")"; fi
 done
 [ "$py_ok" -gt 0 ] && pass "python syntax"
@@ -314,6 +314,7 @@ for p in entries + [root / "rootfs/usr/share/wayland-sessions/flux.desktop"]:
             "/usr/bin/flux-office": "office/CMakeLists.txt",
             "/usr/bin/flux-camera": "camera/CMakeLists.txt",
             "/usr/bin/flux-monitor": "monitor/CMakeLists.txt",
+            "/usr/bin/flux-code": "code/CMakeLists.txt",
         }
         if exe in local_exes and (root / local_exes[exe]).is_file():
             pass
@@ -448,6 +449,13 @@ required=(
   camera/CMakeLists.txt camera/PKGBUILD camera/src/main.cpp camera/src/flux_theme.h
   rootfs/usr/share/flux/applications/flux-camera.desktop
   .github/workflows/build.yml
+  docs/flux-code.md docs/iso-size.md docs/app-tools.md
+  code/CMakeLists.txt code/PKGBUILD code/src/main.cpp code/src/flux_theme.h
+  rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools
+  rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools
+  rootfs/usr/local/bin/flux-code-tools
+  rootfs/usr/share/flux/applications/flux-code.desktop rootfs/usr/share/flux/icons/flux-code.svg
+  tests/test-app-tools.sh tests/test-flux-code.sh
 )
 missing=0
 for f in "${required[@]}"; do
