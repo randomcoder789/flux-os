@@ -577,7 +577,7 @@ private:
         const int pid = selectedPid();
         if (pid <= 0 || isCritical(selectedName(), pid)) return;
         const QString cmdline = readFile(QStringLiteral("/proc/") + QString::number(pid) + QStringLiteral("/cmdline"));
-        const QStringList parts = cmdline.split(QChar('\0'), Qt::SkipEmptyParts);
+        QStringList parts = cmdline.split(QChar('\0'), Qt::SkipEmptyParts);
         if (parts.isEmpty()) return;
         const QString exe = parts.takeFirst();
         QProcess::execute(QStringLiteral("kill"), {QStringLiteral("-TERM"), QString::number(pid)});

@@ -37,9 +37,9 @@ public:
         m_extra = new QLineEdit(this);
         m_extra->setPlaceholderText(QStringLiteral("Extra arguments (optional)"));
         auto *row = new QHBoxLayout();
-        auto *run = new QPushButton(QStringLiteral("Run tool"), this);
+        auto *runBtn = new QPushButton(QStringLiteral("Run tool"), this);
         auto *ai = new QPushButton(QStringLiteral("Ask Flux AI"), this);
-        row->addWidget(run, 1);
+        row->addWidget(runBtn, 1);
         row->addWidget(ai, 1);
         m_out = new QPlainTextEdit(this);
         m_out->setReadOnly(true);
@@ -50,7 +50,7 @@ public:
         lay->addWidget(m_out, 1);
 
         connect(m_pick, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { showHint(); });
-        connect(run, &QPushButton::clicked, this, [this] { run(false); });
+        connect(runBtn, &QPushButton::clicked, this, [this] { run(false); });
         connect(ai, &QPushButton::clicked, this, [this] { run(true); });
         showHint();
     }

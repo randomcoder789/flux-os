@@ -574,8 +574,8 @@ int main(int argc, char *argv[])
         {QStringLiteral("27. Undo history for AI actions"), {QStringLiteral("undo-history"), QStringLiteral("list")}, QStringLiteral("list | undo | clear")},
         {QStringLiteral("28. Flux AI wheel extras"), {QStringLiteral("wheel"), QStringLiteral("list")}, QStringLiteral("Shows recent chats and the mic button in the wheel")},
     };
-    auto *aiPanel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-ai-tools"), aiEntries, aiTools);
-    aitl->addWidget(aiPanel, 1);
+    auto *aiToolsPanel = new flux::tools::Panel(QStringLiteral("/usr/local/bin/flux-ai-tools"), aiEntries, aiTools);
+    aitl->addWidget(aiToolsPanel, 1);
     tabs.addTab(aiTools, QStringLiteral("AI tools"));
 
     const QString wanted = app.arguments().size() > 1 ? app.arguments().at(1).toLower() : QString();
