@@ -1,0 +1,102 @@
+#!/bin/bash
+# flux-dictate — local speech to text for the keyboard dictation key and setup.
+#
+# Backend order (both stay on this computer; nothing is uploaded):
+#   1. whisper.cpp with the small model: ggml-small.bin
+#      (~/.local/share/flux/models/whisper/ggml-small.bin, or FLUX_WHISPER_MODEL)
+#   2. vosk as the fallback: vosk-transcriber + a model in
+#      ~/.local/share/flux/models/vosk (or FLUX_VOSK_MODEL)
+#
+# usage: flux-dictate [SECONDS]        record and print the text
+#        flux-dictate status           show which backend is ready
+#        flux-dictate transcribe FILE  transcribe an audio file
+set -euo pipefail
+
+MODELS="${FLUX_MODEL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flux/models}"
+WHISPER_MODEL="${FLUX_WHISPER_MODEL:-$MODELS/whisper/ggml-small.bin}"
+VOSK_MODEL="${FLUX_VOSK_MODEL:-$MODELS/vosk}"
+
+whisper_bin() {
+  if [ -n "${FLUX_WHISPER_BIN:-}" ] && [ -x "$FLUX_WHISPER_BIN" ]; then printf '%s\n' "$FLUX_WHISPER_BIN"; return 0; fi
+  local b
+  for b in whisper-cli whisper-cpp main; do
+    if command -v "$b" >/dev/null 2>&1; then command -v "$b"; return 0; fi
+  done
+  return 1
+}
+
+vosk_ready() {
+  if [ -n "${FLUX_VOSK_BIN:-}" ] && [ -x "$FLUX_VOSK_BIN" ]; then return 0; fi
+  command -v vosk-transcriber >/dev/null 2>&1 && [ -d "$VOSK_MODEL" ]
+}
+
+whisper_ready() {
+  local b; b="$(whisper_bin 2>/dev/null || true)"
+  [ -n "$b" ] && [ -f "$WHISPER_MODEL" ]
+}
+
+backend() {
+  if whisper_ready; then printf 'whisper.cpp\n'; elif vosk_ready; then printf 'vosk\n'; else printf 'none\n'; fi
+}
+
+transcribe() {
+  local file="$1"
+  case "$(backend)" in
+    whisper.cpp)
+      local b out; b="$(whisper_bin)"
+      out="$("$b" -m "$WHISPER_MODEL" -f "$file" -l auto -nt 2>/dev/null || true)"
+      printf '%s\n' "$out" | sed '/^[[:space:]]*$/d' | tr '\n' ' ' | sed 's/[[:space:]]\+$//'; printf '\n' ;;
+    vosk)
+      if [ -n "${FLUX_VOSK_BIN:-}" ] && [ -x "$FLUX_VOSK_BIN" ]; then
+        "$FLUX_VOSK_BIN" --model "$VOSK_MODEL" --input "$file" 2>/dev/null || true
+      else
+        vosk-transcriber -m "$VOSK_MODEL" -i "$file" 2>/dev/null || true
+      fi ;;
+    *)
+      echo "flux-dictate: no speech-to-text model is installed." >&2
+      echo "Next step: install whisper.cpp and the small model, or the vosk fallback:" >&2
+      echo "  sudo pacman -S git cmake && git clone https://github.com/ggerganov/whisper.cpp ~/.local/share/flux/whisper.cpp" >&2
+      echo "  (build whisper-cli, then put ggml-small.bin in $WHISPER_MODEL)" >&2
+      echo "  fallback: sudo pacman -S vosk-transcriber, then put a model in $VOSK_MODEL" >&2
+      return 1 ;;
+  esac
+}
+
+record() {
+  local secs="${1:-8}" out
+  out="$(mktemp "${TMPDIR:-/tmp}/flux-dictate-XXXXXX.wav")"
+  if command -v parecord >/dev/null 2>&1; then
+    timeout "$secs" parecord --channels=1 --rate=16000 --format=s16le --file-format=wav "$out" >/dev/null 2>&1 || true
+  elif command -v arecord >/dev/null 2>&1; then
+    timeout "$secs" arecord -q -c 1 -r 16000 -f S16_LE "$out" >/dev/null 2>&1 || true
+  else
+    echo "flux-dictate: no recorder found (need parecord from pipewire or arecord from alsa-utils)." >&2
+    rm -f "$out"; return 1
+  fi
+  if [ ! -s "$out" ]; then
+    echo "flux-dictate: nothing was recorded. Check the microphone: flux settings -> sound input." >&2
+    rm -f "$out"; return 1
+  fi
+  printf '%s\n' "$out"
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  status)
+    printf 'backend: %s\n' "$(backend)"
+    if whisper_bin >/dev/null 2>&1; then printf 'whisper.cpp: installed\n'; else printf 'whisper.cpp: missing (install whisper-cli)\n'; fi
+    [ -f "$WHISPER_MODEL" ] && printf 'whisper small model: %s\n' "$WHISPER_MODEL" || printf 'whisper small model: missing (%s)\n' "$WHISPER_MODEL"
+    vosk_ready && printf 'vosk fallback: ready (%s)\n' "$VOSK_MODEL" || printf 'vosk fallback: not ready\n'
+    printf 'local only: yes, audio stays on this computer\n' ;;
+  transcribe)
+    [ -n "${2:-}" ] && [ -f "${2:-}" ] || { echo "usage: flux-dictate transcribe FILE" >&2; exit 2; }
+    transcribe "$2" ;;
+  ""|[0-9]*)
+    [ "$(backend)" = "none" ] && { transcribe /dev/null; exit 1; }
+    f="$(record "${cmd:-8}")"
+    trap 'rm -f "$f"' EXIT
+    transcribe "$f" ;;
+  -h|--help|help)
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: flux-dictate [SECONDS] | status | transcribe FILE" >&2; exit 2 ;;
+esac

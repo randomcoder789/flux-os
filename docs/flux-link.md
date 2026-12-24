@@ -38,26 +38,78 @@ a job in its own memory and sends the result back.
 `flux-link` (Python, standard library only):
 
 ```
-flux link pair [NAME]                 make a 6-digit pairing code and QR text
-flux link devices                     list paired devices and switches
+flux link pair [NAME]                 make a 6-digit pairing code, QR text and QR code
+flux link discover [--timeout S]      find Flux Link on the LAN (UDP beacon 8766)
+flux link devices                     list trusted devices and switches
 flux link device NAME control-in|control-out|jobs on|off
+flux link device NAME rename NEW      rename a trusted device
+flux link device NAME revoke          revoke a trusted device (token stops working)
+flux link send [--to NAME] --file F | --text T | --link URL
+                                      send now, or queue when the device is away
+flux link queue [list|flush|cancel ID]  outbox: waiting, fetching, delivered
+flux link clipboard [get|set TEXT|clear]  shared clipboard
+flux link inbox [list|open|clear]     files and links from the device
+flux link notifications [list|clear]  mirrored notifications from the device
 flux link job add --device D --type TYPE --data TEXT
 flux link job list
 flux link job run ID                  run a pending job locally (test helper)
-flux link serve [--port 8765]         LAN service (HTTP JSON on 0.0.0.0:8765)
+flux link serve [--port 8765]         LAN service (HTTP JSON on 0.0.0.0:8765, UDP 8766)
 flux link status
 ```
 
+`pair` shows a QR code in the terminal when `qrencode` is installed, and
+prints the `fluxlink://` QR text either way. The code works once.
+
+**QR pairing**: the QR holds `fluxlink://<pc-ip>:8765/pair?code=<6 digits>&name=<device>`.
+The iOS app scans it, or the code can be typed by hand.
+
+**LAN auto-discovery**: `serve` answers UDP beacons on port 8766 with the PC's
+LAN address and port. `flux link discover` sends the beacon and prints the
+PCs it finds. The iOS app sends the same beacon.
+
+**Trusted devices**: each paired device has a token. Rename it or revoke it
+from the PC (`device NAME rename`, `device NAME revoke`) or from another
+paired device (`POST /devices/rename`, `POST /devices/revoke`). A revoked
+token gets 403. A device counts as online for 15 seconds after its last
+call (heartbeat every 3 seconds from the app).
+
+**Shared clipboard**: `flux link clipboard set TEXT` / `get` / `clear`.
+The device reads `GET /clipboard` and writes `POST /clipboard`. Last write
+wins; `clipboard_updated` lets the app notice changes.
+
+**Send (PC to device)**: `send` adds the item to the outbox. If the device is
+away, the item waits and is sent when the device connects. The device asks
+`GET /outbox`, downloads files with `GET /outbox/file` (supports `Range` for
+resume), then calls `POST /outbox/ack`. `queue list` shows `pending`,
+`fetching` or `done`; `queue cancel ID` removes a waiting item.
+
+**Send (device to PC)**: text, links and notifications go to `POST /inbox`.
+Files use `POST /transfers/begin`, then `POST /transfers/chunk?id=&offset=`
+with raw bytes. Uploads resume: if the offset does not match what the PC has,
+the reply carries the PC's `offset` and the app continues from there. Finished
+files land in `~/FluxLink/inbox` (`FLUX_LINK_INBOX` overrides) and appear in
+`flux link inbox list`.
+
+**Notifications mirror**: `POST /notify` adds a notification from the device;
+the PC shows it with `notify-send` when available and keeps the last 50 for
+`flux link notifications list`.
+
 Worker job types: `hash` (SHA-256), `math` (simple arithmetic), `fetch`
-(page title and first links), `ai` (OpenRouter through `flux-ai-client`),
-`ocr` (tesseract when installed).
+(page title and first links), `ai` (through `flux-ai-client`), `ocr`
+(tesseract when installed).
 
 HTTP endpoints: `GET /status`, `POST /pair` (pairing code), `POST /jobs/next`
-(device token), `POST /jobs/result`. Pairing state is in
-`~/.local/state/flux/link/state.json`.
+(device token), `POST /jobs/result`, plus the device, clipboard, outbox,
+inbox, transfer and notify endpoints above. State is in
+`~/.local/state/flux/link/state.json` (`FLUX_LINK_STATE` overrides).
 
-The Flux Settings panel has a Flux Link page (pair, list, status). The
-palette has "Flux Link devices".
+The iOS app is `link/ios/FluxLink.xcodeproj` (SwiftUI, iOS/iPadOS 16): QR
+scan, discovery, send text/link/photo/file, clipboard, trusted devices,
+outbox and worker loop. It has not been compiled on a Mac yet; see
+`link/ios/README.md`.
+
+The Flux Settings panel has a Flux Link page (pair, discover, devices, send,
+clipboard, queue, inbox). The palette has "Flux Link devices".
 
 ## iOS companion app (skeleton in `link/ios/`)
 

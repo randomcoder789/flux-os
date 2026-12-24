@@ -86,11 +86,27 @@ flux-ai-control screenshot
 | Freebuff | `/usr/share/flux/applications/flux-freebuff.desktop` | Open Freebuff in `~/Projects` in `foot` |
 | Flux AI Panel | `/usr/share/flux/applications/flux-ai-panel.desktop` | Open the side panel (also **SUPER + SHIFT + A**, `flux ai panel`) |
 
+## Model picker (local first)
+
+`flux-ai-pick` chooses the AI backend in a fixed order: **local** (Ollama, `FLUX_AI_LOCAL_CMD` or `llama-cli`), then **OpenRouter** through `flux-ai-client`, then **Freebuff**. Local is the default, so Flux works offline when a local model is installed. The choice is saved in `~/.config/flux/ai.toml` under `[pick]`.
+
+```
+flux ai model show                    # current pick and why
+flux ai model status                  # which providers are ready
+flux ai model set auto                # local, then OpenRouter, then Freebuff
+flux ai model set local NAME          # one local model
+flux ai model set openrouter MODEL    # one OpenRouter model (key stays in the keyring)
+flux ai model set freebuff            # Freebuff
+flux ai model reset                   # back to auto
+```
+
+The AI wheel, the Flux Browser side panel, `flux-studio` (Shots AI tools) and `flux-link` `ai` jobs use the picker, so they all follow the same choice. `flux-studio` checks `flux-ai-pick` before it falls back to `flux-ai-client`. If the chosen provider is not ready, the command prints what is missing and the next step.
+
 ## Limits
 
 - C++/Qt code and QML here have not been compiled or run on Windows. Keyring unlock through greetd, uinput control and the panel need Linux and Surface tests.
 - Password/payment detection is best effort and depends on the browser reporting focus.
-- The helper talks only to OpenRouter; model behaviour and data handling are governed by OpenRouter and the model provider's terms.
+- Local mode sends nothing off the tablet. OpenRouter and Freebuff mode: model behaviour and data handling are governed by that provider's terms.
 
 ## UI context and theme
 

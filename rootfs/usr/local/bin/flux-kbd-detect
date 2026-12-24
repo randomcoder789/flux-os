@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""flux-kbd-detect - is a physical keyboard attached?
+
+Counts USB keyboards, the Surface Type Cover (internal) and Bluetooth
+keyboards. Virtual keyboards (Flux AI, wvkbd, onboard, uinput) are ignored.
+The Flux on-screen keyboard shows when the count is zero and hides when a
+keyboard connects.
+
+usage:
+  flux-kbd-detect list              JSON list of keyboards found
+  flux-kbd-detect status            one line: attached or none
+  flux-kbd-detect watch [--once]    publish state and show/hide the keyboard
+  flux-kbd-detect state             print the last state file (JSON)
+
+State file: ${XDG_RUNTIME_DIR:-/tmp}/flux/kbd-state.json
+Test hooks: FLUX_INPUT_DIR (default /dev/input), FLUX_BT_CONNECTED
+(newline-separated names), FLUX_KBD_NO_BT=1, FLUX_KBD_STATE_DIR.
+"""
+from __future__ import annotations
+
+try:
+    import fcntl
+except ImportError:  # Windows test runs: no evdev ioctls, Bluetooth names still work
+    fcntl = None  # type: ignore[assignment]
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+INPUT_DIR = Path(os.environ.get("FLUX_INPUT_DIR", "/dev/input"))
+EVIOCGNAME = 0x80FF4506
+EVIOCGBIT = 0x80084520
+EV_KEY = 1
+KEYS_NEEDED = (30, 45, 57, 28)  # KEY_A, KEY_Z, KEY_SPACE, KEY_ENTER
+VIRTUAL = re.compile(
+    r"(flux ai keyboard|wvkbd|onboard|ydotool|uinput|virtual|antimicro|squeekboard|swipe&type|fake)",
+    re.I,
+)
+INTERNAL = re.compile(r"(type cover|surface|pinctrl|soc_button)", re.I)
+
+
+def runtime_dir() -> Path:
+    base = os.environ.get("FLUX_KBD_STATE_DIR")
+    if base:
+        return Path(base)
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "flux"
+
+
+def state_path() -> Path:
+    return runtime_dir() / "kbd-state.json"
+
+
+def device_name(fd: int) -> str:
+    if fcntl is None:
+        return ""
+    buf = bytearray(256)
+    try:
+        fcntl.ioctl(fd, EVIOCGNAME, buf)
+    except OSError:
+        return ""
+    return buf.split(b"\0", 1)[0].decode("utf-8", "replace")
+
+
+def key_bits(fd: int) -> bytes:
+    if fcntl is None:
+        return b""
+    bits = bytearray(0x60)
+    try:
+        fcntl.ioctl(fd, EVIOCGBIT + (EV_KEY << 8), bits)
+    except OSError:
+        return b""
+    return bytes(bits)
+
+
+def has_bits(bits: bytes, codes) -> bool:
+    for code in codes:
+        byte, bit = divmod(code, 8)
+        if byte >= len(bits) or not (bits[byte] & (1 << bit)):
+            return False
+    return True
+
+
+def bluetooth_names() -> set[str]:
+    if os.environ.get("FLUX_KBD_NO_BT") == "1":
+        return set()
+    override = os.environ.get("FLUX_BT_CONNECTED")
+    if override is not None:
+        return {line.strip() for line in override.splitlines() if line.strip()}
+    out: set[str] = set()
+    try:
+        p = subprocess.run(["bluetoothctl", "devices", "Connected"], capture_output=True,
+                           text=True, timeout=1.5, check=False)
+        for line in (p.stdout or "").splitlines():
+            m = re.match(r"Device\s+([0-9A-F:]{17})\s+(.*)", line.strip(), re.I)
+            if m:
+                out.add(m.group(2).strip().lower())
+    except Exception:
+        pass
+    return out
+
+
+def scan(input_dir: Path | None = None) -> list[dict]:
+    d = input_dir or INPUT_DIR
+    found: list[dict] = []
+    if not d.is_dir():
+        return found
+    bt = bluetooth_names()
+    for p in sorted(d.glob("event*")):
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError:
+            continue
+        try:
+            name = device_name(fd)
+            bits = key_bits(fd)
+            if not name or VIRTUAL.search(name):
+                continue
+            if not has_bits(bits, KEYS_NEEDED):
+                continue
+            real = os.path.realpath(p)
+            if INTERNAL.search(name) or "/surface" in real or "pinctrl" in real:
+                kind = "internal"
+            elif name.lower() in {b.lower() for b in bt} or "bluetooth" in real or "/bluetooth" in real:
+                kind = "bluetooth"
+            else:
+                kind = "usb"
+            found.append({"id": p.name, "name": name, "kind": kind})
+        finally:
+            os.close(fd)
+    # A Bluetooth keyboard with no /dev/input node visible yet still counts.
+    seen = {k["name"].lower() for k in found}
+    for n in sorted(bt):
+        if n and n.lower() not in seen and not VIRTUAL.search(n):
+            found.append({"id": "bt", "name": n, "kind": "bluetooth"})
+    return found
+
+
+def build_state() -> dict:
+    kbs = scan()
+    return {
+        "attached": bool(kbs),
+        "count": len(kbs),
+        "keyboards": kbs,
+        "updated": time.time(),
+    }
+
+
+def write_state(state: dict) -> Path:
+    p = state_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(p)
+    return p
+
+
+def read_state() -> dict:
+    p = state_path()
+    if p.is_file():
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return build_state()
+
+
+def pref(key: str, default: str) -> str:
+    exe = os.environ.get("FLUX_PREFS_BIN", "/usr/local/bin/flux-prefs")
+    cmd = [exe, "get", key]
+    if os.name == "nt" and not exe.lower().endswith(".exe"):
+        import shlex
+        cmd = ["bash", "-lc", shlex.join([exe, "get", key])]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=2, check=False)
+        val = (p.stdout or "").strip()
+        return val if val else default
+    except Exception:
+        return default
+
+
+def run_kb(kb: str, action: str) -> None:
+    """Call flux-keyboard show|hide --auto. On Windows test runs a script stub
+    needs bash, because CreateProcess cannot run a shebang file."""
+    cmd = [kb, action, "--auto"]
+    if os.name == "nt" and not kb.lower().endswith(".exe"):
+        import shlex
+        cmd = ["bash", "-lc", shlex.join([kb, action, "--auto"])]
+    try:
+        subprocess.run(cmd, timeout=4, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def apply_policy(state: dict, previous: dict | None) -> None:
+    if os.environ.get("FLUX_KBD_NO_POLICY") == "1":
+        return
+    kb = os.environ.get("FLUX_KEYBOARD_BIN", "/usr/local/bin/flux-keyboard")
+    if not Path(kb).exists():
+        return
+    mode = pref("keyboard.mode", "auto")
+    if mode == "always":
+        return
+    if mode == "never":
+        run_kb(kb, "hide")
+        return
+    if pref("keyboard.auto", "true") != "true":
+        return
+    if not state["attached"]:
+        if previous is None or previous.get("attached", True):
+            run_kb(kb, "show")
+    elif previous is None or not previous.get("attached", True):
+        run_kb(kb, "hide")
+
+
+def watch(once: bool, interval: float) -> int:
+    stop = False
+
+    def on_term(_sig, _frame):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, on_term)
+    signal.signal(signal.SIGINT, on_term)
+    previous: dict | None = None
+    try:
+        previous = json.loads(state_path().read_text(encoding="utf-8"))
+    except Exception:
+        previous = None
+    while not stop:
+        state = build_state()
+        write_state(state)
+        apply_policy(state, previous)
+        previous = state
+        if once:
+            return 0
+        deadline = time.monotonic() + interval
+        while not stop and time.monotonic() < deadline:
+            time.sleep(0.1)
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd == "list":
+        print(json.dumps(scan(), indent=2))
+        return 0
+    if cmd == "status":
+        state = build_state()
+        if state["attached"]:
+            names = ", ".join(f"{k['name']} ({k['kind']})" for k in state["keyboards"])
+            print(f"attached: {state['count']} keyboard(s): {names}")
+        else:
+            print("none: no physical, Type Cover or Bluetooth keyboard attached. On-screen keyboard: on.")
+        return 0
+    if cmd == "watch":
+        once = "--once" in argv[2:]
+        interval = 2.0
+        for i, a in enumerate(argv[2:]):
+            if a == "--interval" and i + 3 <= len(argv) - 1:
+                try:
+                    interval = max(0.2, float(argv[3 + i]))
+                except ValueError:
+                    pass
+        return watch(once, interval)
+    if cmd == "state":
+        print(json.dumps(read_state(), indent=2))
+        return 0
+    if cmd in ("help", "-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    print(f"flux-kbd-detect: unknown command {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

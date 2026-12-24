@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# flux-backup — back up and restore the Flux setup, and check updates.
+#
+# Saves: theme.toml (theme, preset, app themes, taskbar style, bar layout),
+# prefs.json (keybinds, modes, keyboard, Link, touch), taskbar.json,
+# widgets.json and the niri flux-*.kdl files. A reinstall can keep the setup.
+#
+# usage: flux-backup export [FILE]        write a .tar.gz (default: ~/flux-setup-<date>.tar.gz)
+#        flux-backup import FILE         restore from a backup (saves the current setup first)
+#        flux-backup status              show which files exist and the last backup
+#        flux-backup check               check for updates (never installs)
+set -euo pipefail
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/flux"
+NAME="flux-backup"
+FILES=(
+  "theme.toml"
+  "prefs.json"
+  "taskbar.json"
+  "widgets.json"
+)
+NIRI_FILES=( "flux-keys.kdl" "flux-theme.kdl" "flux-mode.kdl" )
+
+usage() { sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; }
+
+do_export() {
+  local out="${1:-$HOME/flux-setup-$(date +%Y%m%d-%H%M).tar.gz}" stage
+  [ -d "$CFG/flux" ] || { echo "flux-backup: nothing to save yet: $CFG/flux does not exist. Next step: run flux settings first." >&2; exit 1; }
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/flux-backup-XXXXXX")"
+  trap 'rm -rf "$stage"' RETURN
+  mkdir -p "$stage/flux" "$stage/niri"
+  local f any=0
+  for f in "${FILES[@]}"; do
+    [ -f "$CFG/flux/$f" ] && { cp "$CFG/flux/$f" "$stage/flux/$f"; any=1; }
+  done
+  for f in "${NIRI_FILES[@]}"; do
+    [ -f "$CFG/niri/$f" ] && { cp "$CFG/niri/$f" "$stage/niri/$f"; any=1; }
+  done
+  [ "$any" = "1" ] || { echo "flux-backup: no Flux config files found in $CFG. Next step: open Flux Settings once, then export again." >&2; exit 1; }
+  printf 'version=1\ndate=%s\nhost=%s\n' "$(date --iso-8601=seconds 2>/dev/null || date)" "$(hostname 2>/dev/null || echo unknown)" > "$stage/MANIFEST"
+  mkdir -p "$(dirname "$out")"
+  tar -czf "$out" -C "$stage" MANIFEST flux niri 2>/dev/null || tar -czf "$out" -C "$stage" MANIFEST flux
+  mkdir -p "$STATE" && date --iso-8601=seconds > "$STATE/last-backup" 2>/dev/null || true
+  printf '%s\n' "$out"
+  echo "Saved: $out"
+}
+
+do_import() {
+  local src="${1:-}" stage ex safe
+  [ -n "$src" ] || { echo "flux-backup: usage: flux-backup import FILE" >&2; exit 2; }
+  [ -f "$src" ] || { echo "flux-backup: file not found: $src. Next step: check the path, or run flux-backup export on the old install." >&2; exit 1; }
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/flux-restore-XXXXXX")"
+  trap 'rm -rf "$stage"' RETURN
+  if ! tar -tzf "$src" >/dev/null 2>&1; then
+    echo "flux-backup: $src is not a Flux backup (.tar.gz). Next step: make a new backup with flux-backup export." >&2; exit 1
+  fi
+  # Only expected names inside the archive; refuse paths with .. or absolute paths.
+  while IFS= read -r ex; do
+    safe="${ex#./}"
+    case "$safe" in
+      MANIFEST|flux|niri|flux/theme.toml|flux/prefs.json|flux/taskbar.json|flux/widgets.json|niri/flux-keys.kdl|niri/flux-theme.kdl|niri/flux-mode.kdl|flux/|niri/) ;;
+      *) echo "flux-backup: $src has an unexpected file ($ex). This is not a Flux backup. Nothing was changed." >&2; exit 1 ;;
+    esac
+  done < <(tar -tzf "$src")
+  tar -xzf "$src" -C "$stage" || { echo "flux-backup: could not unpack $src. Nothing was changed." >&2; exit 1; }
+  [ -f "$stage/MANIFEST" ] || { echo "flux-backup: $src has no Flux manifest. Nothing was changed." >&2; exit 1; }
+  if [ -d "$CFG/flux" ] || [ -d "$CFG/niri" ]; then
+    do_export "$STATE/before-restore-$(date +%Y%m%d-%H%M).tar.gz" >/dev/null 2>&1 || true
+  fi
+  mkdir -p "$CFG/flux" "$CFG/niri"
+  local f
+  for f in "${FILES[@]}"; do [ -f "$stage/flux/$f" ] && cp "$stage/flux/$f" "$CFG/flux/$f"; done
+  for f in "${NIRI_FILES[@]}"; do [ -f "$stage/niri/$f" ] && cp "$stage/niri/$f" "$CFG/niri/$f"; done
+  /usr/local/bin/flux-theme apply >/dev/null 2>&1 || true
+  /usr/local/bin/flux-keys apply >/dev/null 2>&1 || true
+  echo "Restored from: $src"
+  echo "Theme, keybinds, taskbar, widgets and modes are back. Sign in to apps again only if needed."
+}
+
+do_status() {
+  local f
+  printf 'Config: %s\n' "$CFG/flux"
+  for f in "${FILES[@]}"; do printf '  %-14s %s\n' "$f" "$([ -f "$CFG/flux/$f" ] && echo present || echo missing)"; done
+  for f in "${NIRI_FILES[@]}"; do printf '  %-14s %s\n' "$f" "$([ -f "$CFG/niri/$f" ] && echo present || echo missing)"; done
+  if [ -f "$STATE/last-backup" ]; then printf 'Last backup: %s\n' "$(cat "$STATE/last-backup")"; else printf 'Last backup: none yet (run: flux-backup export)\n'; fi
+}
+
+do_check() {
+  echo "This only checks for updates. It never installs them. Install them yourself with: flux update"
+  if [ -x /usr/local/bin/flux-update-check ]; then
+    /usr/local/bin/flux-update-check "$@"
+  else
+    echo "Update check is not installed. Next step: sudo pacman -S pacman-contrib"
+    return 1
+  fi
+}
+
+cmd="${1:-status}"
+[ $# -gt 0 ] && shift || true
+case "$cmd" in
+  export|save) do_export "${1:-}" ;;
+  import|restore) do_import "${1:-}" ;;
+  status) do_status ;;
+  check|update-check) do_check "$@" ;;
+  help|-h|--help) usage ;;
+  *) echo "flux-backup: unknown command '$cmd'. Run: flux-backup export|import FILE|status|check" >&2; exit 2 ;;
+esac

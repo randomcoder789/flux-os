@@ -153,7 +153,7 @@ flux-studio captions-style PROJECT bold|karaoke|boxed|subtitle|off
 flux-studio translate PROJECT LANG
 ```
 
-Local speech to text uses `whisper-cli` or `vosk-transcriber` when installed;
+Local speech to text uses `whisper-cli` with the `small` model at `~/.local/share/flux/models/whisper/ggml-small.bin` (shared with `flux-dictate`), or `vosk-transcriber` as a fallback when installed. AI tools in Studio ask `flux-ai-pick` first (local, then OpenRouter, then Freebuff; see `docs/setup-ux.md` and `docs/ai.md`);
 without one, import words or an SRT. `translate` needs Flux AI
 (`flux-ai-client`).
 

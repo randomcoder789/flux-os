@@ -170,7 +170,16 @@ def pbase() -> list[str]:
     return _wrap_script(FFPROBE)
 
 
+AI_PICK = os.environ.get("FLUX_AI_PICK", "/usr/local/bin/flux-ai-pick")
+
+
 def which_ai() -> str | None:
+    # Flux AI model picker: local model first, then OpenRouter, then Freebuff.
+    if os.path.isfile(AI_PICK) and os.access(AI_PICK, os.X_OK):
+        return AI_PICK
+    found = shutil.which("flux-ai-pick")
+    if found:
+        return found
     if os.path.isfile(AI_CLIENT) and os.access(AI_CLIENT, os.X_OK):
         return AI_CLIENT
     return shutil.which("flux-ai-client") or shutil.which(AI_CLIENT)
@@ -180,11 +189,17 @@ def ask_ai(prompt: str, action: str = "ask", context: str = "", image: str = "",
     exe = which_ai()
     if not exe:
         return None
-    argv = [exe, "ask", "--action", action, "--prompt", prompt]
-    if context:
-        argv += ["--context-text", context]
-    if image:
-        argv += ["--image", image]
+    if os.path.basename(exe) == "flux-ai-pick":
+        full = prompt + (("\n\nContext:\n" + context) if context else "")
+        argv = [exe, "ask", full]
+        if image:
+            argv += ["--image", image]
+    else:
+        argv = [exe, "ask", "--action", action, "--prompt", prompt]
+        if context:
+            argv += ["--context-text", context]
+        if image:
+            argv += ["--image", image]
     try:
         r = run_cmd(argv, timeout=timeout)
         if r.returncode == 0 and r.stdout.strip():
@@ -939,7 +954,8 @@ def cmd_transcribe(args) -> int:
     vosk = shutil.which("vosk-transcriber")
     if whisper:
         engine = Path(whisper).name
-        argv = [whisper, "-m", os.environ.get("FLUX_WHISPER_MODEL", os.path.expanduser("~/.local/share/flux/models/ggml-base.en.bin")),
+        # whisper.cpp with the small model (local only); vosk is the fallback.
+        argv = [whisper, "-m", os.environ.get("FLUX_WHISPER_MODEL", os.path.expanduser("~/.local/share/flux/models/whisper/ggml-small.bin")),
                 "-f", src[0], "-oj", "-of", str(out_base), "-ml", "1", "-sow"]
         r = run_cmd(argv, timeout=600)
         jf = out_base.with_suffix(".json")
@@ -1076,7 +1092,7 @@ def cmd_captions(args, project, meta, sub: str) -> int:
         text = "\n".join(f"{i}|{s['text']}" for i, s in enumerate(segs))
         ans = ask_ai(f"Translate each caption line to {args.lang}. Keep the 'index|' prefix and one line per cue. Return only the lines.", context=text)
         if not ans:
-            die("translation needs Flux AI (flux-ai-client); captions unchanged")
+            die("translation needs Flux AI (flux-ai-pick or flux-ai-client). Next step: flux ai model (local first) or flux ai setup; captions unchanged")
         snapshot(project)
         new = []
         for line in ans.splitlines():

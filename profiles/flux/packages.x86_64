@@ -46,6 +46,8 @@ zbar
 mpv
 rubberband
 wtype
+# Flux Link: QR code in the terminal for pairing.
+qrencode
 sox
 gammastep
 matugen

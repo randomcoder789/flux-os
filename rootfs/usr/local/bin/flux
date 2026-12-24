@@ -44,7 +44,12 @@ Usage: flux <command> [arguments]
 
 Desktop
   setup                 First-run setup (Wi-Fi, AI, groups)
-  keyboard              Show or hide the on-screen keyboard
+  tour                  First-run welcome tour (theme, keyboard, touch, camera, AI)
+  help-app [TOPIC|search WORD|fix PROBLEM]  Flux Help: offline handbook, shortcuts, fix-it
+  keyboard [show|hide|toggle|status|auto on|off]  On-screen keyboard
+  dictate [SECONDS|status]  Local speech to text (whisper.cpp small model, vosk fallback)
+  backup export|import FILE|status|check  Back up or restore theme, keybinds and layout; update check
+  reset-app NAME        Reset one app to defaults (browser, office, files, camera, monitor, shots, studio, link)
   doctor                Print a short health check
   surface status        Show Surface kernel and touch status
 
@@ -56,6 +61,7 @@ Browser
 
 AI
   ai setup              Store an OpenRouter API key in the system keyring
+  ai model [show|set local NAME|set openrouter MODEL|set freebuff|reset]  Pick the AI model (local, then OpenRouter, then Freebuff)
   ai status             Show key, helper and Freebuff status without printing the key
   ai freebuff           Install Freebuff for this user and run login
   ai start              Open OpenRouter chat and Freebuff together (Super+Alt+A)
@@ -78,7 +84,7 @@ AI
   ephemeral [on|off|toggle|status]  Random MAC and hostname for untrusted Wi-Fi
   ambient [brown|rain|lofi|off|status]  Ambient sound in the timer
   camera                Open Flux Camera
-  link [pair|devices|job|serve|status]  Flux Link for iPad and iPhone
+  link [pair|discover|devices|send|queue|clipboard|inbox|job|serve|status]  Flux Link for iPad and iPhone
   red report TARGET     Flux Red engagement report (markdown, AI, PDF)
   ai control on|off|status  AI mouse and keyboard control (off by default)
   vault list|set|get|delete  Small password vault in the system keyring
@@ -909,6 +915,31 @@ surface_status() {
   fi
 }
 
+reset_app() {
+  local name="${1:-}" root="${XDG_CONFIG_HOME:-$HOME/.config}" state="${XDG_STATE_HOME:-$HOME/.local/state}" cache="${XDG_CACHE_HOME:-$HOME/.cache}" stamp dir
+  local dirs=()
+  case "$name" in
+    browser) dirs=( "$root/flux/browser" ) ;;
+    office) dirs=( "$root/flux-office" ) ;;
+    files) dirs=( "$root/flux-files" ) ;;
+    camera) dirs=( "$root/flux-camera" ) ;;
+    monitor) dirs=( "$root/flux-monitor" ) ;;
+    shots) dirs=( "$root/flux/shots" "$cache/flux/shots" ) ;;
+    studio) dirs=( "$root/flux/studio" ) ;;
+    link) dirs=( "$state/flux/link" ) ;;
+    keyboard) "${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}" reset >/dev/null 2>&1 || true; info "keyboard settings reset to defaults" ; return 0 ;;
+    ''|help) die "usage: flux reset-app NAME  (browser, office, files, camera, monitor, shots, studio, link, keyboard)" ;;
+    *) die "unknown app '$name'. Try: browser, office, files, camera, monitor, shots, studio, link, keyboard" ;;
+  esac
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  local any=0
+  for dir in "${dirs[@]}"; do
+    if [ -e "$dir" ]; then mv "$dir" "$dir.reset-$stamp" && info "reset: moved $dir to $dir.reset-$stamp (kept as a backup)" && any=1; fi
+  done
+  [ "$any" = "1" ] || info "$name has nothing saved to reset; it already uses the defaults"
+  info "Restart $name to use the defaults. Undo: move the .reset folder back."
+}
+
 doctor() {
   printf 'Flux %s\n' "$VERSION"
   printf 'User: %s   Kernel: %s\n' "$(id -un)" "$(uname -r)"
@@ -922,6 +953,9 @@ doctor() {
   printf '  niri: %s\n' "$(command -v niri >/dev/null 2>&1 && echo installed || echo missing)"
   printf '  shell: %s\n' "$([ -f /usr/share/rime-shell/shell.qml ] && echo installed || echo missing)"
   printf '  keyboard: %s\n' "$(command -v wvkbd-mobintl >/dev/null 2>&1 && echo installed || echo missing)"
+  printf '  on-screen keyboard: %s\n' "$(/usr/local/bin/flux-keyboard status 2>/dev/null | head -1 || echo unknown)"
+  printf '  dictation: %s\n' "$(/usr/local/bin/flux-dictate status 2>/dev/null | head -1 || echo unknown)"
+  printf '  AI model: %s\n' "$(/usr/local/bin/flux-ai-pick status 2>/dev/null | sed -n '2p' || echo unknown)"
   printf '\nMemory:\n'
   free -m | awk 'NR==1 || NR==2 {print "  " $0}'
   printf '\nBrowser and AI:\n'
@@ -961,13 +995,14 @@ case "$cmd" in
     sub="${1:-status}"; [ $# -gt 0 ] && shift || true
     case "$sub" in
       setup) ai_setup ;;
+      model) exec /usr/local/bin/flux-ai-pick model "${@:2}" ;;
       status) ai_status ;;
       freebuff) ai_freebuff ;;
       start) ai_start ;;
       panel) ai_panel ;;
       wheel) exec /usr/local/bin/flux-ai-wheel ;;
       control) ai_control "${1:-status}" "${@:2}" ;;
-      *) die "unknown ai command '$sub'. Try: flux ai setup|status|freebuff|start|panel|wheel|control" ;;
+      *) die "unknown ai command '$sub'. Try: flux ai setup|status|model|freebuff|start|panel|wheel|control" ;;
     esac ;;
   vault) vault_cmd "${1:-list}" "${@:2}" ;;
   firewall)
@@ -1018,7 +1053,12 @@ case "$cmd" in
       apply) boot_apply ;;
       *) die "unknown boot command '$sub'. Try: flux boot list|default|next|cmdline|apply" ;;
     esac ;;
-  keyboard) exec /usr/local/bin/flux-keyboard toggle ;;
+  keyboard) exec /usr/local/bin/flux-keyboard "${1:-toggle}" "${@:2}" ;;
+  tour) exec /usr/local/bin/flux-tour "$@" ;;
+  help-app|handbook) exec /usr/local/bin/flux-help "$@" ;;
+  dictate) exec /usr/local/bin/flux-dictate "$@" ;;
+  backup) exec /usr/local/bin/flux-backup "$@" ;;
+  reset-app) reset_app "${1:-}" ;;
   office) exec "$OFFICE_BIN" "$@" ;;
   onedrive) onedrive_cmd "${1:-status}" ;;
   perf) perf_cmd ;;

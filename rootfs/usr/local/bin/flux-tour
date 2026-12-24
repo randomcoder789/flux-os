@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# flux-tour — first-run welcome tour (touch-friendly when zenity is available).
+# Steps: pick a theme (live preview), test the keyboard and emoji key, test touch
+# gestures, test camera and mic, connect Flux AI (optional), gesture guide.
+# Runs once after install / first login. Mark: ~/.config/flux/tour-done
+# usage: flux-tour [--plain | --reset | --steps | --check]
+set -euo pipefail
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/flux"
+MARK="$CFG/tour-done"
+THEME="${FLUX_THEME_BIN:-/usr/local/bin/flux-theme}"
+KBD="${FLUX_KEYBOARD_BIN:-/usr/local/bin/flux-keyboard}"
+
+gui() { [ "${FLUX_TOUR_PLAIN:-0}" != "1" ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; }
+
+info() {
+  local title="$1" text="$2"
+  if gui; then zenity --info --title="$title" --width=520 --text="$text" >/dev/null 2>&1 || true
+  else printf '\n== %s ==\n%s\n\nPress Enter...' "$title" "$text"; IFS= read -r _ || true; fi
+}
+
+ask() {
+  local title="$1" text="$2"
+  if gui; then zenity --question --title="$title" --width=520 --text="$text" >/dev/null 2>&1
+  else printf '\n== %s ==\n%s\n[y/N] ' "$title" "$text"; local a=""; IFS= read -r a || true; case "$a" in y|Y) return 0 ;; *) return 1 ;; esac; fi
+}
+
+steps_text() {
+  cat <<'EOF'
+1. Pick a Flux theme (live preview)
+2. Test the on-screen keyboard and the emoji key (Flux AI wheel)
+3. Test touch: swipe up for the keyboard, three-finger pie menu
+4. Test the camera and the microphone (local dictation check)
+5. Connect Flux AI (optional, skip allowed)
+6. Gesture and shortcut guide
+EOF
+}
+
+check_report() {
+  local ok=0
+  printf 'Flux tour checks:\n'
+  if "$KBD" status >/dev/null 2>&1; then printf '  keyboard: ok\n'; else printf '  keyboard: needs attention\n'; ok=1; fi
+  if /usr/local/bin/flux-kbd-detect status >/dev/null 2>&1; then printf '  keyboard detect: ok\n'; else printf '  keyboard detect: needs attention\n'; ok=1; fi
+  if /usr/local/bin/flux-dictate status >/dev/null 2>&1; then printf '  dictation: %s\n' "$(/usr/local/bin/flux-dictate status | head -1)"; fi
+  if /usr/local/bin/flux-ai-pick status >/dev/null 2>&1; then printf '  ai: %s\n' "$(/usr/local/bin/flux-ai-pick status | sed -n '2p')"; fi
+  if [ -x /usr/bin/flux-camera ] || command -v flux-camera >/dev/null 2>&1; then printf '  camera: installed\n'; else printf '  camera: not found\n'; fi
+  if command -v wpctl >/dev/null 2>&1 || command -v parecord >/dev/null 2>&1; then printf '  microphone tools: ok\n'; else printf '  microphone tools: missing (pipewire tools)\n'; fi
+  return "$ok"
+}
+
+run_step() {
+  # run_step NUMBER: run one step only (used by tests and --step)
+  case "$1" in
+    1)
+      local pick
+      if gui; then
+        pick="$(zenity --list --radiolist --title="Flux tour — theme" --width=560 --height=320 \
+          --text="Pick a theme. It changes at once. You can change it later in flux settings." \
+          --column="Pick" --column="Theme" --column="Look" \
+          TRUE midnight-blue "Blue on deep navy (default)" \
+          FALSE forest-night "Green night" FALSE ocean-deep "Teal" \
+          FALSE monochrome "Clean black and white" FALSE nord-frost "Cool grey blue" \
+          FALSE terminal-green "Green terminal" 2>/dev/null || true)"
+      else
+        printf '\nThemes: midnight-blue forest-night ocean-deep monochrome nord-frost terminal-green\nTheme [midnight-blue]: '
+        IFS= read -r pick || true
+      fi
+      [ -n "${pick:-}" ] || pick="midnight-blue"
+      "$THEME" preset "$pick" >/dev/null 2>&1 || "$THEME" set appearance.preset "$pick" >/dev/null 2>&1 || true
+      "$THEME" apply >/dev/null 2>&1 || true
+      printf 'theme: %s\n' "$pick" ;;
+    2)
+      "$KBD" show >/dev/null 2>&1 || true
+      if ask "Flux tour — keyboard" "The Flux keyboard is open at the bottom. Tap keys to check they type. Tap the emoji key for emoji; long press it for the Flux AI wheel. Tap Hide when done. Does the keyboard work?"; then
+        printf 'keyboard: ok\n'
+      else
+        printf 'keyboard: skipped\n'
+      fi
+      "$KBD" hide >/dev/null 2>&1 || true ;;
+    3)
+      info "Flux tour — touch" "Try these now:
+- Swipe up from the bottom centre: the keyboard comes and goes.
+- Three-finger tap on the touchpad: the radial pie menu.
+- Swipe in from the right edge: Wi-Fi. Swipe down on the notch: dashboard.
+- Rotate the tablet: the screen follows. Lock it with SUPER+Shift+R." ;;
+    4)
+      if /usr/local/bin/flux-dictate status 2>/dev/null | grep -q 'backend: none'; then
+        info "Flux tour — camera and microphone" "Dictation needs a local speech model. Camera needs a USB webcam on the Surface (the built-in camera is not supported).
+Next step: install whisper.cpp with the small model, or the vosk fallback. See: flux-help ai"
+      else
+        info "Flux tour — camera and microphone" "Try the camera: flux camera (a USB webcam is needed on the Surface).
+Try dictation: the microphone key on the keyboard, or run: flux-dictate 5"
+      fi ;;
+    5)
+      if ask "Flux tour — Flux AI (optional)" "Connect Flux AI now? You can skip this. A local model is used first, then OpenRouter (needs a key), then Freebuff.
+Choose Yes to run flux ai setup. Choose No to skip."; then
+        /usr/local/bin/flux ai setup || true
+      else
+        printf 'ai: skipped (run flux ai setup later)\n'
+      fi ;;
+    6)
+      info "Flux tour — gestures and shortcuts" "Everyday keys:
+- SUPER+Space: palette and search. SUPER+A: AI wheel. SUPER+Shift+A: AI panel.
+- Emoji key: AI wheel. Snipping key: screenshot. Search key: palette. Lock key: lock.
+- flux-help: offline handbook. flux-help shortcuts. flux settings: everything in one place.
+- Backup your setup: flux-backup export. Restore: flux-backup import FILE." ;;
+  esac
+}
+
+main() {
+  mkdir -p "$CFG"
+  # --plain only picks the text UI; keep reading the rest of the arguments.
+  if [ "${1:-}" = "--plain" ]; then export FLUX_TOUR_PLAIN=1; shift; fi
+  case "${1:-}" in
+    --steps) steps_text; return 0 ;;
+    --check) check_report; return $? ;;
+    --reset) rm -f "$MARK"; echo "Flux tour reset. It will run at the next login."; return 0 ;;
+    --step) run_step "${2:?step number}"; return 0 ;;
+    status) if [ -f "$MARK" ]; then echo "tour: done ($(cat "$MARK"))"; else echo "tour: not done yet"; fi; return 0 ;;
+    -h|--help) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; return 0 ;;
+  esac
+  if [ -f "$MARK" ] && [ "${1:-}" != "--again" ]; then
+    echo "Flux tour: already done. Run flux-tour --again to see it again."
+    return 0
+  fi
+  info "Welcome to Flux" "This short tour sets up the look and checks touch, the keyboard, the camera, the mic and Flux AI. It takes about a minute. You can stop at any time and run flux-tour --again later."
+  local n
+  for n in 1 2 3 4 5 6; do run_step "$n" || true; done
+  date --iso-8601=seconds > "$MARK" 2>/dev/null || date > "$MARK"
+  info "Flux tour — done" "All set. Run flux-help any time for the handbook, or flux settings to change anything."
+}
+
+main "$@"

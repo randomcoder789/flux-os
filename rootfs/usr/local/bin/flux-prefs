@@ -17,6 +17,13 @@ from pathlib import Path
 DEFAULTS = {
     # Keyboard: Matt's Microsoft Designer Compact Keyboard (black, 21Y-00063).
     "keyboard.device": "microsoft-designer-compact-21Y-00063",
+    # Flux on-screen keyboard: shows by itself when no USB, Type Cover or
+    # Bluetooth keyboard is attached; hides when one connects.
+    "keyboard.auto": True,
+    "keyboard.mode": "auto",
+    "keyboard.size": "medium",
+    "keyboard.sound": False,
+    "keyboard.docked": True,
     # Special keys. Values are niri/xkb key names; change them in Settings.
     "key.emoji": "F20",
     "key.snip": "Print",
@@ -111,6 +118,8 @@ CHOICES = {
     "security.autolock": ["1", "5", "10", "30", "60"],
     "optimise.threshold": ["60", "70", "75", "80", "85", "90"],
     "sound.master": ["0", "25", "50", "60", "75", "100"],
+    "keyboard.mode": ["auto", "always", "never"],
+    "keyboard.size": ["small", "medium", "large"],
     "apps.default_browser": ["flux-browser", "google-chrome", "firefox"],
     "apps.default_terminal": ["foot", "kitty", "alacritty"],
 }

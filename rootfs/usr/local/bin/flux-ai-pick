@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# flux-ai-pick — choose the Flux AI model: local first, then OpenRouter, then Freebuff.
+#
+# Order (the existing Flux AI model picker):
+#   1. local    a local model on this computer (Ollama or llama.cpp).
+#               Set with: flux ai model set local NAME  (or FLUX_AI_LOCAL_MODEL)
+#   2. openrouter  through flux-ai-client, using the keyring OpenRouter key
+#   3. freebuff    the Freebuff coding agent CLI, when installed and logged in
+#
+# usage: flux-ai-pick status
+#        flux-ai-pick ask "PROMPT" [--image FILE]
+#        flux-ai-pick model show
+#        flux-ai-pick model set local NAME | openrouter MODEL | freebuff
+#        flux-ai-pick model reset
+# Force one provider with FLUX_AI_PROVIDER=local|openrouter|freebuff.
+# Config: ~/.config/flux/ai.toml [pick] provider, local_model, openrouter_model
+set -euo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/flux/ai.toml"
+CLIENT="${FLUX_AI_CLIENT:-/usr/bin/flux-ai-client}"
+
+get_cfg() {
+  local key="$1" section="$2" def="${3:-}"
+  [ -f "$CONFIG" ] || { printf '%s\n' "$def"; return; }
+  awk -v sec="[$section]" -v key="$key" -v def="$def" '
+    /^\[/ { insec = ($0 == sec); next }
+    insec && $0 ~ "^[[:space:]]*" key "[[:space:]]*=" {
+      sub("^[^=]*=[[:space:]]*", ""); sub(/[[:space:]]*#.*$/, ""); gsub(/^"|"$/, "");
+      print; found = 1; exit
+    }
+    END { if (!found) print def }
+  ' "$CONFIG"
+}
+
+set_cfg() {
+  local key="$1" section="$2" val="$3"
+  mkdir -p "$(dirname "$CONFIG")"
+  if [ ! -f "$CONFIG" ]; then
+    printf '# Flux AI model picker: local first, then OpenRouter, then Freebuff.\n[pick]\nprovider = "auto"\nlocal_model = ""\nopenrouter_model = "openai/gpt-4o-mini"\n' > "$CONFIG"
+  fi
+  python3 - "$CONFIG" "$section" "$key" "$val" <<'PY'
+import re, sys
+path, sec, key, val = sys.argv[1:5]
+text = open(path, encoding="utf-8").read()
+lines = text.splitlines()
+head = f"[{sec}]"
+out = []
+inside = False
+done = False
+for line in lines:
+    if line.strip().startswith("[") and line.strip().endswith("]"):
+        if inside and not done:
+            out.append(f'{key} = "{val}"')
+            done = True
+        inside = line.strip() == head
+        out.append(line)
+        continue
+    if inside and re.match(rf"\s*{re.escape(key)}\s*=", line):
+        if not done:
+            out.append(f'{key} = "{val}"')
+            done = True
+        continue
+    out.append(line)
+if inside and not done:
+    out.append(f'{key} = "{val}"')
+    done = True
+if not done:
+    out.append(head)
+    out.append(f'{key} = "{val}"')
+open(path, "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
+PY
+}
+
+local_model() {
+  if [ -n "${FLUX_AI_LOCAL_MODEL:-}" ]; then printf '%s\n' "$FLUX_AI_LOCAL_MODEL"; return; fi
+  local m; m="$(get_cfg local_model pick "")"
+  [ -n "$m" ] && { printf '%s\n' "$m"; return; }
+  if command -v ollama >/dev/null 2>&1; then
+    local first
+    first="$(ollama list 2>/dev/null | awk 'NR==2 {print $1}' || true)"
+    if [ -n "$first" ]; then printf '%s\n' "$first"; fi
+  fi
+}
+
+local_ready() { [ -n "$(local_model)" ] && { [ -n "${FLUX_AI_LOCAL_CMD:-}" ] || command -v ollama >/dev/null 2>&1 || command -v llama-cli >/dev/null 2>&1; }; }
+
+openrouter_ready() {
+  if [ -n "${FLUX_AI_CLIENT:-}" ] && [ -x "$FLUX_AI_CLIENT" ]; then return 0; fi
+  [ -x "$CLIENT" ] || command -v flux-ai-client >/dev/null 2>&1 || return 1
+  if command -v secret-tool >/dev/null 2>&1; then
+    [ -n "$(secret-tool lookup service flux-ai key openrouter 2>/dev/null || true)" ]
+    return
+  fi
+  return 0
+}
+
+freebuff_ready() { command -v freebuff >/dev/null 2>&1 || [ -x "$HOME/.local/bin/freebuff" ]; }
+
+pick_provider() {
+  if [ -n "${FLUX_AI_PROVIDER:-}" ]; then printf '%s\n' "$FLUX_AI_PROVIDER"; return; fi
+  local p; p="$(get_cfg provider pick auto)"
+  if [ "$p" != "auto" ] && [ -n "$p" ]; then printf '%s\n' "$p"; return; fi
+  if local_ready; then printf 'local\n'
+  elif openrouter_ready; then printf 'openrouter\n'
+  elif freebuff_ready; then printf 'freebuff\n'
+  else printf 'none\n'; fi
+}
+
+ask_local() {
+  local prompt="$1" model; model="$(local_model)"
+  if [ -n "${FLUX_AI_LOCAL_CMD:-}" ]; then
+    "$FLUX_AI_LOCAL_CMD" "$prompt"
+  elif command -v ollama >/dev/null 2>&1; then
+    ollama run "$model" "$prompt"
+  elif command -v llama-cli >/dev/null 2>&1; then
+    llama-cli -m "$model" -p "$prompt" --no-display-prompt 2>/dev/null
+  else
+    return 1
+  fi
+}
+
+ask_openrouter() {
+  local prompt="$1" image="${2:-}" model client
+  model="$(get_cfg openrouter_model pick "${FLUX_AI_MODEL:-openai/gpt-4o-mini}")"
+  if [ -n "${FLUX_AI_CLIENT:-}" ] && [ -x "$FLUX_AI_CLIENT" ]; then client="$FLUX_AI_CLIENT"
+  elif command -v flux-ai-client >/dev/null 2>&1; then client="$(command -v flux-ai-client)"
+  else client="$CLIENT"; fi
+  local args=(ask --action ask --prompt "$prompt" --model "$model")
+  [ -n "$image" ] && args+=(--image "$image")
+  "$client" "${args[@]}"
+}
+
+ask_freebuff() {
+  local prompt="$1" fb
+  fb="$(command -v freebuff || echo "$HOME/.local/bin/freebuff")"
+  "$fb" -p "$prompt" 2>/dev/null || "$fb" --print "$prompt"
+}
+
+ask() {
+  local prompt="$1" image="${2:-}" provider
+  provider="$(pick_provider)"
+  case "$provider" in
+    local)
+      if ask_local "$prompt"; then printf '\n[via: local model %s]\n' "$(local_model)" >&2; return 0; fi
+      printf 'flux-ai-pick: local model failed; trying OpenRouter.\n' >&2 ;;
+  esac
+  if [ "$provider" = "local" ] || [ "$provider" = "openrouter" ] || [ "$provider" = "none" ]; then
+    if openrouter_ready; then
+      if ask_openrouter "$prompt" "$image"; then printf '\n[via: OpenRouter]\n' >&2; return 0; fi
+      printf 'flux-ai-pick: OpenRouter failed; trying Freebuff.\n' >&2
+    fi
+  fi
+  if [ "$provider" = "freebuff" ] || [ "$provider" = "openrouter" ] || [ "$provider" = "none" ] || [ "$provider" = "local" ]; then
+    if freebuff_ready; then
+      if ask_freebuff "$prompt"; then printf '\n[via: Freebuff]\n' >&2; return 0; fi
+    fi
+  fi
+  echo "flux-ai-pick: no AI model is ready. Next steps:" >&2
+  echo "  local:      flux ai model set local llama3.2 (needs ollama)" >&2
+  echo "  OpenRouter: flux ai setup (stores the key in the system keyring)" >&2
+  echo "  Freebuff:   flux ai freebuff" >&2
+  return 1
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  status|model)
+    if [ "$cmd" = "model" ]; then
+      sub="${2:-show}"
+      case "$sub" in
+        show) ;;
+        set)
+          kind="${3:-}"; val="${4:-}"
+          case "$kind" in
+            local) [ -n "$val" ] || { echo "flux-ai-pick: usage: flux ai model set local NAME" >&2; exit 2; }
+                   set_cfg provider pick local; set_cfg local_model pick "$val" ;;
+            openrouter) [ -n "$val" ] || val="openai/gpt-4o-mini"
+                   set_cfg provider pick openrouter; set_cfg openrouter_model pick "$val" ;;
+            freebuff) set_cfg provider pick freebuff ;;
+            auto) set_cfg provider pick auto ;;
+            *) echo "usage: flux ai model set local NAME | openrouter MODEL | freebuff | auto" >&2; exit 2 ;;
+          esac
+          echo "AI model picker: $kind ${val:-}"; exit 0 ;;
+        reset) set_cfg provider pick auto; set_cfg local_model pick ""; echo "AI model picker: auto (local, then OpenRouter, then Freebuff)"; exit 0 ;;
+        run) shift 2; exec "$0" "$@" ;;
+        *) echo "usage: flux ai model [show|set local NAME|set openrouter MODEL|set freebuff|set auto|reset|run ...]" >&2; exit 2 ;;
+      esac
+    fi
+    printf 'order: local -> OpenRouter -> Freebuff\n'
+    printf 'provider now: %s\n' "$(pick_provider)"
+    printf 'local: %s%s\n' "$( [ -n "$(local_model)" ] && echo "$(local_model)" || echo 'not set' )" "$(local_ready && echo ' (ready)' || echo ' (not ready)')"
+    printf 'OpenRouter: %s\n' "$(openrouter_ready && echo 'ready' || echo 'not ready (run: flux ai setup)')"
+    printf 'Freebuff: %s\n' "$(freebuff_ready && echo 'installed' || echo 'not installed (run: flux ai freebuff)')"
+    printf 'forced: %s\n' "${FLUX_AI_PROVIDER:-none}" ;;
+  ask)
+    [ -n "${2:-}" ] || { echo "usage: flux-ai-pick ask \"PROMPT\" [--image FILE]" >&2; exit 2; }
+    prompt="$2"; image=""
+    if [ "${3:-}" = "--image" ]; then image="${4:-}"; fi
+    ask "$prompt" "$image" ;;
+  -h|--help|help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) echo "usage: flux-ai-pick [status|ask PROMPT|model ...]" >&2; exit 2 ;;
+esac

@@ -19,12 +19,12 @@ images:
   welcome: "welcome.png"
 
 style:
-  sidebarBackground: "#0b1014"
-  sidebarText: "#e6edf3"
-  sidebarTextSelect: "#7cc7b2"
-  sidebarTextSelectBackground: "#173029"
-  sidebarTextHighlight: "#7cc7b2"
-  sidebarTextHighlightBackground: "#173029"
+  sidebarBackground: "#0b101c"
+  sidebarText: "#eaf0fb"
+  sidebarTextSelect: "#eaf0fb"
+  sidebarTextSelectBackground: "#1c2a44"
+  sidebarTextHighlight: "#6ea8ff"
+  sidebarTextHighlightBackground: "#1c2a44"
 
 window:
   sidebar: true

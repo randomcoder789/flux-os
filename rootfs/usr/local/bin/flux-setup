@@ -118,6 +118,17 @@ else
   esac
 fi
 
+TOUR_MARK="${XDG_CONFIG_HOME:-$HOME/.config}/flux/tour-done"
+if [ ! -f "$TOUR_MARK" ] && [ -x /usr/local/bin/flux-tour ]; then
+  say "Welcome tour"
+  printf 'Run the short Flux tour now? It picks a theme and checks the keyboard, touch, camera, mic and AI. [Y/n] '
+  IFS= read -r tour_ans || true
+  case "$tour_ans" in
+    n|N) printf 'Skipped. Run flux-tour later.\n' ;;
+    *) /usr/local/bin/flux-tour || printf 'The tour did not finish. Run flux-tour later.\n' ;;
+  esac
+fi
+
 say "Done"
 mkdir -p "$(dirname "$DONE")"
 date --iso-8601=seconds > "$DONE"
@@ -136,7 +147,10 @@ Useful commands:
   flux help             all commands
 
 Tap the centre notch to open the dashboard.
-Swipe up from the bottom centre, or run `flux keyboard`, for the on-screen keyboard.
+The Flux on-screen keyboard opens by itself when no keyboard is attached. Swipe up from the bottom centre, or run `flux keyboard`, to toggle it.
+Run `flux help-app` for the offline handbook (search, shortcuts, fix a problem), or `flux help-app shortcuts`.
+Run `flux backup export` after you set up your look and keys; `flux backup import FILE` restores them after a reinstall.
+Run `flux dictate` for local speech to text, and `flux ai model` to pick the AI model (local, OpenRouter, Freebuff).
 Press Super+A (AI key) or the emoji key for the Flux AI wheel. Press Super+Alt+A, or tap AI Start, to open OpenRouter chat and Freebuff together.
 Press Super+Space for the command palette. Press Super+Shift+A for the Flux AI panel.
 Press Super+Shift+X for the panic screen (stops AI control, then shows the decoy essay or blank screen until the secret word is typed).

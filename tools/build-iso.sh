@@ -68,6 +68,10 @@ cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-install-boot" "$STAGE/airootfs/usr/l
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-boot-install" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-wifi" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-wifi-menu" "$STAGE/airootfs/usr/local/bin/"
+# Flux touch keyboard in the live image (detector, switch, battery warning).
+cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-kbd-detect" "$STAGE/airootfs/usr/local/bin/"
+cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-keyboard" "$STAGE/airootfs/usr/local/bin/"
+cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-battery-check" "$STAGE/airootfs/usr/local/bin/"
 chmod 0755 "$STAGE/airootfs/usr/local/bin/"* "$STAGE/airootfs/root/customize_airootfs.sh"
 
 mkdir -p "$STAGE/airootfs/usr/share/flux" "$STAGE/airootfs/etc/pacman.d"

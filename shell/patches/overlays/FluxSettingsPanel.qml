@@ -150,6 +150,7 @@ PanelWindow {
                         row("Font scale", "Text size across the shell and Flux apps", ["0.9", "1.0", "1.1", "1.2"].map(function(v) { return themeOpt(v + "x", "font_scale", v) })),
                         row("Colour mode", "Dark, light or follow the clock", ["dark", "light", "system"].map(function(v) { return themeOpt(v, "mode", v) })),
                         row("Animations", "Turn off for a still, lighter shell", [themeOpt("On", "animation", "true"), themeOpt("Off", "animation", "false")]),
+                        row("Reduce motion", "Short, soft animations only", [themeOpt("Off", "reduce_motion", "false"), themeOpt("On", "reduce_motion", "true")]),
                         row("Touch density", "Bigger buttons for fingers", [themeOpt("Off", "touch_mode", "false"), themeOpt("On", "touch_mode", "true")])
                     ]),
                     section("Top bar layout", [
@@ -164,7 +165,27 @@ PanelWindow {
                     section("Per-app theme", appThemeRows(), "By default every Flux app follows the system theme live. Pin an app to its own preset here.")
                 ]
             },
-            keyboard: { title: "Keyboard", desc: "Default keyboard: Microsoft Designer Compact Keyboard (21Y-00063). Bind the Flux special keys below (niri/xkb key names, e.g. F20, Print, XF86Search, XF86Sleep, Mod+N).", sections: [] },
+            keyboard: {
+                title: "Keyboard",
+                desc: "Default keyboard: Microsoft Designer Compact Keyboard (21Y-00063). Bind the Flux special keys below (niri/xkb key names, e.g. F20, Print, XF86Search, XF86Sleep, Mod+N). The Flux on-screen keyboard follows the theme and shows by itself when no USB, Type Cover or Bluetooth keyboard is attached.",
+                sections: [
+                    section("On-screen keyboard", [
+                        row("Auto show", "Show when no keyboard is attached (including Bluetooth), hide when one connects", [prefOpt("On", "keyboard.auto", "true"), prefOpt("Off", "keyboard.auto", "false")]),
+                        row("Mode", "Auto is the default", [prefOpt("Auto", "keyboard.mode", "auto"), prefOpt("Always show", "keyboard.mode", "always"), prefOpt("Never show", "keyboard.mode", "never")]),
+                        row("Key size", "48 px keys at Medium", [prefOpt("Small", "keyboard.size", "small"), prefOpt("Medium", "keyboard.size", "medium"), prefOpt("Large", "keyboard.size", "large")]),
+                        row("Key sound", "Soft click on each key", [prefOpt("On", "keyboard.sound", "true"), prefOpt("Off", "keyboard.sound", "false")]),
+                        row("Try it", "Emoji key: tap for emoji, long press for the Flux AI wheel. Mic key: local dictation", [opt("Show / hide keyboard", ["/usr/local/bin/flux-keyboard", "toggle"]), opt("Keyboard status", ["/usr/local/bin/flux-keyboard", "status"]), opt("Attached keyboards", ["/usr/local/bin/flux-kbd-detect", "status"]), opt("Dictation status", ["/usr/local/bin/flux-dictate", "status"])])
+                    ]),
+                    section("Special keys", [
+                        row("Emoji key (AI wheel)", "Opens the Flux AI wheel", [opt("Show current key", ["/usr/local/bin/flux-keys", "get", "emoji"])]),
+                        row("Snipping key", "Screenshot", [opt("Show current key", ["/usr/local/bin/flux-keys", "get", "snip"])]),
+                        row("Search key", "Command palette", [opt("Show current key", ["/usr/local/bin/flux-keys", "get", "search"])]),
+                        row("Lock key", "Lock the screen", [opt("Show current key", ["/usr/local/bin/flux-keys", "get", "lock"])]),
+                        row("Quick note", "", [opt("Show current key", ["/usr/local/bin/flux-keys", "get", "quicknote"])]),
+                        row("Keybind file", "Written by flux-keys", [opt("Show keybind file", ["/usr/local/bin/flux-keys", "show"]), opt("Write keybinds again", ["/usr/local/bin/flux-keys", "apply"]), opt("Find a key code", ["/usr/local/bin/flux-terminal", "-e", "/usr/local/bin/flux-keycode"])])
+                    ])
+                ]
+            },
             modes: {
                 title: "Modes",
                 desc: "Each mode turns on its full automation. Mode looks let a mode pick its own theme preset and wallpaper; Exit restores everything.",
@@ -320,7 +341,10 @@ PanelWindow {
                         row("Updates", "Flux checks Arch mirrors and packages", [opt("Check for updates", ["/usr/local/bin/flux-update-check"]), opt("Update now (terminal)", ["/usr/local/bin/flux-terminal", "-e", "/usr/local/bin/flux", "update"])]),
                         row("Panic and decoy", "", [opt("Panic screen", ["/usr/local/bin/flux-panic", "trigger"]), opt("Decoy screen", ["/usr/local/bin/flux-decoy", "show"])]),
                         row("Snapshots", "Save or restore a system snapshot", [opt("Take snapshot", ["/usr/local/bin/flux-snapshot", "create"]), opt("List snapshots", ["/usr/local/bin/flux-snapshot", "list"])]),
-                        row("Flux tools", "", [opt("Classic settings app", ["/usr/bin/flux-settings"]), opt("Task manager", ["/usr/bin/flux-monitor"]), opt("Flux Shots editor", ["/usr/local/bin/flux-screenshot", "editor"]), opt("Keyboard heatmap? flux keys", ["/usr/local/bin/flux-keys", "list"])])
+                        row("Flux tools", "", [opt("Classic settings app", ["/usr/bin/flux-settings"]), opt("Task manager", ["/usr/bin/flux-monitor"]), opt("Flux Shots editor", ["/usr/local/bin/flux-screenshot", "editor"]), opt("Flux Help handbook", ["/usr/local/bin/flux-terminal", "-e", "/usr/local/bin/flux-help", "list"])]),
+                        row("Setup backup", "Theme, keybinds, taskbar order, app themes and mode looks in one file", [opt("Save a backup", ["/usr/local/bin/flux-backup", "export"]), opt("Backup status", ["/usr/local/bin/flux-backup", "status"]), opt("Restore (choose a file in the terminal)", ["/usr/local/bin/flux-terminal", "-e", "bash", "-c", "read -rp 'Backup file: ' f; /usr/local/bin/flux-backup import \"$f\"; read -rp 'Press Enter'"]), opt("Check for updates (never installs)", ["/usr/local/bin/flux-backup", "check"])]),
+                        row("Welcome tour", "Theme, keyboard, touch, camera, mic and AI in one short walk", [opt("Run the tour again", ["/usr/local/bin/flux-tour", "--again"]), opt("Tour checks", ["/usr/local/bin/flux-tour", "--check"])]),
+                        row("Reset an app", "Moves that app's saved settings aside (kept as a .reset backup)", [opt("Browser", ["/usr/local/bin/flux", "reset-app", "browser"]), opt("Office", ["/usr/local/bin/flux", "reset-app", "office"]), opt("Studio", ["/usr/local/bin/flux", "reset-app", "studio"]), opt("Flux Link", ["/usr/local/bin/flux", "reset-app", "link"]), opt("Keyboard settings", ["/usr/local/bin/flux", "reset-app", "keyboard"])])
                     ])
                 ]
             },
@@ -329,7 +353,12 @@ PanelWindow {
                 desc: "Pair your iPad and iPhone over the LAN. Jobs run on the device in its own memory; RAM is not shared. Full plan: docs/flux-link.md",
                 sections: [
                     section("Flux Link", [
-                        row("Pairing", "", [opt("New pairing code", ["/usr/local/bin/flux-link", "pair"]), opt("List devices", ["/usr/local/bin/flux-link", "devices"]), opt("Status", ["/usr/local/bin/flux-link", "status"])])
+                        row("Pairing", "Shows a 6-digit code and a QR code for the iOS app", [opt("New pairing code", ["/usr/local/bin/flux-link", "pair"]), opt("Find devices on the network", ["/usr/local/bin/flux-link", "discover"]), opt("List / rename / revoke devices", ["/usr/local/bin/flux-link", "devices"]), opt("Start the LAN service", ["/usr/local/bin/flux-link", "serve"]), opt("Status", ["/usr/local/bin/flux-link", "status"])])
+                    ]),
+                    section("Share and clipboard", [
+                        row("Send", "Pick a file in the terminal; if the device is away it waits in the queue", [opt("Send a file", ["/usr/local/bin/flux-terminal", "-e", "bash", "-c", "read -rp 'File to send: ' f; /usr/local/bin/flux-link send --file \"$f\"; read -rp 'Press Enter'"]), opt("Queue", ["/usr/local/bin/flux-link", "queue", "list"]), opt("Send queued items now", ["/usr/local/bin/flux-link", "queue", "flush"])]),
+                        row("Shared clipboard", "Same text on the PC and the device", [opt("Show clipboard", ["/usr/local/bin/flux-link", "clipboard", "get"]), opt("Clear clipboard", ["/usr/local/bin/flux-link", "clipboard", "clear"])]),
+                        row("Inbox", "Files and links from the device land in ~/FluxLink/inbox", [opt("List inbox", ["/usr/local/bin/flux-link", "inbox", "list"]), opt("Open inbox folder", ["/usr/local/bin/flux-link", "inbox", "open"])])
                     ])
                 ]
             }

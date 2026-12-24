@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
-# flux-firstlogin — open flux setup once per user, after the shell has started.
+# flux-firstlogin — first-run tour and flux setup, once per user, after the shell has started.
+# The tour is touch-friendly (zenity) and can be skipped; flux-tour --again repeats it.
 set -euo pipefail
-MARKER="${XDG_CONFIG_HOME:-$HOME/.config}/flux/setup-done"
-[ -f "$MARKER" ] && exit 0
+
+CFG="${XDG_CONFIG_HOME:-$HOME/.config}/flux"
+SETUP_MARK="$CFG/setup-done"
+TOUR_MARK="$CFG/tour-done"
+
+if [ -f "$SETUP_MARK" ] && [ -f "$TOUR_MARK" ]; then exit 0; fi
 sleep 2
-if [ ! -f "$MARKER" ]; then
+
+if [ ! -f "$TOUR_MARK" ] && [ -x /usr/local/bin/flux-tour ]; then
+  timeout 600 /usr/local/bin/flux-tour || true
+fi
+if [ ! -f "$SETUP_MARK" ] && [ -x /usr/local/bin/flux-setup ]; then
   exec foot --app-id flux-setup -e /usr/local/bin/flux-setup
 fi

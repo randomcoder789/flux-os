@@ -249,13 +249,24 @@ share_file() {
       echo "Mail draft with: $f"
       ;;
     ai)
+      if [ -x /usr/local/bin/flux-ai-pick ]; then
+        exec /usr/local/bin/flux-ai-pick ask "Look at this screenshot and explain what matters." --image "$f"
+      fi
       exec /usr/bin/flux-ai-client ask --action ask --prompt "Look at this screenshot and explain what matters." --image "$f"
+      ;;
+    device|send)
+      # Send to the paired iPad or iPhone through Flux Link (queues if it is away).
+      if [ -x /usr/local/bin/flux-link ]; then
+        /usr/local/bin/flux-link send --file "$f"
+      else
+        echo "flux-screenshot: flux-link is not installed" >&2; return 1
+      fi
       ;;
     folder)
       if have xdg-open; then xdg-open "$(dirname "$f")" >/dev/null 2>&1 & fi
       echo "$(dirname "$f")"
       ;;
-    *) echo "flux-screenshot: usage: share FILE [copy|link|mail|ai|folder]" >&2; return 2 ;;
+    *) echo "flux-screenshot: usage: share FILE [copy|link|device|mail|ai|folder]" >&2; return 2 ;;
   esac
 }
 
@@ -487,7 +498,7 @@ case "$mode" in
     last_shot
     ;;
   *)
-    echo "usage: flux-screenshot [area|full|window|delayed N [area|full|window]|scroll [N]|editor [FILE]|studio [FILE]|pin [FILE]|pick|ruler|copy [FILE]|ocr [FILE]|qr [FILE]|redact|crop|resize|watermark FILE ...|share FILE [copy|link|mail|ai|folder]|ai [full|area]|record start|pause|resume|stop|status|last]" >&2
+    echo "usage: flux-screenshot [area|full|window|delayed N [area|full|window]|scroll [N]|editor [FILE]|studio [FILE]|pin [FILE]|pick|ruler|copy [FILE]|ocr [FILE]|qr [FILE]|redact|crop|resize|watermark FILE ...|share FILE [copy|link|device|mail|ai|folder]|ai [full|area]|record start|pause|resume|stop|status|last]" >&2
     exit 2
     ;;
 esac

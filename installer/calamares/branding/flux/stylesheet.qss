@@ -1,0 +1,181 @@
+/* Flux Calamares style: touch-first, Flux palette, soft borders, round corners.
+   Calamares loads this file from the branding folder.
+   Targets are at least 48 px tall so the Surface touchscreen is easy to use. */
+
+QWidget {
+    background-color: #101624;
+    color: #eaf0fb;
+    font-size: 15px;
+}
+
+QLabel {
+    color: #eaf0fb;
+}
+
+QLabel#heading, QLabel[heading="true"] {
+    font-size: 22px;
+    font-weight: 600;
+    color: #f4f7ff;
+}
+
+#sidebarApp {
+    background-color: #0b101c;
+}
+
+#sidebarApp QLabel {
+    color: #9fb0cc;
+    padding: 10px 14px;
+}
+
+#sidebarApp QLabel[sidebarTextSelect="true"], QListView#sidebarNavView::item:selected {
+    color: #eaf0fb;
+    background-color: #1c2a44;
+    border-radius: 14px;
+}
+
+QPushButton {
+    min-height: 48px;
+    min-width: 120px;
+    padding: 10px 22px;
+    border-radius: 20px;
+    border: 1px solid #2a3a58;
+    background-color: #1a2438;
+    color: #eaf0fb;
+    font-size: 15px;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #22304a;
+    border-color: #3d537c;
+}
+
+QPushButton:pressed {
+    background-color: #16203a;
+}
+
+QPushButton:disabled {
+    color: #6f7f99;
+    background-color: #141c2e;
+    border-color: #1e2a40;
+}
+
+QPushButton:default, QPushButton#nextButton {
+    background-color: #6ea8ff;
+    border-color: #6ea8ff;
+    color: #0b101c;
+    font-weight: 600;
+}
+
+QPushButton:default:hover, QPushButton#nextButton:hover {
+    background-color: #8ab9ff;
+    border-color: #8ab9ff;
+}
+
+QPushButton:default:disabled, QPushButton#nextButton:disabled {
+    background-color: #2c3f61;
+    border-color: #2c3f61;
+    color: #8fa3c4;
+}
+
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    min-height: 48px;
+    padding: 6px 14px;
+    border-radius: 14px;
+    border: 1px solid #2a3a58;
+    background-color: #0c1220;
+    color: #eaf0fb;
+    selection-background-color: #6ea8ff;
+    selection-color: #0b101c;
+}
+
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
+    border-color: #6ea8ff;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 36px;
+}
+
+QComboBox QAbstractItemView, QListView, QTreeView, QTableView {
+    background-color: #121a2c;
+    color: #eaf0fb;
+    border: 1px solid #2a3a58;
+    border-radius: 14px;
+    selection-background-color: #1c2a44;
+    selection-color: #f4f7ff;
+    outline: 0;
+}
+
+QListView::item, QTreeView::item {
+    min-height: 48px;
+    padding: 8px 10px;
+    border-radius: 10px;
+}
+
+QListView::item:hover, QTreeView::item:hover {
+    background-color: #1a2438;
+}
+
+QCheckBox, QRadioButton {
+    min-height: 44px;
+    spacing: 10px;
+    color: #eaf0fb;
+}
+
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 26px;
+    height: 26px;
+    border: 1px solid #3d537c;
+    background-color: #0c1220;
+}
+
+QCheckBox::indicator {
+    border-radius: 7px;
+}
+
+QRadioButton::indicator {
+    border-radius: 13px;
+}
+
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background-color: #6ea8ff;
+    border-color: #6ea8ff;
+}
+
+QProgressBar {
+    min-height: 14px;
+    border-radius: 7px;
+    border: none;
+    background-color: #1a2438;
+    text-align: center;
+    color: #eaf0fb;
+}
+
+QProgressBar::chunk {
+    border-radius: 7px;
+    background-color: #6ea8ff;
+}
+
+QScrollBar:vertical {
+    width: 14px;
+    background: transparent;
+}
+
+QScrollBar::handle:vertical {
+    background: #2a3a58;
+    border-radius: 7px;
+    min-height: 40px;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    height: 0;
+}
+
+QToolTip {
+    background-color: #1a2438;
+    color: #eaf0fb;
+    border: 1px solid #2a3a58;
+    padding: 6px;
+}

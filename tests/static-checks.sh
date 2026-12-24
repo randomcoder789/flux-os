@@ -146,6 +146,7 @@ root = Path(sys.argv[1])
 bad = False
 files = [
     "src/components/FluxOnScreenKeyboard.qml",
+    "src/windows/FluxKeyboardOverlay.qml",
     "src/components/FluxAiBadge.qml",
     "src/windows/FluxAiPanel.qml",
     "src/state/Popups.qml",
@@ -225,15 +226,15 @@ for rel in files:
 checks = {
     "src/windows/Lockscreen.qml": ["FluxOnScreenKeyboard", "keyboardOpen", "surface.tryAuth()", "FluxTheme.blur"],
     "src/windows/Border.qml": ["fluxRightSwipe", "fluxLeftSwipe", "fluxBottomSwipe", "keyboard-toggle"],
-    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"', 'target: "quick-settings"', 'target: "snap-layouts"', 'target: "snap-preview"', 'target: "shots"', 'target: "studio"'],
-    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen", "quickSettingsOpen", "layoutsOpen", "snapPreviewZone", "shotsOpen", "shotsPath", "studioOpen", "studioPath", "pinOpen", "pinPath"],
-    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }", "FluxTaskbar { screen: modelData }", "active: Popups.quickSettingsOpen", "FluxQuickSettings { screen: modelData }", "active: Popups.layoutsOpen", "FluxLayoutPicker { screen: modelData }", "active: Popups.shotsOpen", "FluxShotEditor { screen: modelData }", "active: Popups.studioOpen", "FluxStudio { screen: modelData }", "active: Popups.pinOpen", "FluxPin { screen: modelData }", "FluxSnapPreview { screen: modelData }"],
+    "src/state/IpcManager.qml": ['target: "keyboard-toggle"', 'target: "keyboard-overlay"', 'keyboardOverlay', 'target: "ai-panel"', 'Popups.aiPanelOpen', 'target: "command-palette"', 'target: "ai-wheel"', 'target: "flux-dnd"', 'target: "radial"', 'target: "quick-note"', 'target: "decoy"', 'target: "settings-panel"', 'target: "quick-settings"', 'target: "snap-layouts"', 'target: "snap-preview"', 'target: "shots"', 'target: "studio"'],
+    "src/state/Popups.qml": ["property bool aiPanelOpen", "aiPanelOpen       = false", "property bool commandPaletteOpen", "property bool aiWheelOpen", "property string aiWheelAction", "radialOpen", "quickNoteOpen", "decoyOpen", "settingsOpen", "quickSettingsOpen", "layoutsOpen", "snapPreviewZone", "shotsOpen", "shotsPath", "studioOpen", "studioPath", "pinOpen", "pinPath", "keyboardOpen"],
+    "shell.qml": ["LazyLoader {", "active: Popups.aiPanelOpen", "FluxAiPanel { screen: modelData }", "active: Popups.commandPaletteOpen", "FluxPalette { screen: modelData }", "active: Popups.aiWheelOpen", "FluxAiWheel { screen: modelData }", "active: FluxTheme.widgets", "FluxWidgets {}", "active: Popups.radialOpen", "FluxRadial { screen: modelData }", "active: Popups.quickNoteOpen", "FluxQuickNote { screen: modelData }", "active: Popups.decoyOpen", "FluxDecoy { screen: modelData }", "active: Popups.settingsOpen", "FluxSettingsPanel { screen: modelData }", "FluxTaskbar { screen: modelData }", "active: Popups.quickSettingsOpen", "FluxQuickSettings { screen: modelData }", "active: Popups.layoutsOpen", "FluxLayoutPicker { screen: modelData }", "active: Popups.shotsOpen", "FluxShotEditor { screen: modelData }", "active: Popups.studioOpen", "FluxStudio { screen: modelData }", "active: Popups.pinOpen", "FluxPin { screen: modelData }", "active: Popups.keyboardOpen", "FluxKeyboardOverlay { screen: modelData }", "FluxSnapPreview { screen: modelData }"],
     "src/modules/Right/RightContent.qml": ["FluxTheme.barItems", "FluxAiButton {}", "FluxSecurityDot {}", "FluxTimerPill {}", "FluxClock { screenName: root.screenName }", "case \"battery\"", "case \"network\"", "case \"ram\"", "FluxRamPill {}", "FluxRecPill {}"],
-    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction", "presetName", "taskbarStyle", "centerWidth", "appThemes", "widgets"],
+    "src/theme/FluxTheme.qml": ["theme.json", "barItems", "fontScale", "touchMode", "animation", "prefs.json", "decoySecret", "radialAction", "presetName", "taskbarStyle", "centerWidth", "appThemes", "widgets", "reduceMotion"],
     "src/windows/FluxRadial.qml": ["radial", "flux-radial", "AI Shot", "Snap", "Popups.radialOpen"],
     "src/windows/FluxQuickNote.qml": ["quick-note", "flux-quicknote", "Send to Flux AI", "Popups.quickNoteOpen", "summarise"],
     "src/windows/FluxDecoy.qml": ["decoy", "FluxTheme.decoySecret", "WlrKeyboardFocus.Exclusive", "Quiet Economics of Attention", "flux-decoy"],
-    "src/windows/FluxSettingsPanel.qml": ["Designer Compact", "flux-keys", "decoy.mode", "decoy.file", "decoy.secret", "radial.action", "ephemeral", "flux-link", "focus.hosts", "midnight-blue", "terminal-green", "Widget gallery", "Per-app theme", "Search settings", "security.autolock", "battery.limit", "optimise.threshold", "notif.muted", "display.scale", "sound.master"],
+    "src/windows/FluxSettingsPanel.qml": ["Designer Compact", "flux-keys", "decoy.mode", "decoy.file", "decoy.secret", "radial.action", "ephemeral", "flux-link", "focus.hosts", "midnight-blue", "terminal-green", "Widget gallery", "Per-app theme", "Search settings", "security.autolock", "battery.limit", "optimise.threshold", "notif.muted", "display.scale", "sound.master", "On-screen keyboard", "Reduce motion", "Reset an app", "Find devices"],
     "src/components/FluxRamPill.qml": ["mm_stat", "Cached", "zram", "MemTotal"],
     "src/modules/Right/Clock.qml": ["Timer {", "clock face", "FluxTheme.animation", "openCalendar", "quick-settings"],
     "src/components/FluxAiButton.qml": ["thinking", "control", "FluxTheme.accentColor", "FluxTheme.accent2Color"],
@@ -259,7 +260,8 @@ checks = {
     "src/windows/FluxAiPanel.qml": ["Read window", "SCREEN READING ON", "Send to OpenRouter only when you press Send", "flux-ai-client", "flux-ai-context"],
     "src/components/FluxAiBadge.qml": ["AI CTRL", "control.state", "ai-panel"],
     "src/modules/Center/CenterContent.qml": ["fluxNotchSwipe", "dashboard-home"],
-    "src/components/FluxOnScreenKeyboard.qml": ["function insert(", "signal submit()", "root.target.remove("],
+    "src/components/FluxOnScreenKeyboard.qml": ["function insert(", "signal submit()", "root.target.remove(", "flux-keytype", "flux-dictate", "suggestions"],
+    "src/windows/FluxKeyboardOverlay.qml": ["keyboardFocus", "keyboard.mode", "kbd-state.json", "Popups.keyboardOpen", "FluxOnScreenKeyboard"],
     "src/services/ReleaseService.qml": ["Flux: no Rime OS release update check", "running: false"],
     "src/services/UpdateStateService.qml": ["Flux: no update-checker re-arm polling", "running: false"],
     "src/popups/WifiTab.qml": ["/usr/local/bin/flux-wifi", "iwctl", "Flux: Wi-Fi uses iwd"],
@@ -400,7 +402,14 @@ required=(
   tests/test-rollback.sh tests/qemu-idle.sh tests/measure-app-ram.sh tests/test-onedrive.sh
   rootfs/etc/skel/.config/niri/config.kdl rootfs/etc/skel/.config/flux/browser
   rootfs/usr/share/flux/wallpapers/flux-default.png
-  shell/patches/apply.sh shell/patches/overlays/FluxOnScreenKeyboard.qml
+  shell/patches/apply.sh shell/patches/overlays/FluxOnScreenKeyboard.qml shell/patches/overlays/FluxKeyboardOverlay.qml
+  rootfs/usr/local/bin/flux-kbd-detect rootfs/usr/local/bin/flux-keyboard rootfs/usr/local/bin/flux-keytype
+  rootfs/usr/local/bin/flux-dictate rootfs/usr/local/bin/flux-ai-pick rootfs/usr/local/bin/flux-backup
+  rootfs/usr/local/bin/flux-help rootfs/usr/local/bin/flux-tour rootfs/usr/local/bin/flux-battery-check
+  rootfs/usr/share/flux/applications/flux-help.desktop rootfs/usr/share/flux/applications/flux-tour.desktop
+  docs/setup-ux.md tests/test-setup-ux.sh installer/calamares/branding/flux/stylesheet.qss
+  link/ios/FluxLink/LinkState.swift link/ios/FluxLink/FluxLinkAPI.swift link/ios/FluxLink/Discovery.swift
+  link/ios/FluxLink/QRScannerView.swift link/ios/FluxLink/Info.plist link/ios/FluxLink.xcodeproj/project.pbxproj
   shell/patches/overlays/flux-default.png
   shell/upstream/shell.qml shell/upstream/LICENSE
   profiles/flux/profiledef.sh profiles/flux/packages.x86_64 profiles/flux/pacman.conf
@@ -905,6 +914,28 @@ if grep -q 'studioOpen' shell/patches/overlays/FluxShotEditor.qml && grep -q '"p
   pass "shot editor opens Studio and Pin, and the screenshot CLI calls the engine"
 else
   bad "shot editor or screenshot CLI wiring missing"
+fi
+
+# ── 11f. Setup UX: touch keyboard, dictation, AI pick, backup, help, tour, Link
+if bash tests/test-setup-ux.sh >"$TMP/setupux.log" 2>&1; then
+  pass "setup UX tests (keyboard detector, dictation, AI picker, backup, help, tour, Flux Link, iOS, wiring)"
+else
+  bad "setup UX tests:"; cat "$TMP/setupux.log" >&2
+fi
+if grep -q 'surface_aggregator_registry' profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf && grep -q 'ipts' profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf && grep -q 'flux-kbd-detect watch' profiles/flux/airootfs/etc/xdg/openbox/autostart && grep -q 'flux-kbd-detect' tools/build-iso.sh && grep -q 'min-height: 48px' installer/calamares/branding/flux/stylesheet.qss; then
+  pass "live image initramfs, autostart, build and Calamares style are touch-first"
+else
+  bad "setup touch wiring missing"
+fi
+if grep -q '^qrencode$' packages/base.list && grep -q '^qrencode$' profiles/flux/packages.x86_64 && grep -q 'flux-kbd-detect watch' rootfs/usr/local/bin/flux-autostart && grep -q 'flux-tour' rootfs/usr/local/bin/flux-firstlogin && grep -q 'flux-ai-pick' rootfs/usr/local/bin/flux-studio; then
+  pass "qrencode, keyboard detector autostart, first-login tour and AI picker wiring are present"
+else
+  bad "setup UX wiring missing"
+fi
+if grep -q 'flux-kbd-detect' docs/setup-ux.md && grep -q 'whisper.cpp' docs/setup-ux.md && grep -q 'vosk' docs/setup-ux.md && grep -q 'flux-ai-pick' docs/ai.md && grep -q 'reduce_motion' docs/setup-ux.md && grep -q 'flux-kbd-detect' docs/surface-pro-9.md && grep -q 'LAN auto-discovery' docs/flux-link.md; then
+  pass "setup UX docs cover keyboard, dictation, AI picker, backup, help, tour and Flux Link"
+else
+  bad "setup UX docs incomplete"
 fi
 
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────

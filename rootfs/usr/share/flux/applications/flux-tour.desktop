@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Tour
+Comment=Short walk through theme, keyboard, touch, camera, mic and AI
+Exec=/usr/local/bin/flux-tour
+Icon=/usr/share/flux/icons/flux-setup.svg
+Terminal=false
+Categories=Utility;

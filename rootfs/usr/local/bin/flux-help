@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# flux-help — the Flux Help app: offline handbook, shortcuts, gestures and a fix-it flow.
+# usage: flux-help [list | TOPIC | search WORD | shortcuts | gestures | fix [PROBLEM]]
+set -euo pipefail
+
+TOPICS="getting-started touch keyboard gestures shortcuts ai link shots studio apps troubleshooting fix"
+
+show() {
+  case "$1" in
+  getting-started) cat <<'EOF'
+# Getting started
+1. Wi-Fi: tap the network area in the bottom bar, or run: flux-wifi-menu
+2. Flux tour: flux-tour        First-run walk through theme, keyboard, touch, camera and AI.
+3. Setup: flux-setup           Wi-Fi, AI key, optional tool groups.
+4. Settings: flux settings     Look, keybinds, modes, keyboard, Flux Link, backup, updates.
+5. Help: flux-help search WORD Offline. Works with no network.
+The centre notch opens the dashboard. Swipe up from the bottom centre for the keyboard.
+EOF
+    ;;
+  touch) cat <<'EOF'
+# Touch and the screen
+- Tap, scroll and drag work anywhere. The Surface Pro 9 touchscreen needs the linux-surface kernel and iptsd.
+- Swipe up from the bottom centre: on-screen keyboard.
+- Swipe in from the right edge: Wi-Fi and network panel.
+- Swipe down on the centre notch: dashboard.
+- Three-finger tap on the touchpad: radial pie menu (snap, copy, paste, screenshot, AI wheel, quick note).
+- Auto-rotate follows the tablet. Keep it still with: flux rotate lock
+- The on-screen keyboard shows by itself when no USB, Type Cover or Bluetooth keyboard is attached.
+  Check: flux-kbd-detect status     Toggle: flux-keyboard     Auto off: flux-keyboard auto off
+- Keys are 48 px or larger in touch mode. Keyboard and touch both reach every feature.
+EOF
+    ;;
+  keyboard) cat <<'EOF'
+# Keyboards
+- Flux on-screen keyboard: styled with the current Flux theme (panel colour, accent, radius 20).
+  Keys: QWERTY, numbers row, symbols, shift, caps, backspace, enter, space, tab, arrows, hide, paste.
+  Emoji key: tap for emoji. Long press: Flux AI wheel. Microphone key: local dictation (flux-dictate).
+  Drag the handle to move it. The resize handle changes size. Docked (bottom) or floating.
+- Auto rules: shows when no keyboard is attached (USB, Type Cover or Bluetooth); hides when one connects.
+  Settings: flux settings -> Keyboard.   Prefs: keyboard.mode (auto|always|never), keyboard.size, keyboard.sound.
+- Microsoft Designer Compact Bluetooth keyboard (21Y-00063): detected as a Bluetooth keyboard.
+  Its emoji key opens the Flux AI wheel. Check a key with: flux keycode
+- Dictation: whisper.cpp with the small model, local only; vosk is the fallback. Check: flux-dictate status
+- Live installer: Onboard is used and follows the same attached-keyboard rule.
+EOF
+    ;;
+  gestures) cat <<'EOF'
+# Gestures
+- Bottom centre swipe up: keyboard on or off.
+- Right edge swipe: network panel. Left edge tap or swipe: power menu.
+- Notch swipe down: dashboard. Three-finger touchpad tap: radial pie.
+Generic gestures: flux-prefs set radial.action snap|copy|paste|screenshot|screenshot-ai|ai-wheel|quick-note|panic|mode
+EOF
+    ;;
+  shortcuts) cat <<'EOF'
+# Keyboard shortcuts
+Designer Compact Keyboard (21Y-00063) special keys (change with: flux keys set NAME KEY):
+  Emoji key (F20)      Flux AI wheel
+  Snipping key (Print) Screenshot area
+  Search key           Command palette
+  Lock key             Lock the screen
+  Mod+N                Quick note
+SUPER shortcuts (niri):
+  SUPER+Space          Command palette (search settings and commands)
+  SUPER+E              Emoji picker
+  SUPER+A              AI wheel
+  SUPER+Shift+A        Flux AI side panel
+  SUPER+Alt+A          AI Start (OpenRouter chat and Freebuff)
+  SUPER+N              Quick note
+  SUPER+Shift+X        Panic screen (stops AI control)
+  SUPER+Ctrl+Shift+X   Stop AI control and helper at once
+  SUPER+Shift+R        Rotation lock on or off
+  SUPER+Return         Terminal
+  SUPER+K              Keyboard shortcuts sheet
+  SUPER+L              Lock
+  SUPER+A              AI wheel
+  SUPER+Shift+A        AI panel
+  SUPER+Space          Palette
+Show your own binds: flux keys show
+EOF
+    ;;
+  ai) cat <<'EOF'
+# Flux AI
+- Model picker: local model first, then OpenRouter, then Freebuff.
+  See it: flux ai model      Change it: flux ai model set local NAME | set openrouter MODEL | set freebuff | reset
+- OpenRouter key: flux ai setup (kept in the encrypted system keyring; never in a plain file).
+- AI wheel: SUPER+A or the emoji key. Flux AI panel: SUPER+Shift+A. AI control is off by default.
+- Flux Studio and Flux Link use the same picker (flux-ai-pick) for translate, second opinion, chat and jobs.
+- Local dictation and captions stay on this computer (whisper.cpp small model, vosk fallback).
+EOF
+    ;;
+  link) cat <<'EOF'
+# Flux Link (iPad and iPhone)
+- Pair: flux link pair NAME. It shows a 6-digit code and a QR code. Scan the QR in the Flux Link app, or type the code.
+- Find the PC: the app discovers Flux Link on the local network by itself. Manual: flux link discover
+- Devices: flux link devices. Rename: flux link device NAME rename NEW. Revoke: flux link device NAME revoke
+- Send: flux link send --to NAME FILE | --text TEXT | --link URL. If the device is away, the item waits in the queue.
+  Queue: flux link queue list|flush
+- Shared clipboard: flux link clipboard set|get|clear (it is the same clipboard text on the PC and the device).
+- Inbox: files and links from the device land in ~/FluxLink/inbox. Inbox list: flux link inbox list
+- Serve: flux link serve. Status: flux link status
+- The iOS app is in link/ios. Build it in Xcode on a Mac for iPadOS 16+ (iPad 5) and iOS 16+ (iPhone SE 3).
+- RAM is not shared: jobs run on the device in its own memory. iOS limits each app's memory.
+EOF
+    ;;
+  shots) cat <<'EOF'
+# Flux Shots and Studio
+- Screenshot: snipping key or flux-screenshot area|full|window|delayed N|scroll
+- Edit: flux-screenshot editor. Studio video editor: flux-studio (or flux screenshot studio FILE).
+- Share: copy, Flux Link file link, mail, Flux AI, folder. Send to iPad or iPhone: flux link send --to NAME FILE
+- Recorder: flux-screenshot record start [mic] [system] [webcam] | pause | resume | stop
+More: docs/shots-studio.md
+EOF
+    ;;
+  studio) cat <<'EOF'
+# Flux Studio (video editor)
+- flux studio new NAME | import FILE | export PROJECT --res 1080p --ar 16:9 --format mp4 | export run JOB
+- Edit by prompt: flux studio ai-edit PROJECT "trim the start and add captions"
+- Captions: local speech-to-text, SRT import/export, presets bold, karaoke, boxed, subtitle, translate.
+- Full command list: flux studio help
+EOF
+    ;;
+  apps) cat <<'EOF'
+# Apps
+- Flux Files (flux files), Flux Office (flux office), Flux Browser (flux browser open), Flux Camera (flux camera),
+  Flux Monitor (flux monitor), Flux Shots, Flux Studio, Flux Red (flux red, authorised testing only),
+  Flux Link, Flux Settings (flux settings), Flux Help (flux help).
+- Same header and back button: every Flux window has the title bar, back arrow and search where there are lists.
+- Reset one app to defaults: flux reset-app NAME (browser, office, files, camera, monitor, shots, studio, link).
+- Backup the setup: flux-backup export. Restore: flux-backup import FILE. Update check: flux-backup check
+EOF
+    ;;
+  troubleshooting) cat <<'EOF'
+# Troubleshooting
+- No keyboard on screen: flux-kbd-detect status. If a keyboard is listed that you do not use,
+  flux-keyboard show. Check the toggle: flux settings -> Keyboard -> On-screen keyboard.
+- Keys do not type into an app: the overlay uses wtype. Run: flux-keytype status; install wtype if missing.
+  On the lock screen the keyboard is drawn inside the lock surface and types into the password box.
+- Touchscreen dead: systemctl status iptsd; uname -r must contain "surface"; sudo flux boot apply
+- Wi-Fi: flux-wifi status, flux-wifi list scan. Bluetooth: bluetoothctl devices Connected
+- Dictation does nothing: flux-dictate status. AI fails: flux ai model, flux ai status.
+- Flux Link cannot find the PC: same Wi-Fi network? PRESS: flux link discover. Firewall blocks UDP 8766 or TCP 8765:
+  flux firewall status
+- Memory high: flux perf. Idle target is 600 MiB. flux settings -> System.
+- Updates: flux-backup check (checks only). Install with: flux update
+EOF
+    ;;
+  fix) fix_flow "${2:-}" ;;
+  *)
+    echo "flux-help: unknown topic '$1'. Topics: $TOPICS" >&2
+    return 2 ;;
+  esac
+}
+
+fix_flow() {
+  local problem="${1:-}"
+  if [ -z "$problem" ]; then
+    cat <<'EOF'
+# Fix a problem
+Run: flux-help fix PROBLEM          with one of:
+  touchscreen | keyboard | wifi | bluetooth | audio | ai | link | memory | screen | updates
+Or run the whole check: flux doctor
+EOF
+    return 0
+  fi
+  case "$problem" in
+    touchscreen|touch)
+      /usr/local/bin/flux doctor 2>/dev/null | sed -n '/Surface/,$p' || true
+      echo "Check: linux-surface kernel, iptsd active, calibration file. Run: sudo flux boot apply" ;;
+    keyboard)
+      /usr/local/bin/flux-kbd-detect status 2>/dev/null || true
+      /usr/local/bin/flux-keyboard status 2>/dev/null || true
+      echo "Fix: flux-keyboard show. If keys do not type: install wtype (sudo pacman -S wtype)." ;;
+    wifi)
+      /usr/local/bin/flux-wifi status 2>/dev/null || true
+      echo "Fix: open the network panel (right edge swipe) or run: flux-wifi-menu" ;;
+    bluetooth)
+      echo "Connected keyboards:"; bluetoothctl devices Connected 2>/dev/null || echo "  (bluetoothctl not available)"
+      echo "Fix: pair again with: bluetoothctl scan on, then pair ADDRESS" ;;
+    audio)
+      command -v wpctl >/dev/null 2>&1 && wpctl status 2>/dev/null | sed -n '1,20p' || echo "PipeWire (wpctl) is not available."
+      echo "Fix: flux settings -> Sound. Pick the output and input devices." ;;
+    ai)
+      /usr/local/bin/flux-ai-pick status 2>/dev/null || true
+      echo "Fix: flux ai setup (OpenRouter key) or flux ai model set local NAME" ;;
+    link)
+      /usr/local/bin/flux-link status 2>/dev/null || true
+      echo "Fix: same Wi-Fi? Run flux link discover. Allow TCP 8765 and UDP 8766 in the firewall." ;;
+    memory)
+      free -m | sed -n '1,2p'
+      echo "Fix: flux settings -> System -> Optimise. Target is 600 MiB idle." ;;
+    screen)
+      /usr/local/bin/flux-rotate status 2>/dev/null || true
+      /usr/local/bin/flux brightness status 2>/dev/null || true
+      echo "Fix: flux rotate unlock, then rotate the tablet." ;;
+    updates)
+      /usr/local/bin/flux-backup check ;;
+    *) echo "flux-help: no fix guide for '$problem'. Try: flux-help fix (list)" >&2; return 2 ;;
+  esac
+}
+
+all_text() { local t; for t in $TOPICS; do [ "$t" = fix ] && continue; show "$t"; done; }
+
+cmd="${1:-list}"
+case "$cmd" in
+  list|topics) echo "Topics: $TOPICS"; echo "Usage: flux-help TOPIC | flux-help search WORD | flux-help fix PROBLEM" ;;
+  search)
+    word="${2:-}"
+    [ -n "$word" ] || { echo "usage: flux-help search WORD" >&2; exit 2; }
+    if all_text | grep -in -- "$word" | head -20 | grep -q .; then
+      all_text | grep -in -- "$word" | head -20
+    else
+      echo "No match for '$word'. Topics: $TOPICS"
+      echo "Next step: try a simpler word, for example: keyboard, wifi, touch, link, ai."
+      exit 1
+    fi ;;
+  shortcuts|gestures) show "$cmd" ;;
+  fix) fix_flow "${2:-}" ;;
+  help|-h|--help) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) show "$cmd" ;;
+esac

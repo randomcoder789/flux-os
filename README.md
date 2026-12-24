@@ -95,7 +95,7 @@ You can test Flux on the Surface before you install anything. **The live USB doe
 1. Boot the USB as described above.
 2. The Flux live desktop starts and opens the installer (Calamares). To test the desktop first, close the installer window with its **X** button or **Alt + F4**. To open it again, right-click the desktop, open **Terminal**, and run `sudo -E calamares`.
 3. Test these things in the live session:
-   - **Touchscreen and on-screen keyboard:** tap buttons and text fields. The **Onboard** keyboard types into text fields. If it is hidden, run `onboard` in a terminal or use its panel icon.
+   - **Touchscreen and on-screen keyboard:** tap buttons and text fields. The **Flux keyboard** (styled to the Flux theme) opens by itself when no USB, Type Cover or Bluetooth keyboard is attached. Swipe up from the bottom edge or run `flux keyboard` to show it by hand. In the live image the detector starts from `openbox/autostart`; on the installed system from `flux-autostart`.
    - **Bluetooth:** click the Bluetooth icon in the bottom panel (Blueman), power on the adapter, and pair a device. Blueman is for pairing only.
    - **Wi-Fi:** right-click the desktop and choose **Wi-Fi networks** (`flux-wifi-menu`). Wi-Fi uses iwd + systemd-networkd, not NetworkManager.
       - **Type Cover keyboard and trackpad:** type in a terminal, move the pointer, tap to click, two-finger scroll and right-click.
@@ -106,7 +106,7 @@ If something fails in the live session, note it in `docs/test-plan.md` before yo
 
 ## Install Flux beside Windows
 
-1. Start the live USB. Wait for the desktop and the Flux installer. Touch works. The **Onboard** keyboard is shown on the desktop. If it is hidden, open it from the panel or run `onboard` in a terminal.
+1. Start the live USB. Wait for the desktop and the Flux installer. Touch works. The **Flux keyboard** shows on the desktop when no keyboard is attached. If it is hidden, open it from the panel or run `flux-keyboard show` in a terminal.
 2. Use the **Bluetooth** icon on the bottom panel if you want a Bluetooth keyboard or mouse during setup. Right-click the desktop and choose **Wi-Fi networks** to join Wi-Fi. The base install does not need Wi-Fi, but it makes setup easier.
 3. In Calamares, choose language, keyboard, and time zone. **Perth** is the default.
 4. On the **Partitions** page:

@@ -1,36 +1,109 @@
 #!/usr/bin/env bash
-# flux-keyboard — show, hide, or toggle the Wayland on-screen keyboard (wvkbd).
+# flux-keyboard — show, hide or toggle the on-screen keyboard.
+#
+# On the installed Flux desktop the Flux keyboard overlay in the shell is used
+# (theme colours, 48 px keys, emoji key opens the Flux AI wheel). On the live
+# installer (X11, openbox) Onboard is used. wvkbd is the fallback when the
+# shell is not running.
+#
+# usage: flux-keyboard [show|hide|toggle|status|auto on|off]
+#   --auto   called by flux-kbd-detect (ignored when keyboard.auto is off)
 set -euo pipefail
 
-KEYBOARD="${FLUX_KEYBOARD:-wvkbd-mobintl}"
-PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/flux-wvkbd.pid"
+STATE_DIR="${XDG_RUNTIME_DIR:-/tmp}/flux"
+STATE="$STATE_DIR/kbd-visible"
+ONBOARD_PID="$STATE_DIR/flux-onboard.pid"
+WVKBD_PID="$STATE_DIR/flux-wvkbd.pid"
+PREFS="${FLUX_PREFS_BIN:-/usr/local/bin/flux-prefs}"
+SHELL_DIR="${FLUX_SHELL_DIR:-/usr/share/rime-shell}"
+mkdir -p "$STATE_DIR" 2>/dev/null || true
 
-running() {
-  [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+backend() {
+  if [ -n "${FLUX_KEYBOARD_BACKEND:-}" ]; then printf '%s\n' "$FLUX_KEYBOARD_BACKEND"; return; fi
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && pgrep -x quickshell >/dev/null 2>&1; then
+    printf 'shell\n'; return
+  fi
+  if [ -n "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v onboard >/dev/null 2>&1; then
+    printf 'onboard\n'; return
+  fi
+  if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v "${FLUX_KEYBOARD:-wvkbd-mobintl}" >/dev/null 2>&1; then
+    printf 'wvkbd\n'; return
+  fi
+  if command -v onboard >/dev/null 2>&1; then printf 'onboard\n'; return; fi
+  printf 'none\n'
+}
+
+visible() { [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "1" ]; }
+
+shell_ipc() {
+  quickshell -c "$SHELL_DIR" ipc call keyboard-overlay "$1" >/dev/null 2>&1
 }
 
 show_kb() {
-  if running; then
-    # wvkbd toggles visibility with SIGUSR1 only when started with -S? Use
-    # SIGUSR2 for show/hide if available; this build starts hidden below.
-    return 0
-  fi
-  command -v "$KEYBOARD" >/dev/null 2>&1 || { printf 'flux-keyboard: wvkbd is not installed\n' >&2; exit 1; }
-  setsid "$KEYBOARD" -L 280 >/dev/null 2>&1 &
-  printf '%s\n' "$!" > "$PIDFILE"
+  case "$(backend)" in
+    shell)
+      shell_ipc show || return 1
+      # Older shells without the overlay target fall back to wvkbd.
+      if [ -x "${FLUX_KEYBOARD:-wvkbd-mobintl}" ] || command -v "${FLUX_KEYBOARD:-wvkbd-mobintl}" >/dev/null 2>&1; then :; fi
+      ;;
+    onboard)
+      if ! pgrep -x onboard >/dev/null 2>&1; then
+        setsid onboard >/dev/null 2>&1 &
+        printf '%s\n' "$!" > "$ONBOARD_PID"
+      fi
+      ;;
+    wvkbd)
+      if ! { [ -f "$WVKBD_PID" ] && kill -0 "$(cat "$WVKBD_PID" 2>/dev/null)" 2>/dev/null; }; then
+        command -v "${FLUX_KEYBOARD:-wvkbd-mobintl}" >/dev/null 2>&1 || { echo "flux-keyboard: wvkbd is not installed. Install it with: sudo pacman -S wvkbd" >&2; return 1; }
+        setsid "${FLUX_KEYBOARD:-wvkbd-mobintl}" -L 280 >/dev/null 2>&1 &
+        printf '%s\n' "$!" > "$WVKBD_PID"
+      fi
+      ;;
+    none)
+      echo "flux-keyboard: no on-screen keyboard backend found. Run: sudo pacman -S wvkbd (or start the Flux shell)" >&2
+      return 1
+      ;;
+  esac
+  printf '1\n' > "$STATE"
 }
 
 hide_kb() {
-  if running; then
-    kill "$(cat "$PIDFILE")" 2>/dev/null || true
-    rm -f "$PIDFILE"
-  fi
+  case "$(backend)" in
+    shell) shell_ipc hide || true ;;
+    onboard)
+      if [ -f "$ONBOARD_PID" ]; then kill "$(cat "$ONBOARD_PID" 2>/dev/null)" 2>/dev/null || true; rm -f "$ONBOARD_PID"; fi
+      pkill -x onboard 2>/dev/null || true
+      ;;
+    wvkbd)
+      if [ -f "$WVKBD_PID" ]; then kill "$(cat "$WVKBD_PID" 2>/dev/null)" 2>/dev/null || true; rm -f "$WVKBD_PID"; fi
+      ;;
+  esac
+  printf '0\n' > "$STATE"
 }
 
-case "${1:-toggle}" in
+cmd="${1:-toggle}"
+auto=0
+[ "${2:-}" = "--auto" ] && auto=1
+if [ "$auto" = "1" ] && [ "$cmd" = "show" ]; then
+  [ "$("$PREFS" get keyboard.auto 2>/dev/null || echo true)" = "true" ] || exit 0
+  [ "$("$PREFS" get keyboard.mode 2>/dev/null || echo auto)" = "never" ] && exit 0
+fi
+case "$cmd" in
   show) show_kb ;;
   hide) hide_kb ;;
   toggle)
-    if running; then hide_kb; else show_kb; fi ;;
-  *) printf 'usage: flux-keyboard [show|hide|toggle]\n' >&2; exit 2 ;;
+    if visible; then hide_kb; else show_kb; fi ;;
+  status)
+    att=$("${FLUX_KBD_DETECT:-$(command -v flux-kbd-detect 2>/dev/null || echo /usr/local/bin/flux-kbd-detect)}" status 2>/dev/null || echo "unknown")
+    printf 'keyboard: backend=%s visible=%s\n' "$(backend)" "$(visible && echo yes || echo no)"
+    printf 'auto: %s mode: %s\n' "$("$PREFS" get keyboard.auto 2>/dev/null || echo true)" "$("$PREFS" get keyboard.mode 2>/dev/null || echo auto)"
+    printf 'physical: %s\n' "$att" ;;
+  auto)
+    case "${2:-}" in
+      on) "$PREFS" set keyboard.auto true ;;
+      off) "$PREFS" set keyboard.auto false ;;
+      *) echo "usage: flux-keyboard auto on|off" >&2; exit 2 ;;
+    esac ;;
+  *)
+    echo "usage: flux-keyboard [show|hide|toggle|status|auto on|off]" >&2; exit 2 ;;
 esac

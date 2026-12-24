@@ -240,6 +240,7 @@ PanelWindow {
         if (root.shotPath === "") { root.message = "No shot open"; return }
         opProc.kind = "share"
         if (via === "link") opProc.run([root.shotBin, "share", root.shotPath, "link"])
+        else if (via === "device") opProc.run([root.shotBin, "share", root.shotPath, "device"])
         else if (via === "mail") opProc.run([root.shotBin, "share", root.shotPath, "mail"])
         else root.message = "Unknown share target"
     }
@@ -355,6 +356,7 @@ PanelWindow {
                         { key: "pick", label: "Pick", w: 54 },
                         { key: "ruler", label: "Ruler", w: 60 },
                         { key: "link", label: "Flux Link", w: 82 },
+                        { key: "device", label: "Send to iPad", w: 90 },
                         { key: "mail", label: "Mail", w: 54 },
                         { key: "studio", label: "Studio", w: 64 }
                     ]
@@ -379,6 +381,7 @@ PanelWindow {
                                     case "pick": root.runRead("pick"); break
                                     case "ruler": root.runRead("ruler"); break
                                     case "link": root.shareVia("link"); break
+                                    case "device": root.shareVia("device"); break
                                     case "mail": root.shareVia("mail"); break
                                     case "studio": Quickshell.execDetached(["/usr/local/bin/flux-screenshot", "studio"]); root.close(); break
                                 }

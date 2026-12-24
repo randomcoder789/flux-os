@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# flux-battery-check — warn before install when the battery is under 30%.
+# Used by the live installer session and by flux setup.
+set -euo pipefail
+
+pct="${FLUX_BATTERY_LEVEL:-}"
+if [ -z "$pct" ]; then
+  for f in /sys/class/power_supply/BAT*/capacity /sys/class/power_supply/battery/capacity; do
+    if [ -r "$f" ]; then pct="$(cat "$f")"; break; fi
+  done
+fi
+if [ -z "$pct" ]; then
+  echo "battery: no battery found (desktop or mains power)"
+  exit 0
+fi
+pct="${pct%%%}"
+if [ "$pct" -lt 30 ] 2>/dev/null; then
+  msg="Battery is at ${pct}%. Plug in the charger before you install. If the tablet turns off during install, the disk can be left half-written."
+  echo "battery: ${pct}% LOW — $msg"
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ "${FLUX_BATTERY_QUIET:-}" != "1" ] && command -v zenity >/dev/null 2>&1; then
+    zenity --warning --title="Flux installer" --width=460 --text="$msg" >/dev/null 2>&1 || true
+  fi
+else
+  echo "battery: ${pct}% (ok)"
+fi

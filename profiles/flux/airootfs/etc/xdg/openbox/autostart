@@ -2,7 +2,14 @@
 tint2 &
 blueman-applet &
 /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 &
-onboard &
+# Flux on-screen keyboard: styled to the Flux theme, shown when no USB, Type
+# Cover or Bluetooth keyboard is attached. Winds down to the backend below.
+/usr/local/bin/flux-kbd-detect watch &
+# Warn early when the battery is too low to finish an install.
+/usr/local/bin/flux-battery-check &
+
+# Keep onboard as the X11 typing backend when flux-keyboard needs it.
+onboard --hidden &
 
 # Give X and the applets a moment, then open Calamares. The log is kept for
 # the "Send log" button in the finished page.

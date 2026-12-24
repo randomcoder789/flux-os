@@ -82,6 +82,7 @@ QtObject {
     readonly property real fontScale: root.data.font_scale !== undefined ? Number(root.data.font_scale) : 1.0
     readonly property string wallpaper: root.data.wallpaper || "/usr/share/flux/wallpapers/midnight-blue.png"
     readonly property bool animation: root.data.animation === true
+    readonly property bool reduceMotion: root.data.reduce_motion === true
     readonly property bool touchMode: root.data.touch_mode === true
     readonly property bool widgets: root.data.widgets === true
     readonly property string taskbarStyle: root.data.taskbar || "flat"

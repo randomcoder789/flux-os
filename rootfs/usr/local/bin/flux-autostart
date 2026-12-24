@@ -50,6 +50,12 @@ if [ -x /usr/local/bin/flux-touchd ] && [ "$(/usr/local/bin/flux-prefs get radia
   /usr/local/bin/flux-touchd >/dev/null 2>&1 &
 fi
 
+# On-screen keyboard auto rule: show the Flux keyboard when no USB, Type Cover
+# or Bluetooth keyboard is attached; hide it when one connects. Small loop.
+if [ -x /usr/local/bin/flux-kbd-detect ] && ! pgrep -u "$USER" -f 'flux-kbd-detect watch' >/dev/null 2>&1; then
+  /usr/local/bin/flux-kbd-detect watch >/dev/null 2>&1 &
+fi
+
 if ! command -v quickshell >/dev/null 2>&1; then
   printf 'flux-autostart: quickshell is missing; the shell cannot start\n' >"$STATE_DIR/flux-shell.log"
   exit 1

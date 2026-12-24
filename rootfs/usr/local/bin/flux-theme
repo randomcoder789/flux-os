@@ -91,6 +91,7 @@ DEFAULTS = {
         "font_scale": 1.0,
         "wallpaper": PRESETS[DEFAULT_PRESET]["wallpaper"],
         "animation": False,
+        "reduce_motion": False,
         "touch_mode": False,
         "widgets": False,
         "taskbar": "flat",
@@ -110,7 +111,8 @@ ALIASES = {
     "blur_strength": "appearance.blur", "radius": "appearance.radius",
     "corner_radius": "appearance.radius", "bar_height": "appearance.bar_height",
     "font_scale": "appearance.font_scale", "wallpaper": "appearance.wallpaper",
-    "animation": "appearance.animation", "touch_mode": "appearance.touch_mode",
+    "animation": "appearance.animation", "reduce_motion": "appearance.reduce_motion",
+    "touch_mode": "appearance.touch_mode",
     "widgets": "appearance.widgets", "items": "bar.items",
     "bar_items": "bar.items", "name": "mode.name",
     "preset": "appearance.preset", "theme": "appearance.preset",
@@ -326,7 +328,8 @@ def resolved(data: dict) -> dict:
         "bar_height": int(a.get("bar_height", 44)),
         "font_scale": float(a.get("font_scale", 1.0)),
         "wallpaper": wallpaper,
-        "animation": anim,
+        "animation": anim and not bool(a.get("reduce_motion", False)),
+        "reduce_motion": bool(a.get("reduce_motion", False)),
         "touch_mode": bool(a.get("touch_mode", False)),
         "widgets": bool(a.get("widgets", False)),
         "taskbar": taskbar,
@@ -495,6 +498,7 @@ def clamp(data: dict) -> None:
     a["font_scale"] = max(0.8, min(1.5, float(a.get("font_scale", 1.0))))
     a["center_width"] = max(120, min(900, int(a.get("center_width", 300))))
     a["border_softness"] = max(0.0, min(0.9, float(a.get("border_softness", 0.60))))
+    a["reduce_motion"] = bool(a.get("reduce_motion", False))
     for app in APPS:
         data.setdefault("apps", {})
         if str(data["apps"].get(app, "system")) not in PRESETS and str(data["apps"].get(app)) != "system":

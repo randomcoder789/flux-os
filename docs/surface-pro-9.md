@@ -37,6 +37,8 @@ Set in `/etc/flux/boot.toml` and written to the systemd-boot entry:
 
 `/etc/mkinitcpio.conf.d/flux-surface.conf` adds `pinctrl_tigerlake` to `MODULES`. Without it, the power and volume buttons can fail because `soc_button_array` loads before the pin controller. The build also adds `i915` to `MODULES` so the display comes up early with the encrypted or multi-disk boot path.
 
+The **live image** initramfs (`profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf`) adds `surface_aggregator`, `surface_aggregator_registry`, `surface_aggregator_hub`, `surface_hid_core`, `surface_hid`, `surface_hid_device` and `ipts` to `MODULES`. This makes the Surface Pro 9 touchscreen and Type Cover work during boot, in Flux Setup and in the Calamares installer, before the installed system starts. The live session starts `flux-kbd-detect watch` in `openbox/autostart`: it shows the Flux keyboard when no USB, Type Cover or Bluetooth keyboard is attached (see `docs/setup-ux.md`).
+
 The initramfs is rebuilt after install and after kernel updates. The `linux-surface` preset writes `/boot/initramfs-linux-surface.img` (and a fallback image by default). The boot entry uses the non-fallback image. If the EFI System Partition is small, the installer checks free space before copying anything to it and stops with a message if there is not enough room.
 
 ## Touch

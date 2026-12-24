@@ -61,6 +61,8 @@ cp -f "$SELF_DIR/overlays/FluxShotEditor.qml" "$DEST/src/windows/FluxShotEditor.
 cp -f "$SELF_DIR/overlays/FluxStudio.qml" "$DEST/src/windows/FluxStudio.qml"
 cp -f "$SELF_DIR/overlays/FluxPin.qml" "$DEST/src/windows/FluxPin.qml"
 cp -f "$SELF_DIR/overlays/FluxRecPill.qml" "$DEST/src/components/FluxRecPill.qml"
+# Flux touch keyboard overlay: Flux styled, auto-shows when no keyboard is attached.
+cp -f "$SELF_DIR/overlays/FluxKeyboardOverlay.qml" "$DEST/src/windows/FluxKeyboardOverlay.qml"
 
 python - "$DEST" <<'PY'
 from pathlib import Path
@@ -128,6 +130,9 @@ patch("src/windows/Lockscreen.qml", [
         '                // Flux: QML keys inside the lock surface.\n'
         '                FluxOnScreenKeyboard {\n'
         '                    id: fluxKeyboard\n'
+        '                    anchors.horizontalCenter: parent.horizontalCenter\n'
+        '                    anchors.bottom: parent.bottom\n'
+        '                    anchors.bottomMargin: 12\n'
         '                    visible: surface.keyboardOpen && surface._card > 0.6\n'
         '                    opacity: surface._card\n'
         '                    target: passwordInput\n'
@@ -157,8 +162,24 @@ patch("src/state/IpcManager.qml", [
         '    property var keyboard: IpcHandler {\n'
         '        target: "keyboard-toggle"\n'
         '        function toggle(): string {\n'
-        '            Quickshell.execDetached(["flux-keyboard", "toggle"])\n'
-        '            return "keyboard toggled"\n'
+        '            Popups.keyboardOpen = !Popups.keyboardOpen\n'
+        '            return Popups.keyboardOpen ? "keyboard shown" : "keyboard hidden"\n'
+        '        }\n'
+        '    }\n'
+        '    // Flux: FluxKeyboardOverlay show/hide/toggle (called by flux-keyboard).\n'
+        '    property var keyboardOverlay: IpcHandler {\n'
+        '        target: "keyboard-overlay"\n'
+        '        function show(): string {\n'
+        '            Popups.keyboardOpen = true\n'
+        '            return "keyboard shown"\n'
+        '        }\n'
+        '        function hide(): string {\n'
+        '            Popups.keyboardOpen = false\n'
+        '            return "keyboard hidden"\n'
+        '        }\n'
+        '        function toggle(): string {\n'
+        '            Popups.keyboardOpen = !Popups.keyboardOpen\n'
+        '            return Popups.keyboardOpen ? "keyboard shown" : "keyboard hidden"\n'
         '        }\n'
         '    }\n'
         '\n'
@@ -492,6 +513,8 @@ patch("src/state/Popups.qml", [
         '    property string studioPath:      ""\n'
         '    property bool pinOpen:           false\n'
         '    property string pinPath:         ""\n'
+        '    // Flux touch keyboard overlay (FluxKeyboardOverlay).\n'
+        '    property bool keyboardOpen:      false\n'
         '    property bool cheatSheetOpen:    false\n',
     ),
     (
@@ -517,6 +540,7 @@ patch("src/state/Popups.qml", [
         '        studioPath        = ""\n'
         '        pinOpen           = false\n'
         '        pinPath           = ""\n'
+        '        keyboardOpen      = false\n'
         '        cheatSheetOpen    = false\n'
         '        notificationReplyId = null\n',
     ),
@@ -799,6 +823,11 @@ patch("shell.qml", [
         '                        LazyLoader {\n'
         '                            active: Popups.pinOpen\n'
         '                            FluxPin { screen: modelData }\n'
+        '                        }\n'
+        '                        // Flux: touch keyboard overlay, only while it is shown.\n'
+        '                        LazyLoader {\n'
+        '                            active: Popups.keyboardOpen\n'
+        '                            FluxKeyboardOverlay { screen: modelData }\n'
         '                        }\n'
         '                        FluxSnapPreview { screen: modelData }\n',
     ),

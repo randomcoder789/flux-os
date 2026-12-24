@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# flux-keytype — type text or press a key into the focused app (for the on-screen keyboard).
+# Uses wtype (Wayland virtual-keyboard-v1). Fallback: ydotool when its daemon runs.
+# usage: flux-keytype TEXT | flux-keytype --key BackSpace|Return|Tab|Left|Right|Up|Down|Escape|Home|End|Delete
+set -euo pipefail
+
+if [ -n "${FLUX_KEYTYPE_CMD:-}" ]; then exec $FLUX_KEYTYPE_CMD "$@"; fi
+if command -v wtype >/dev/null 2>&1; then
+  if [ "${1:-}" = "--key" ]; then exec wtype -k "${2:?key name}"; fi
+  exec wtype -- "${1:-}"
+fi
+if command -v ydotool >/dev/null 2>&1; then
+  if [ "${1:-}" = "--key" ]; then
+    case "${2:-}" in
+      BackSpace) code=14 ;; Return) code=28 ;; Tab) code=15 ;; Left) code=105 ;;
+      Right) code=106 ;; Up) code=103 ;; Down) code=108 ;; Escape) code=1 ;;
+      Home) code=102 ;; End) code=107 ;; Delete) code=111 ;; *) code=28 ;;
+    esac
+    exec ydotool key "29:$code"
+  fi
+  exec ydotool type -- "${1:-}"
+fi
+echo "flux-keytype: no typing tool found. Next step: install wtype (sudo pacman -S wtype)." >&2
+exit 1

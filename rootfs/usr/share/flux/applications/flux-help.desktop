@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flux Help
+Comment=Offline handbook: shortcuts, gestures, troubleshooting and fixes
+Exec=/usr/local/bin/flux-terminal -e /usr/local/bin/flux-help list
+Icon=/usr/share/flux/icons/flux-settings.svg
+Terminal=false
+Categories=Utility;Documentation;
