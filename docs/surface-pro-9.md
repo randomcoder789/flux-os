@@ -75,7 +75,7 @@ If auto-rotate turns the wrong way, report the direction. Change the mapping in 
 
 ## Pen and Type Cover
 
-Flux does not support the Surface pen: Matt's pen does not work, so there is no pen button, pen configuration or pen package. Touch stays fully supported. The Type Cover keyboard and trackpad need the linux-surface kernel. Flux does not install a separate note-taking app by default; `xournalpp` is on the live USB and in the `schoolwork` group.
+Flux does not support the Surface pen: Matt's pen does not work, so there is no pen button, pen configuration or pen package. Touch stays fully supported. The Type Cover keyboard and trackpad need the linux-surface kernel. Flux does not install a separate note-taking app by default; `xournalpp` is in the `schoolwork` group. It is not in the minimal live installer image.
 
 ## Bluetooth, Wi-Fi, audio
 

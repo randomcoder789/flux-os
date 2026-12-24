@@ -39,7 +39,7 @@ Flux is a daily Linux system for one person and one tablet: Matt's **Surface Pro
 ```text
 USB (BIOS/UEFI)
   -> archiso -> linux-surface kernel + iptsd + firmware
-  -> X11: openbox + tint2 + onboard + flux-wifi-menu + blueman-applet + xournalpp
+  -> X11: openbox + tint2 + onboard + flux-wifi-menu + blueman-applet
   -> live "try it" session (no disk changes until Install is clicked)
   -> Calamares (erase whole disk, or manual free-space install; Windows/EFI protected by Flux patch)
        -> unpacks /usr/share/flux/rootfs.squashfs to the target
@@ -98,7 +98,7 @@ Rime Shell runs from `/usr/share/rime-shell` under niri. The image keeps Rime's 
    - tap the bottom-left corner, or swipe in from the left edge, for the power menu;
    - tap the right edge, or swipe in from the right edge, for network, Bluetooth, audio, and notifications;
    - tap the bottom centre for wallpaper; swipe up from the bottom centre for the on-screen keyboard.
-3. **Surface extras.** `flux-autostart` starts `flux-rotate daemon` (iio-sensor-proxy to niri output transform, with `flux rotate lock` and SUPER + SHIFT + R). niri binds brightness keys and volume keys to `brightnessctl` and `wpctl`. `flux brightness` is a CLI for the slider. logind sleeps on lid close and power key. `iio-sensor-proxy`, `brightnessctl`, `xf86-input-libinput` (live), and `xournalpp` (live and schoolwork) provide the rest. The Surface pen is not supported; touch stays. Details are in `docs/surface-pro-9.md`.
+3. **Surface extras.** `flux-autostart` starts `flux-rotate daemon` (iio-sensor-proxy to niri output transform, with `flux rotate lock` and SUPER + SHIFT + R). niri binds brightness keys and volume keys to `brightnessctl` and `wpctl`. `flux brightness` is a CLI for the slider. logind sleeps on lid close and power key. `iio-sensor-proxy`, `brightnessctl`, `xf86-input-libinput` (live), and `xournalpp` (schoolwork group) provides the rest. The Surface pen is not supported; touch stays. Details are in `docs/surface-pro-9.md`.
 4. **AI hotkey, AI wheel and one button.** SUPER + A (the AI key) and the emoji button on Matt's keyboard (keyd maps it to F20) open the Flux AI wheel (Explain, Fix, Summarise, Rewrite, Screenshot to AI). **SUPER + Alt + A**, the **AI Start** desktop entry, and `flux ai start` open OpenRouter chat and Freebuff together. **SUPER + Space** opens the command palette; the emoji picker is on **SUPER + E**.
 5. **On-screen keyboard.**
    - Normal apps use `wvkbd` (Wayland on-screen keyboard) as a bottom layer. `flux keyboard` toggles it.
