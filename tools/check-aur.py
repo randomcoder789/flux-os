@@ -23,6 +23,7 @@ LOCAL_DIRS = {
     "flux-red": "red",
     "flux-camera": "camera",
     "flux-monitor": "monitor",
+    "flux-code": "code",
 }
 
 

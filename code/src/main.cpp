@@ -44,7 +44,16 @@
 #include <QPainter>
 #include <QKeyEvent>
 #include <QTextStream>
+#include <QTextDocument>
+#include <QTextCursor>
+#include <QTextEdit>
+#include <QTextFormat>
+#include <QFont>
+#include <QColor>
+#include <QVector>
+#include <QPair>
 #include <functional>
+#include <cstdio>
 
 static const QString kTools = QStringLiteral("/usr/local/bin/flux-code-tools");
 
