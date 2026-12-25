@@ -53,6 +53,23 @@ if [ -d /usr/lib/firmware ]; then
   done
 fi
 
+# Rebuild the live initramfs after all packages are installed, then verify it.
+# The archiso hook is the mount handler for the live medium, and memdiskfind
+# comes from syslinux. Without them the ISO drops to an emergency shell.
+mkinitcpio -P
+initrd=/boot/initramfs-linux-surface.img
+[ -r "$initrd" ] || { echo "live initramfs missing: $initrd" >&2; exit 1; }
+lsinitcpio "$initrd" > /tmp/flux-initrd-list
+if ! grep -q 'hooks/archiso' /tmp/flux-initrd-list; then
+  echo "live initramfs is missing the archiso hook (install mkinitcpio-archiso)" >&2
+  exit 1
+fi
+if ! grep -q 'bin/memdiskfind$' /tmp/flux-initrd-list; then
+  echo "live initramfs is missing memdiskfind (install syslinux)" >&2
+  exit 1
+fi
+rm -f /tmp/flux-initrd-list
+
 # Keep live state fresh.
 : > /etc/machine-id
 rm -f /root/flux-live-done
