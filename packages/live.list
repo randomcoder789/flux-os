@@ -3,10 +3,6 @@
 # The live image stays minimal; Xournal stays in the installed system (schoolwork group).
 arch-install-scripts
 archiso
-# Live initramfs hooks (archiso mount handler) and memdiskfind from syslinux.
-mkinitcpio
-mkinitcpio-archiso
-syslinux
 calamares
 onboard
 blueman

@@ -3,6 +3,11 @@
 # The live image only needs to boot the Surface Pro 9, bring up the network,
 # run the X11 installer session and hold rootfs.squashfs for Calamares.
 base
+# Live initramfs hooks (archiso mount handler) and memdiskfind from syslinux.
+# Install these before the kernel so its package hook builds a working initramfs.
+mkinitcpio
+mkinitcpio-archiso
+syslinux
 linux-surface
 iptsd
 linux-firmware

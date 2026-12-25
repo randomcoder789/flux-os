@@ -17,7 +17,7 @@ Main weight in the old image (estimated from the package lists):
 | Docs, man pages, locales for every language | tens to ~100 MB |
 | Headers, static libraries, Python bytecode | ~80-150 MB |
 | Package caches, sync DB, build leftovers | tens of MB |
-| squashfs zstd level 15 | larger than xz |
+| squashfs zstd level 15 | larger than zstd |
 
 ## What changed
 
@@ -82,7 +82,7 @@ the live medium) and `syslinux` (which provides `memdiskfind` for the `memdisk`
 hook). The ISO built from that list dropped to an emergency shell at boot
 (`memdiskfind: not found`, then `Failed to mount '' on real root`).
 
-Both packages are back in `packages/live.list`. The live hooks in
+Both packages are back in `packages/live-base.list`, before `linux-surface`, so the kernel package hook builds the initramfs with the archiso hooks already present. The stale `surface_hid_device` module name (not in the current linux-surface kernel) was removed from the live `MODULES` list so `mkinitcpio -P` succeeds. The live hooks in
 `profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf` are now the minimal
 set (`base udev microcode modconf memdisk archiso block filesystems keyboard`),
 with no PXE or loop-from-disk hooks. `customize_airootfs.sh` now rebuilds the

@@ -9,7 +9,7 @@ Everything here works offline; nothing installs updates by itself.
 - **Touch works in the live image and the installer.** The live initramfs
   (`profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf`) loads
   `surface_aggregator`, `surface_aggregator_registry`, `surface_aggregator_hub`,
-  `surface_hid_core`, `surface_hid`, `surface_hid_device` and `ipts`, so the
+  `surface_hid_core`, `surface_hid` and `ipts`, so the
   touchscreen and Type Cover work before the installed system starts.
 - **Calamares is touch-first.** `installer/calamares/branding/flux/stylesheet.qss`
   uses the Flux palette (`#101624` background, `#eaf0fb` text, `#6ea8ff`
