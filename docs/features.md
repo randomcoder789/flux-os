@@ -126,3 +126,16 @@ report is in the `flux-iso` artifact as `app-ram.txt`. Idle target stays
 
 See `docs/flux-link.md`. PC side: `flux link ...`. iOS companion skeleton:
 `link/ios/`.
+
+### Flux Compute (batch jobs across the PC and iPads)
+
+`flux compute serve` starts Flux Compute v1.0.0 on port 8780: a host page at
+`/compute`, a Safari worker page at `/compute/worker`, and batch jobs on the
+PC and the iPads together (SHA-256, CSV/JSON parse/filter/transform, image
+resize/convert, text wordcount/dedupe/regex/diff, gzip/deflate via WASM, tiny
+text classifier with the model cached on the device). It pairs with the Flux
+Link code and state file, retries chunks with backoff, reassigns chunks when
+a device disconnects or hides its tab, ignores duplicate results and stores
+every job result and download zip on the PC. Host CPU workers share the job
+and the host page shows host-alone vs with-iPads speed. See
+`docs/flux-compute.md` for commands, limits and iPadOS 16 Safari notes.

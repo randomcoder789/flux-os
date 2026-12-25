@@ -37,7 +37,7 @@ done
 
 # ── 2. Python syntax ────────────────────────────────────────────────────────
 py_ok=0
-for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools rootfs/usr/local/bin/flux-code-tools rootfs/usr/local/bin/flux-link; do
+for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools rootfs/usr/local/bin/flux-code-tools rootfs/usr/local/bin/flux-link rootfs/usr/local/bin/flux-compute rootfs/usr/share/flux/compute/scheduler.py rootfs/usr/share/flux/compute/jobops.py tools/train-compute-model.py tests/test-flux-compute.py; do
   if python -m py_compile "$f" 2>"$TMP/pyerr"; then py_ok=$((py_ok + 1)); else bad "python syntax: $f: $(cat "$TMP/pyerr")"; fi
 done
 [ "$py_ok" -gt 0 ] && pass "python syntax"
@@ -456,6 +456,13 @@ required=(
   rootfs/usr/local/bin/flux-code-tools
   rootfs/usr/share/flux/applications/flux-code.desktop rootfs/usr/share/flux/icons/flux-code.svg
   tests/test-app-tools.sh tests/test-flux-code.sh
+  docs/flux-compute.md rootfs/usr/local/bin/flux-compute tests/test-flux-compute.py tests/test-flux-compute-browser.js
+  rootfs/usr/share/flux/compute/scheduler.py rootfs/usr/share/flux/compute/jobops.py rootfs/usr/share/flux/compute/model.json
+  rootfs/usr/share/flux/compute/web/host.html rootfs/usr/share/flux/compute/web/worker.html
+  rootfs/usr/share/flux/compute/web/jobs.js rootfs/usr/share/flux/compute/web/task-worker.js
+  rootfs/usr/share/flux/compute/web/deflate.wasm rootfs/usr/share/flux/compute/web/infer.wasm
+  rootfs/usr/share/flux/compute/wasm/deflate.c rootfs/usr/share/flux/compute/wasm/infer.c
+  tools/build-compute-wasm.sh tools/train-compute-model.py
 )
 missing=0
 for f in "${required[@]}"; do
@@ -944,6 +951,23 @@ if grep -q 'flux-kbd-detect' docs/setup-ux.md && grep -q 'whisper.cpp' docs/setu
   pass "setup UX docs cover keyboard, dictation, AI picker, backup, help, tour and Flux Link"
 else
   bad "setup UX docs incomplete"
+fi
+
+# ── 11g. Flux Compute: scheduler, job types, pairing and live server ────────
+if python tests/test-flux-compute.py >"$TMP/compute.log" 2>&1; then
+  pass "Flux Compute tests ($(grep -c '^PASS' "$TMP/compute.log") checks: scheduler, jobs, pairing, HTTP/WebSocket)"
+else
+  bad "Flux Compute tests:"; grep -E '^FAIL|aborted' "$TMP/compute.log" >&2; tail -3 "$TMP/compute.log" >&2
+fi
+if grep -q 'compute) exec /usr/local/bin/flux-compute' rootfs/usr/local/bin/flux && grep -q 'Flux Compute' docs/flux-link.md && grep -q 'docs/flux-compute.md' docs/features.md && grep -q 'docs/flux-compute.md' README.md && grep -q 'flux compute serve' docs/flux-compute.md && grep -q 'flux compute run hash' docs/flux-compute.md && grep -q 'flux compute run csv-parse' docs/flux-compute.md && grep -q 'flux compute bench' docs/flux-compute.md && grep -q 'iPadOS 16' docs/flux-compute.md && grep -q 'not tested on real hardware\|Not tested on real hardware' docs/flux-compute.md; then
+  pass "Flux Compute is wired into the flux CLI and documented (commands, iPadOS 16 notes, Flux Link link)"
+else
+  bad "Flux Compute CLI wiring or docs incomplete"
+fi
+if grep -q 'compute) exec /usr/local/bin/flux-compute' rootfs/usr/local/bin/flux && grep -q 'VERSION = "1.0.0"' rootfs/usr/local/bin/flux-compute && grep -q 'VERSION = "1.0.0"' rootfs/usr/share/flux/compute/jobops.py && grep -q 'VERSION = "1.0.0"' rootfs/usr/share/flux/compute/scheduler.py && grep -q 'Flux Compute: iPad work for the PC (v1.0.0)' docs/flux-compute.md; then
+  pass "Flux Compute is versioned 1.0.0 in the CLI, job code, scheduler and docs"
+else
+  bad "Flux Compute version 1.0.0 missing"
 fi
 
 # ── 12. Check Windows CRLF did not sneak into Linux scripts ────────────────

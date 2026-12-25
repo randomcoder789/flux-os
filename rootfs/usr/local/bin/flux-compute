@@ -1,0 +1,1493 @@
+#!/usr/bin/env python3
+"""flux-compute - Flux Link Compute: batch jobs across the PC and iPads.
+
+Host side (Python standard library only; Pillow optional for image jobs):
+
+  flux-compute serve [--port 8780] [--host-workers N]
+  flux-compute pair [NAME]           one-time pairing code, worker URL and QR
+  flux-compute status [--url URL]    devices, queue and progress
+  flux-compute run TYPE INPUT... [options] [--out PATH]
+  flux-compute bench [--size MB]     measured speed: host alone vs iPads + host
+  flux-compute version
+
+Job types: hash, csv-parse, json-parse, text, image, gzip, deflate, ai.
+The web page is http://<pc-ip>:8780/compute (host) and /compute/worker (iPad).
+Pairing uses the Flux Link device list and state file, so a device paired with
+Flux Link works here too and revoked devices stop working. State:
+~/.local/state/flux/compute (FLUX_COMPUTE_STATE overrides), jobs in jobs/<id>/.
+See docs/flux-compute.md.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+VERSION = "1.0.0"
+DEFAULT_PORT = 8780
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_WS_FRAME = 16 * 1024 * 1024
+MAX_UPLOAD = 1024 * 1024 * 1024
+PAIR_CODE_TTL = 600.0
+_LINK_LOCK = threading.RLock()
+
+
+def find_home() -> Path:
+    candidates = []
+    if os.environ.get("FLUX_COMPUTE_HOME"):
+        candidates.append(Path(os.environ["FLUX_COMPUTE_HOME"]))
+    candidates.append(Path(__file__).resolve().parent.parent.parent / "share/flux/compute")
+    candidates.append(Path(__file__).resolve().parent.parent / "share/flux/compute")
+    candidates.append(Path("/usr/share/flux/compute"))
+    for c in candidates:
+        if (c / "web/host.html").is_file():
+            return c
+    raise SystemExit("flux-compute: cannot find share/flux/compute (set FLUX_COMPUTE_HOME)")
+
+
+HOME = find_home()
+WEB_DIR = HOME / "web"
+if str(HOME) not in sys.path:
+    sys.path.insert(0, str(HOME))
+import jobops  # noqa: E402
+import scheduler  # noqa: E402
+
+
+# ── Small helpers ───────────────────────────────────────────────────────────
+
+def lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except OSError:
+        return "127.0.0.1"
+
+
+def link_state_dir() -> Path:
+    return Path(os.environ.get("FLUX_LINK_STATE") or
+                (Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "flux/link"))
+
+
+def compute_state_dir() -> Path:
+    return Path(os.environ.get("FLUX_COMPUTE_STATE") or
+                (Path(os.environ.get("XDG_STATE_HOME") or (Path.home() / ".local/state")) / "flux/compute"))
+
+
+def load_link_state() -> dict:
+    p = link_state_dir() / "state.json"
+    data: dict = {}
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data.setdefault("pair_code", "")
+    data.setdefault("devices", {})
+    data.setdefault("pair_keys", {})
+    return data
+
+
+def save_link_state(st: dict) -> None:
+    d = link_state_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    tmp = d / "state.json.tmp"
+    tmp.write_text(json.dumps(st, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
+    tmp.replace(d / "state.json")
+
+
+def clean_device_name(name: str) -> str:
+    name = " ".join(str(name or "").split())
+    name = "".join(ch for ch in name if ch.isprintable())[:40].strip()
+    return name or "device"
+
+
+def make_pair_code() -> str:
+    with _LINK_LOCK:
+        st = load_link_state()
+        code = f"{secrets.randbelow(1000000):06d}"
+        st["pair_code"] = code
+        st["pair_code_time"] = time.time()
+        save_link_state(st)
+        return code
+
+
+def check_pair_code(code: str) -> tuple[bool, str]:
+    with _LINK_LOCK:
+        st = load_link_state()
+        saved = str(st.get("pair_code") or "")
+        if not saved:
+            return False, "no pairing code is active; run: flux-compute pair"
+        ts = st.get("pair_code_time")
+        if ts and time.time() - float(ts) > PAIR_CODE_TTL:
+            st["pair_code"] = ""
+            st.pop("pair_code_time", None)
+            save_link_state(st)
+            return False, "pairing code expired; make a new one"
+        if not hmac.compare_digest(str(code), saved):
+            return False, "bad pairing code"
+        return True, ""
+
+
+def pair_device(code: str, name: str, ios: str = "") -> tuple[dict | None, str]:
+    ok, err = check_pair_code(code)
+    if not ok:
+        return None, err
+    name = clean_device_name(name)
+    with _LINK_LOCK:
+        st = load_link_state()
+        token = secrets.token_hex(16)
+        kind = "light" if name.lower().startswith("ipad") else "heavy"
+        st["devices"][name] = {
+            "token": token, "type": kind, "control_in": False, "control_out": False, "jobs": True,
+            "ios": str(ios or "unknown")[:20], "online": True, "last_seen": time.time(),
+            "trusted_since": time.time(),
+        }
+        st.setdefault("pair_keys", {})[name] = hashlib.sha256(token.encode()).hexdigest()
+        st["pair_code"] = ""
+        st.pop("pair_code_time", None)
+        save_link_state(st)
+    return {"device": name, "token": token, "ws": "/compute/ws"}, ""
+
+
+def device_token_ok(name: str, token: str) -> bool:
+    if not name or not token:
+        return False
+    st = load_link_state()
+    dev = st.get("devices", {}).get(name)
+    if not dev:
+        return False
+    return hmac.compare_digest(str(dev.get("token") or ""), str(token))
+
+
+def paired_devices() -> list[dict]:
+    st = load_link_state()
+    now = time.time()
+    out = []
+    for name, dev in sorted(st.get("devices", {}).items()):
+        out.append({"name": name, "type": dev.get("type", "light"), "jobs": bool(dev.get("jobs", True)),
+                    "ios": dev.get("ios", "unknown"), "last_seen": dev.get("last_seen", 0),
+                    "online": bool(dev.get("online")) and (now - float(dev.get("last_seen") or 0)) < 15.0})
+    return out
+
+
+def qr_ascii(text: str) -> str:
+    exe = shutil.which("qrencode")
+    if not exe:
+        return ""
+    try:
+        p = subprocess.run([exe, "-t", "ANSIUTF8", "-m", "1", text], capture_output=True, text=True, timeout=5, check=False)
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout.rstrip()
+    except Exception:
+        pass
+    return ""
+
+
+def qr_svg(text: str) -> str:
+    exe = shutil.which("qrencode")
+    if not exe:
+        return ""
+    try:
+        p = subprocess.run([exe, "-t", "SVG", "-o", "-", "-m", "2", text], capture_output=True, timeout=5, check=False)
+        if p.returncode == 0 and p.stdout:
+            return p.stdout.decode("utf-8", "replace")
+    except Exception:
+        pass
+    return ""
+
+
+def default_host_workers() -> int:
+    cpus = os.cpu_count() or 2
+    return max(1, min(8, cpus // 2))
+
+
+def client_worker_url(port: int, code: str = "", name: str = "") -> str:
+    url = f"http://{lan_ip()}:{port}/compute/worker"
+    params = {}
+    if code:
+        params["code"] = code
+    if name:
+        params["name"] = name
+    return url + ("?" + urllib.parse.urlencode(params) if params else "")
+
+
+# ── WebSocket (RFC 6455) minimal server connection ──────────────────────────
+
+class WSConn:
+    def __init__(self, sock: socket.socket):
+        self.sock = sock
+        self.send_lock = threading.Lock()
+        self.closed = False
+
+    def send_json(self, obj: dict) -> None:
+        data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        self._send_frame(0x1, data)
+
+    def _send_frame(self, opcode: int, data: bytes) -> None:
+        header = bytearray([0x80 | opcode])
+        n = len(data)
+        if n < 126:
+            header.append(n)
+        elif n < 65536:
+            header.append(126)
+            header += struct.pack(">H", n)
+        else:
+            header.append(127)
+            header += struct.pack(">Q", n)
+        with self.send_lock:
+            if self.closed:
+                raise OSError("connection closed")
+            self.sock.sendall(bytes(header) + data)
+
+    def close(self, code: int = 1000) -> None:
+        try:
+            self._send_frame(0x8, struct.pack(">H", code))
+        except Exception:
+            pass
+        with self.send_lock:
+            self.closed = True
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+    def _recv_exact(self, n: int):
+        buf = bytearray()
+        while len(buf) < n:
+            try:
+                chunk = self.sock.recv(n - len(buf))
+            except OSError:
+                return None
+            if not chunk:
+                return None
+            buf += chunk
+        return bytes(buf)
+
+    def recv_message(self):
+        """Return (opcode, payload) for text/binary frames, or None when closed."""
+        while True:
+            hdr = self._recv_exact(2)
+            if hdr is None:
+                return None
+            b0, b1 = hdr[0], hdr[1]
+            opcode = b0 & 0x0F
+            masked = bool(b1 & 0x80)
+            length = b1 & 0x7F
+            if length == 126:
+                ext = self._recv_exact(2)
+                if ext is None:
+                    return None
+                length = struct.unpack(">H", ext)[0]
+            elif length == 127:
+                ext = self._recv_exact(8)
+                if ext is None:
+                    return None
+                length = struct.unpack(">Q", ext)[0]
+            if length > MAX_WS_FRAME:
+                return None
+            mask = self._recv_exact(4) if masked else None
+            if masked and mask is None:
+                return None
+            payload = self._recv_exact(length) if length else b""
+            if payload is None:
+                return None
+            if masked and length:
+                key = (mask * ((length + 3) // 4))[:length]
+                payload = (int.from_bytes(payload, "little") ^ int.from_bytes(key, "little")).to_bytes(length, "little")
+            if opcode == 0x9:  # ping
+                try:
+                    self._send_frame(0xA, payload)
+                except Exception:
+                    return None
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode == 0x8:  # close
+                return None
+            if opcode in (0x1, 0x2):
+                return opcode, payload
+
+
+# ── Host CPU worker pool (separate processes so Python jobs use several cores)
+
+class HostPool:
+    def __init__(self, app: "ComputeServer", count: int):
+        self.app = app
+        self.count = max(0, int(count))
+        self.threads: list[threading.Thread] = []
+        self.executor = None
+        self.stopping = threading.Event()
+
+    def start(self) -> None:
+        if self.count <= 0:
+            return
+        import concurrent.futures
+        import multiprocessing
+        # "spawn" is safe on all platforms (Windows, Linux, macOS) and avoids
+        # forking a process that already has server threads.
+        ctx = multiprocessing.get_context("spawn")
+        self.executor = concurrent.futures.ProcessPoolExecutor(max_workers=self.count, mp_context=ctx)
+        # Start the child processes now so the first job does not pay spawn time.
+        try:
+            warm = [self.executor.submit(jobops.host_ping) for _ in range(self.count)]
+            for fut in warm:
+                fut.result(timeout=30)
+        except Exception:
+            pass
+        for i in range(self.count):
+            t = threading.Thread(target=self._loop, name=f"flux-compute-host-{i}", daemon=True)
+            t.start()
+            self.threads.append(t)
+
+    def _loop(self) -> None:
+        while not self.stopping.is_set():
+            item = self.app.sched.claim_for_host(timeout=0.5)
+            if item is None:
+                continue
+            t0 = time.time()
+            try:
+                future = self.executor.submit(jobops.run_host_task, item["job_type"], item["opts"], item["payload"])
+                result = future.result()
+                self.app.sched.submit_host_result(item["job_id"], item["task_id"], True, result=result,
+                                                   duration=time.time() - t0)
+            except Exception as exc:
+                self.app.sched.submit_host_result(item["job_id"], item["task_id"], False,
+                                                   duration=max(0.001, time.time() - t0), error=str(exc))
+
+    def stop(self) -> None:
+        self.stopping.set()
+        if self.executor is not None:
+            try:
+                self.executor.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+
+
+# ── Compute server (state, job files, WS handlers, host pool) ───────────────
+
+class ComputeServer:
+    def __init__(self, *, port: int = DEFAULT_PORT, host: str = "0.0.0.0", host_workers: int = 2,
+                 lease_timeout: float = 20.0, heartbeat_timeout: float = 15.0):
+        self.port = int(port)
+        self.host = host
+        self.state_dir = compute_state_dir()
+        self.jobs_dir = self.state_dir / "jobs"
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        self._persist_lock = threading.Lock()
+        self._staged_lock = threading.RLock()
+        self.staged: dict[str, dict] = {}
+        self.conns: dict[str, WSConn] = {}
+        self.fail_window: dict[str, list] = {}
+        self.bench = None
+        self.archive: dict[str, dict] = self._load_state()
+        self.sched = scheduler.Scheduler(finalizer=self.finalize_job, on_change=self.on_job_change,
+                                         host_workers=host_workers, lease_timeout=lease_timeout,
+                                         heartbeat_timeout=heartbeat_timeout, version=VERSION)
+        self.pool = HostPool(self, host_workers)
+        self.stop_flag = threading.Event()
+        self.ticker_thread: threading.Thread | None = None
+
+    # Persistence ---------------------------------------------------------
+    def _state_path(self) -> Path:
+        return self.state_dir / "state.json"
+
+    def _load_state(self) -> dict[str, dict]:
+        p = self._state_path()
+        if not p.is_file():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        self.bench = data.get("bench")
+        jobs = data.get("jobs") or {}
+        return {str(k): v for k, v in jobs.items() if isinstance(v, dict) and v.get("id")}
+
+    def _archive_entry(self, job: dict) -> dict:
+        pub = self.sched._job_public_locked(job, time.time())
+        pub.pop("tasks", None)
+        return pub
+
+    def persist(self) -> None:
+        with self._persist_lock:
+            with self.sched.lock:
+                jobs = dict(self.archive)
+                for j in self.sched.jobs:
+                    if j["status"] in ("done", "failed"):
+                        jobs[j["id"]] = self._archive_entry(j)
+                for jid, entry in jobs.items():
+                    result_file = self.jobs_dir / jid / "result.json"
+                    entry["result_ready"] = entry.get("status") == "done" and result_file.is_file()
+                items = sorted(jobs.items(), key=lambda kv: kv[1].get("created", 0), reverse=True)[:50]
+                data = {"version": VERSION, "updated": time.time(), "bench": self.bench, "jobs": dict(items)}
+            p = self._state_path()
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8", newline="\n")
+            tmp.replace(p)
+
+    def on_job_change(self, job: dict) -> None:
+        self.persist()
+
+    # Finalizer: merge results, store files and download zip -----------------
+    def finalize_job(self, job_view: dict, ordered_results: list[dict]):
+        result, out_files = jobops.finalize_job(job_view, ordered_results)
+        job_dir = self.jobs_dir / job_view["id"]
+        job_dir.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(result, indent=2) + "\n"
+        (job_dir / "result.json").write_text(text, encoding="utf-8", newline="\n")
+        out_dir = job_dir / "out"
+        if out_dir.exists():
+            shutil.rmtree(out_dir, ignore_errors=True)
+        zip_path = job_dir / "download.zip"
+        out_names = []
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("result.json", text)
+            for name, data in sorted(out_files.items()):
+                safe = Path(name).name
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / safe).write_bytes(data)
+                zf.writestr("out/" + safe, data)
+                out_names.append(safe)
+        return result, sorted(out_names)
+
+    # Lifecycle -----------------------------------------------------------
+    def start(self) -> None:
+        self.pool.start()
+        self.ticker_thread = threading.Thread(target=self._ticker, name="flux-compute-ticker", daemon=True)
+        self.ticker_thread.start()
+
+    def stop(self) -> None:
+        self.stop_flag.set()
+        self.pool.stop()
+        for conn in list(self.conns.values()):
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _ticker(self) -> None:
+        while not self.stop_flag.is_set():
+            try:
+                self.sched.tick()
+                for name, conn in list(self.conns.items()):
+                    w = self.sched.workers.get(name)
+                    if not w or not w["connected"]:
+                        self.conns.pop(name, None)
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            self.stop_flag.wait(0.25)
+
+    # Worker WebSocket loop ----------------------------------------------
+    def ws_loop(self, device: str, conn: WSConn, ua: str = "") -> None:
+        old = self.conns.get(device)
+        self.conns[device] = conn
+        if old is not None and old is not conn:
+            try:
+                old.close()
+            except Exception:
+                pass
+        try:
+            conn.send_json({"type": "welcome", "version": VERSION, "device": device,
+                            "paused": self.sched.paused, "model_sha256": jobops.model_hash()})
+            self.sched.connect_worker(device, conn.send_json, meta={"ua": ua[:160]})
+            while True:
+                msg = conn.recv_message()
+                if msg is None:
+                    break
+                opcode, payload = msg
+                if opcode != 0x1:
+                    continue
+                try:
+                    data = json.loads(payload.decode("utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                kind = data.get("type")
+                if kind == "hello":
+                    self.sched.heartbeat(device)
+                    with self.sched.lock:
+                        w = self.sched.workers.get(device)
+                        if w:
+                            if isinstance(data.get("features"), dict):
+                                w["meta"]["features"] = data["features"]
+                            if data.get("ios"):
+                                w["meta"]["ios"] = str(data["ios"])[:20]
+                elif kind == "heartbeat":
+                    self.sched.heartbeat(device)
+                elif kind == "paused":
+                    self.sched.worker_paused(device, str(data.get("reason") or "hidden")[:40])
+                elif kind == "resumed":
+                    self.sched.worker_resumed(device)
+                elif kind == "result":
+                    self.sched.submit_result(device, str(data.get("id", "")), bool(data.get("ok")),
+                                             result=data.get("result"), error=str(data.get("error", ""))[:600],
+                                             ms=data.get("ms"))
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            if self.conns.get(device) is conn:
+                self.conns.pop(device, None)
+                self.sched.disconnect_worker(device, "disconnected")
+
+    # Status for UI / API -------------------------------------------------
+    def status_snapshot(self, loopback: bool) -> dict:
+        st = self.sched.status()
+        paired = paired_devices()
+        paired_names = {d["name"] for d in paired}
+        workers = st["workers"]
+        seen = {w["name"] for w in workers}
+        for dev in paired:
+            w = next((x for x in workers if x["name"] == dev["name"]), None)
+            if w is not None:
+                w["paired"] = True
+                continue
+            workers.append({"name": dev["name"], "status": "offline", "connected": False, "paused": False,
+                            "current_task": None, "tasks_done": 0, "failed_tasks": 0, "duplicates": 0,
+                            "work": {}, "speed": {}, "last_seen": dev.get("last_seen", 0), "avg_ms": 0,
+                            "status_reason": "", "paired": True,
+                            "meta": {"ios": dev.get("ios", "unknown"), "type": dev.get("type", "light")}})
+        for w in workers:
+            w["paired"] = w["name"] in paired_names
+        jobs = st["jobs"]
+        active_ids = {j["id"] for j in jobs}
+        for jid, entry in sorted(self.archive.items(), key=lambda kv: kv[1].get("created", 0), reverse=True):
+            if jid not in active_ids:
+                item = dict(entry)
+                item["archived"] = True
+                item.setdefault("progress", 1.0 if item.get("status") == "done" else 0.0)
+                item.setdefault("result_ready", (self.jobs_dir / jid / "result.json").is_file())
+                jobs.append(item)
+        jobs.sort(key=lambda j: j.get("created", 0), reverse=True)
+        st["jobs"] = jobs
+        st["workers"] = workers
+        st["can_manage"] = bool(loopback)
+        st["bench"] = self.bench
+        st["server"] = {"version": VERSION, "lan_ip": lan_ip(), "port": self.port,
+                        "host_url": f"http://{lan_ip()}:{self.port}/compute",
+                        "worker_url": f"http://{lan_ip()}:{self.port}/compute/worker",
+                        "host_image_ok": jobops.HOST_IMAGE_OK,
+                        "host_image_reason": jobops.host_unavailable_reason("image"),
+                        "pair_ttl": int(PAIR_CODE_TTL)}
+        return st
+
+    def pair_code_info(self, loopback: bool, code: str = "") -> dict:
+        if not code:
+            code = str(load_link_state().get("pair_code") or "")
+        url = client_worker_url(self.port, code) if code else client_worker_url(self.port)
+        return {"code": code, "worker_url": url, "qr_svg": qr_svg(url) if code else "",
+                "expires_in": int(PAIR_CODE_TTL)}
+
+    def rate_limited(self, ip: str) -> bool:
+        now = time.time()
+        with self._staged_lock:
+            arr = [t for t in self.fail_window.get(ip, []) if now - t < 60.0]
+            self.fail_window[ip] = arr
+            return len(arr) >= 10
+
+    def record_pair_failure(self, ip: str) -> None:
+        with self._staged_lock:
+            self.fail_window.setdefault(ip, []).append(time.time())
+
+    # Job staging / start -------------------------------------------------
+    def new_job(self, data: dict) -> tuple[dict | None, str]:
+        job_type = str(data.get("type") or "").strip()
+        if job_type not in jobops.JOB_TYPES:
+            return None, f"unknown job type {job_type!r} (choose one of: {', '.join(jobops.JOB_TYPES)})"
+        opts = data.get("opts") or {}
+        if not isinstance(opts, dict):
+            return None, "opts must be a JSON object"
+        name = clean_device_name(str(data.get("name") or job_type))
+        jid = secrets.token_hex(4)
+        with self._staged_lock:
+            while jid in self.staged or (self.jobs_dir / jid).exists():
+                jid = secrets.token_hex(4)
+            stage = {"id": jid, "type": job_type, "name": name, "opts": opts, "inputs": [], "created": time.time()}
+            self.staged[jid] = stage
+            job_dir = self.jobs_dir / jid
+            (job_dir / "input").mkdir(parents=True, exist_ok=True)
+        return stage, ""
+
+    def stage_input(self, jid: str, name: str, body: bytes) -> tuple[dict | None, str]:
+        with self._staged_lock:
+            stage = self.staged.get(jid)
+            if stage is None:
+                return None, "job is not waiting for input (unknown or already started)"
+            clean = str(name or "file").replace("\\", "/")
+            clean = "/".join(p for p in clean.split("/") if p and p not in (".", ".."))
+            clean = "".join(ch for ch in clean if ch.isprintable())[:180] or "file"
+            idx = len(stage["inputs"])
+            path = self.jobs_dir / jid / "input" / f"{idx:04d}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+            stage["inputs"].append({"name": clean, "path": str(path), "size": len(body)})
+            return {"ok": True, "name": clean, "bytes": len(body), "inputs": len(stage["inputs"])}, ""
+
+    def start_job(self, jid: str) -> tuple[dict | None, str, int]:
+        with self._staged_lock:
+            stage = self.staged.get(jid)
+            if stage is None:
+                return None, "unknown job id (or it was already started)", 404
+            self.staged.pop(jid, None)
+        opts = dict(stage["opts"])
+        host_only = bool(opts.get("host_only", False))
+        workers = self.sched.host_workers
+        if host_only and workers <= 0:
+            return None, "host-only job needs host workers (start the server without --host-workers 0)", 400
+        host_enabled = workers > 0 and jobops.host_op_available(stage["type"])
+        try:
+            tasks = jobops.plan_job(stage["type"], opts, stage["inputs"])
+        except jobops.JobError as exc:
+            with self._staged_lock:
+                self.staged[jid] = stage
+            return None, str(exc), 400
+        extra = {}
+        if not host_enabled and stage["type"] == "image" and workers > 0:
+            extra["host_note"] = jobops.host_unavailable_reason("image")
+        job = self.sched.add_job(stage["type"], tasks, name=stage["name"], opts=opts, job_id=jid,
+                                 inputs=stage["inputs"], host_only=host_only, host_enabled=host_enabled)
+        with self.sched.lock:
+            job["host_note"] = extra.get("host_note", "")
+        return {"id": jid, "status": job["status"], "total": job["total"]}, "", 200
+
+    def job_detail(self, jid: str) -> dict | None:
+        detail = self.sched.job_detail(jid)
+        if detail is not None:
+            detail["result_url"] = f"/compute/api/jobs/{jid}/result"
+            detail["download_url"] = f"/compute/api/jobs/{jid}/download"
+            return detail
+        entry = self.archive.get(jid)
+        if entry is not None:
+            item = dict(entry)
+            item["archived"] = True
+            item["tasks"] = []
+            item["result_url"] = f"/compute/api/jobs/{jid}/result"
+            item["download_url"] = f"/compute/api/jobs/{jid}/download"
+            item.setdefault("result_ready", (self.jobs_dir / jid / "result.json").is_file())
+            return item
+        return None
+
+
+# ── HTTP handler ────────────────────────────────────────────────────────────
+
+STATIC_FILES = {
+    "/compute/jobs.js": ("jobs.js", "application/javascript; charset=utf-8"),
+    "/compute/task-worker.js": ("task-worker.js", "application/javascript; charset=utf-8"),
+    "/compute/wasm/deflate.wasm": ("deflate.wasm", "application/wasm"),
+    "/compute/wasm/infer.wasm": ("infer.wasm", "application/wasm"),
+}
+
+
+def make_handler():
+    from http.server import BaseHTTPRequestHandler
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "FluxCompute/" + VERSION
+        sys_version = ""
+
+        def log_message(self, *_args):
+            pass
+
+        # helpers
+        def _app(self) -> ComputeServer:
+            return self.server.compute  # type: ignore[attr-defined]
+
+        def _is_loopback(self) -> bool:
+            host = self.client_address[0] if self.client_address else ""
+            return host in ("127.0.0.1", "::1") or host.startswith("::ffff:127.")
+
+        def _split(self):
+            parts = urllib.parse.urlsplit(self.path)
+            path = parts.path
+            if path != "/" and path.endswith("/"):
+                path = path.rstrip("/")
+            query = {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query).items()}
+            return path, query
+
+        def _send_bytes(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            if extra:
+                for k, v in extra.items():
+                    self.send_header(k, v)
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except OSError:
+                pass
+
+        def _send_json(self, code: int, obj: dict):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self._send_bytes(code, body, "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+
+        def _send_error_json(self, code: int, msg: str):
+            self._send_json(code, {"error": msg})
+
+        def _read_body(self, limit: int = MAX_UPLOAD):
+            if getattr(self, "_body_done", False):
+                data = getattr(self, "_body_cache", b"") or b""
+                return data if len(data) <= limit else None
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return None
+            if length < 0 or length > limit:
+                return None
+            data = bytearray()
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(1 << 20, remaining))
+                if not chunk:
+                    break
+                data += chunk
+                remaining -= len(chunk)
+            self._body_cache = bytes(data)
+            self._body_done = True
+            return self._body_cache
+
+        def _read_json(self):
+            raw = self._read_body(limit=4 * 1024 * 1024)
+            if raw is None:
+                return None
+            try:
+                return json.loads(raw.decode("utf-8") or "{}")
+            except Exception:
+                return None
+
+        def _require_local(self) -> bool:
+            if self._is_loopback():
+                return True
+            self._send_error_json(403, "this action can only be done on the PC itself (open http://127.0.0.1:%d/compute)" % self._app().port)
+            return False
+
+        # GET ------------------------------------------------------------
+        def do_GET(self):
+            path, query = self._split()
+            app = self._app()
+            self._body_done = False
+            self._body_cache = b""
+            if path == "/":
+                self.send_response(302)
+                self.send_header("Location", "/compute")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path == "/favicon.ico":
+                self._send_bytes(204, b"", "image/x-icon")
+                return
+            if path == "/compute":
+                body = (WEB_DIR / "host.html").read_bytes()
+                self._send_bytes(200, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+                return
+            if path == "/compute/worker":
+                body = (WEB_DIR / "worker.html").read_bytes()
+                self._send_bytes(200, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"})
+                return
+            if path == "/compute/model.json":
+                body = (HOME / "model.json").read_bytes()
+                self._send_bytes(200, body, "application/json; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
+                return
+            if path in STATIC_FILES:
+                rel, ctype = STATIC_FILES[path]
+                body = (WEB_DIR / rel).read_bytes()
+                self._send_bytes(200, body, ctype, {"Cache-Control": "public, max-age=3600"})
+                return
+            if path == "/compute/api/pair-code":
+                if not self._require_local():
+                    return
+                self._send_json(200, app.pair_code_info(True))
+                return
+            if path == "/compute/api/status":
+                self._send_json(200, app.status_snapshot(self._is_loopback()))
+                return
+            if path == "/compute/ws":
+                self._handle_ws(query)
+                return
+            if path.startswith("/compute/api/jobs/"):
+                rest = path[len("/compute/api/jobs/"):]
+                parts = rest.split("/")
+                jid = parts[0]
+                if len(parts) == 1:
+                    detail = app.job_detail(jid)
+                    if detail is None:
+                        self._send_error_json(404, "unknown job")
+                        return
+                    self._send_json(200, detail)
+                    return
+                if len(parts) == 2 and parts[1] in ("result", "download"):
+                    if not self._require_local():
+                        return
+                    self._serve_job_file(app, jid, parts[1])
+                    return
+            self._send_error_json(404, "not found")
+
+        def _serve_job_file(self, app: ComputeServer, jid: str, what: str):
+            job_dir = app.jobs_dir / jid
+            if what == "result":
+                live = app.sched.job(jid)
+                if live is not None:
+                    if live["status"] == "done":
+                        self._send_json(200, live.get("result"))
+                        return
+                    if live["status"] in ("failed",):
+                        self._send_error_json(409, live.get("error") or "job failed")
+                        return
+                    self._send_error_json(409, "job is not done yet")
+                    return
+                p = job_dir / "result.json"
+                if not p.is_file():
+                    self._send_error_json(404, "no result for this job")
+                    return
+                self._send_bytes(200, p.read_bytes(), "application/json; charset=utf-8", {"Cache-Control": "no-store"})
+                return
+            p = job_dir / "download.zip"
+            if not p.is_file():
+                self._send_error_json(404, "no download for this job (not finished, or no files)")
+                return
+            self._send_bytes(200, p.read_bytes(), "application/zip",
+                             {"Content-Disposition": f'attachment; filename="flux-compute-{jid}.zip"',
+                              "Cache-Control": "no-store"})
+
+        # POST -----------------------------------------------------------
+        def do_POST(self):
+            path, query = self._split()
+            app = self._app()
+            # Read small JSON bodies up front. If a handler ignores its body,
+            # the leftover bytes would otherwise be read as the next request
+            # on a keep-alive connection (HTTP/1.1).
+            self._body_done = False
+            self._body_cache = b""
+            is_upload = path.startswith("/compute/api/jobs/") and path.endswith("/input")
+            if not is_upload:
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if length < 0 or length > 4 * 1024 * 1024:
+                    self.close_connection = True
+                    self._send_error_json(413, "request body is too large")
+                    return
+                self._read_body(limit=4 * 1024 * 1024)
+            if path == "/compute/api/pair":
+                self._post_pair(app)
+                return
+            if not self._is_loopback():
+                self._send_error_json(403, "job and control actions can only be done on the PC itself")
+                return
+            if path == "/compute/api/pair-code":
+                if not self._require_local():
+                    return
+                make_pair_code()
+                self._send_json(200, app.pair_code_info(True))
+                return
+            if path == "/compute/api/control":
+                data = self._read_json()
+                if not isinstance(data, dict):
+                    self._send_error_json(400, "bad json")
+                    return
+                action = str(data.get("action") or "")
+                if action not in ("start", "pause"):
+                    self._send_error_json(400, "action must be start or pause")
+                    return
+                app.sched.set_paused(action == "pause")
+                app.sched.broadcast({"type": "host_state", "paused": app.sched.paused})
+                app.persist()
+                self._send_json(200, {"ok": True, "paused": app.sched.paused})
+                return
+            if path == "/compute/api/bench":
+                data = self._read_json()
+                if not isinstance(data, dict):
+                    self._send_error_json(400, "bad json")
+                    return
+                app.bench = {k: data.get(k) for k in ("host_alone_seconds", "with_devices_seconds", "speedup",
+                                                      "size_bytes", "chunks", "host_workers", "host_chunks",
+                                                      "device_chunks", "at")}
+                app.persist()
+                self._send_json(200, {"ok": True})
+                return
+            if path == "/compute/api/jobs":
+                data = self._read_json()
+                if not isinstance(data, dict):
+                    self._send_error_json(400, "bad json")
+                    return
+                stage, err = app.new_job(data)
+                if stage is None:
+                    self._send_error_json(400, err)
+                    return
+                self._send_json(200, {"id": stage["id"], "type": stage["type"], "name": stage["name"]})
+                return
+            if path.startswith("/compute/api/jobs/"):
+                rest = path[len("/compute/api/jobs/"):]
+                parts = rest.split("/")
+                jid = parts[0]
+                if len(parts) == 2 and parts[1] == "input":
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if length > MAX_UPLOAD:
+                        self.close_connection = True
+                        self._send_error_json(413, "input file is too large")
+                        return
+                    body = self._read_body()
+                    if body is None:
+                        self.close_connection = True
+                        self._send_error_json(400, "could not read input")
+                        return
+                    res, err = app.stage_input(jid, query.get("name", "file"), body)
+                    if res is None:
+                        self._send_error_json(404 if "unknown" in err else 400, err)
+                        return
+                    self._send_json(200, res)
+                    return
+                if len(parts) == 2 and parts[1] == "start":
+                    res, err, code = app.start_job(jid)
+                    if res is None:
+                        self._send_error_json(code, err)
+                        return
+                    self._send_json(200, res)
+                    return
+            self._send_error_json(404, "not found")
+
+        def _post_pair(self, app: ComputeServer):
+            ip = self.client_address[0] if self.client_address else "?"
+            if app.rate_limited(ip):
+                self._send_error_json(429, "too many wrong pairing codes; wait a minute and try again")
+                return
+            data = self._read_json()
+            if not isinstance(data, dict):
+                self._send_error_json(400, "bad json")
+                return
+            res, err = pair_device(str(data.get("code") or ""), str(data.get("name") or "device"),
+                                   str(data.get("ios") or ""))
+            if res is None:
+                app.record_pair_failure(ip)
+                self._send_error_json(403, err)
+                return
+            self._send_json(200, res)
+
+        # WebSocket upgrade -------------------------------------------------
+        def _handle_ws(self, query: dict):
+            device = str(query.get("device") or "").strip()
+            token = str(query.get("token") or "")
+            if not device_token_ok(device, token):
+                self._send_error_json(403, "unknown device or token")
+                self.close_connection = True
+                return
+            key = self.headers.get("Sec-WebSocket-Key", "")
+            if (self.headers.get("Upgrade") or "").lower() != "websocket" or not key:
+                self._send_error_json(400, "websocket upgrade required")
+                return
+            accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode("utf-8")).digest()).decode("ascii")
+            self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\n"
+                              "Upgrade: websocket\r\n"
+                              "Connection: Upgrade\r\n"
+                              f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode("ascii"))
+            self.wfile.flush()
+            self.close_connection = True
+            try:
+                self.connection.settimeout(90)
+            except OSError:
+                pass
+            conn = WSConn(self.connection)
+            ua = self.headers.get("User-Agent", "")
+            self._app().ws_loop(device, conn, ua)
+
+    return Handler
+
+
+# ── CLI helpers ─────────────────────────────────────────────────────────────
+
+class CliError(Exception):
+    pass
+
+
+def base_url(arg_url: str | None) -> str:
+    url = (arg_url or os.environ.get("FLUX_COMPUTE_URL") or f"http://127.0.0.1:{os.environ.get('FLUX_COMPUTE_PORT') or DEFAULT_PORT}").rstrip("/")
+    if not url.startswith("http://") and not url.startswith("https://"):
+        url = "http://" + url
+    return url
+
+
+def http_json(method: str, url: str, data=None, timeout: float = 30.0):
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8") or "{}"
+            return json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        try:
+            msg = json.loads(exc.read().decode("utf-8") or "{}").get("error") or exc.reason
+        except Exception:
+            msg = exc.reason
+        raise CliError(f"HTTP {exc.code}: {msg}")
+    except urllib.error.URLError as exc:
+        raise CliError(f"cannot reach {url}: {exc.reason}. Is 'flux-compute serve' running?")
+
+
+def http_bytes(url: str, timeout: float = 120.0) -> bytes:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        try:
+            msg = json.loads(exc.read().decode("utf-8") or "{}").get("error") or exc.reason
+        except Exception:
+            msg = exc.reason
+        raise CliError(f"HTTP {exc.code}: {msg}")
+    except urllib.error.URLError as exc:
+        raise CliError(f"cannot reach {url}: {exc.reason}")
+
+
+def http_upload(url: str, path: Path, timeout: float = 300.0):
+    data = path.read_bytes()
+    req = urllib.request.Request(url, data=data, method="POST",
+                                 headers={"Content-Type": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            msg = json.loads(exc.read().decode("utf-8") or "{}").get("error") or exc.reason
+        except Exception:
+            msg = exc.reason
+        raise CliError(f"HTTP {exc.code}: {msg}")
+    except urllib.error.URLError as exc:
+        raise CliError(f"cannot reach {url}: {exc.reason}")
+
+
+def collect_inputs(paths: list[str]) -> list[tuple[str, Path]]:
+    out: list[tuple[str, Path]] = []
+    for raw in paths:
+        p = Path(raw).expanduser()
+        if not p.exists():
+            raise CliError(f"file or folder not found: {raw}")
+        if p.is_dir():
+            base = p.name or "files"
+            files = sorted((f for f in p.rglob("*") if f.is_file()), key=lambda f: f.relative_to(p).as_posix())
+            for f in files:
+                out.append((f"{base}/{f.relative_to(p).as_posix()}", f))
+        elif p.is_file():
+            out.append((p.name, p))
+        else:
+            raise CliError(f"not a regular file: {raw}")
+    return out
+
+
+def fmt_seconds(v) -> str:
+    if v is None:
+        return "n/a"
+    return f"{v:.2f} s"
+
+
+def print_comparison(comp: dict | None, total: int, done: int, retries: int, dupes: int):
+    if not comp:
+        print(f"Chunks: {done}/{total}, retries {retries}, duplicates ignored {dupes}", file=sys.stderr)
+        return
+    device = comp.get("device_chunks", 0)
+    host = comp.get("host_chunks", 0)
+    print(f"Chunks done: {total} (iPads {device}, host {host}); retries {retries}; duplicates ignored {dupes}", file=sys.stderr)
+    if comp.get("host_only"):
+        print(f"Speed: host alone (measured) {fmt_seconds(comp.get('host_alone_seconds'))}", file=sys.stderr)
+    elif comp.get("host_alone_seconds") is not None:
+        print(f"Speed: host alone ~{fmt_seconds(comp.get('host_alone_seconds'))}, with iPads {fmt_seconds(comp.get('with_devices_seconds'))} "
+              f"({comp.get('speedup')}x)", file=sys.stderr)
+    else:
+        print(f"Speed: with iPads {fmt_seconds(comp.get('with_devices_seconds'))} (host estimate not available)", file=sys.stderr)
+
+
+def wait_job(base: str, jid: str, no_wait: bool = False) -> dict:
+    if no_wait:
+        detail = http_json("GET", f"{base}/compute/api/jobs/{jid}")
+        print(jid)
+        return detail
+    last_line = ""
+    tty = sys.stderr.isatty()
+    while True:
+        try:
+            detail = http_json("GET", f"{base}/compute/api/jobs/{jid}")
+        except CliError:
+            raise
+        status = detail.get("status")
+        if tty:
+            line = (f"\r{detail.get('type')} {detail.get('done', 0) + detail.get('failed', 0)}/{detail.get('total', 0)} chunks"
+                    f" (iPads {detail.get('device_chunks', 0)}, host {detail.get('host_chunks', 0)}) {status}   ")
+            if line != last_line:
+                sys.stderr.write(line)
+                sys.stderr.flush()
+                last_line = line
+        if status in ("done", "failed"):
+            if tty:
+                sys.stderr.write("\n")
+            return detail
+        time.sleep(0.4)
+
+
+def extract_download(base: str, jid: str, out_files: list[str], out_arg: str | None, job_type: str) -> list[Path]:
+    zdata = http_bytes(f"{base}/compute/api/jobs/{jid}/download")
+    import io
+    zf = zipfile.ZipFile(io.BytesIO(zdata))
+    written: list[Path] = []
+    if job_type == "image" or len(out_files) > 1:
+        dest = Path(out_arg).expanduser() if out_arg else (Path("compute-out") / jid)
+        dest.mkdir(parents=True, exist_ok=True)
+        for name in zf.namelist():
+            if name == "result.json":
+                continue
+            if name.startswith("out/"):
+                target = dest / Path(name).name
+                target.write_bytes(zf.read(name))
+                written.append(target)
+        rj = dest / "result.json"
+        if "result.json" in zf.namelist() and not rj.exists():
+            rj.write_bytes(zf.read("result.json"))
+        return written
+    # one binary output (gzip/deflate)
+    out_name = out_files[0]
+    zname = "out/" + out_name
+    data = zf.read(zname) if zname in zf.namelist() else b""
+    if out_arg:
+        dest = Path(out_arg).expanduser()
+        if dest.exists() and dest.is_dir():
+            dest = dest / out_name
+    else:
+        dest = Path("compute-out") / jid / out_name
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(data)
+    written.append(dest)
+    return written
+
+
+def cmd_run(args) -> int:
+    base = base_url(args.url)
+    job_type = args.job_type
+    opts: dict = {}
+    if args.text:
+        opts["texts"] = list(args.text)
+    if args.chunk_size is not None:
+        opts["chunk_size"] = int(args.chunk_size)
+    if args.host_only:
+        opts["host_only"] = True
+    if job_type == "text":
+        if not args.op:
+            raise CliError("text needs --op wordcount|dedupe|regex|diff")
+        opts["op"] = args.op
+        if args.pattern:
+            opts["pattern"] = args.pattern
+        if args.ignore_case:
+            opts["ignore_case"] = True
+    if job_type in ("csv-parse", "json-parse"):
+        if args.filter_text:
+            opts["filter"] = args.filter_text
+        if args.select:
+            opts["select"] = args.select
+        if args.transform:
+            opts["transform"] = args.transform
+    if job_type == "image":
+        if args.width:
+            opts["width"] = int(args.width)
+        if args.height:
+            opts["height"] = int(args.height)
+        if args.format:
+            opts["format"] = args.format
+        if args.quality is not None:
+            opts["quality"] = float(args.quality)
+    if job_type == "ai" and args.chunk_size is None:
+        opts.pop("chunk_size", None)
+    inputs = collect_inputs(args.inputs)
+    if not inputs and not (opts.get("texts")):
+        raise CliError(f"{job_type} needs an input file" + (" or --text" if job_type in ("hash", "ai") else ""))
+    if job_type == "text" and opts.get("op") == "diff" and len(inputs) != 2:
+        raise CliError("text diff needs exactly two input files")
+    if job_type not in ("hash", "image", "ai", "text") and len(inputs) > 1:
+        # csv-parse, json-parse, gzip and deflate take one file; extra inputs are ignored with a note.
+        print(f"flux-compute: {job_type} uses the first input file only ({inputs[0][0]})", file=sys.stderr)
+        inputs = inputs[:1]
+    name = (inputs[0][0].rsplit("/", 1)[-1] if job_type == "image" or len(inputs) == 1 else
+            (inputs[0][0].split("/", 1)[0] + f" ({len(inputs)} files)" if inputs else job_type))
+    if not inputs and opts.get("texts"):
+        name = f"{job_type} text ({len(opts['texts'])})"
+    created = http_json("POST", f"{base}/compute/api/jobs", {"type": job_type, "name": name, "opts": opts})
+    jid = created["id"]
+    for up_name, path in inputs:
+        q = urllib.parse.urlencode({"name": up_name})
+        http_upload(f"{base}/compute/api/jobs/{jid}/input?{q}", path)
+    try:
+        http_json("POST", f"{base}/compute/api/jobs/{jid}/start", {})
+    except CliError:
+        raise
+    if args.no_wait:
+        detail = wait_job(base, jid, no_wait=True)
+        print(f"queued {jid}: {base}/compute")
+        return 0
+    detail = wait_job(base, jid, no_wait=False)
+    if detail.get("status") != "done":
+        print(f"flux-compute: job {jid} failed: {detail.get('error') or 'unknown error'}", file=sys.stderr)
+        return 1
+    result = http_json("GET", f"{base}/compute/api/jobs/{jid}/result", timeout=120.0)
+    out_files = detail.get("out_files") or []
+    if out_files:
+        written = extract_download(base, jid, out_files, args.out, job_type)
+        for p in written:
+            print(f"wrote {p}")
+        if args.out:
+            # also save the result summary next to directory outputs
+            if (job_type == "image" or len(out_files) > 1):
+                pass
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        text = json.dumps(result, ensure_ascii=False, indent=2)
+        if args.out:
+            dest = Path(args.out).expanduser()
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text + "\n", encoding="utf-8", newline="\n")
+            print(f"wrote {dest}")
+        else:
+            print(text)
+    comp = detail.get("comparison")
+    print_comparison(comp, detail.get("total", 0), detail.get("done", 0), detail.get("retries", 0),
+                     detail.get("duplicates_ignored", 0))
+    return 0
+
+
+def cmd_bench(args) -> int:
+    base = base_url(args.url)
+    size_mb = max(0.25, float(args.size))
+    size = int(size_mb * 1024 * 1024)
+    chunk = int(args.chunk_size or (256 * 1024))
+    import tempfile
+    pattern = b"flux-compute-benchmark-data-0123456789abcdef\n"
+    data = (pattern * (size // len(pattern) + 1))[:size]
+    tmp = Path(tempfile.mkdtemp(prefix="flux-compute-bench-")) / "bench.bin"
+    tmp.write_bytes(data)
+
+    def run_once(host_only: bool, label: str) -> dict:
+        opts = {"chunk_size": chunk, "host_only": host_only}
+        created = http_json("POST", f"{base}/compute/api/jobs",
+                            {"type": "hash", "name": f"bench {size_mb:g} MiB ({label})", "opts": opts})
+        jid = created["id"]
+        q = urllib.parse.urlencode({"name": "bench.bin"})
+        http_upload(f"{base}/compute/api/jobs/{jid}/input?{q}", tmp)
+        http_json("POST", f"{base}/compute/api/jobs/{jid}/start", {})
+        detail = wait_job(base, jid, no_wait=False)
+        if detail.get("status") != "done":
+            raise CliError(f"bench job {jid} failed: {detail.get('error')}")
+        return detail
+
+    try:
+        host_only = run_once(True, "host only")
+        combined = run_once(False, "with iPads")
+    finally:
+        try:
+            tmp.unlink()
+            tmp.parent.rmdir()
+        except OSError:
+            pass
+    h_comp = host_only.get("comparison") or {}
+    c_comp = combined.get("comparison") or {}
+    host_alone = float(h_comp.get("with_devices_seconds") or 0.0)
+    with_ipads = float(c_comp.get("with_devices_seconds") or 0.0)
+    speedup = (host_alone / with_ipads) if with_ipads > 0 else 0.0
+    device_chunks = int(c_comp.get("device_chunks") or 0)
+    print(f"Benchmark: SHA-256 on {size_mb:g} MiB ({host_only.get('total')} chunks of {chunk // 1024} KiB)")
+    print(f"Host alone (measured):   {host_alone:.3f} s  [{h_comp.get('host_chunks')} host chunks, {h_comp.get('host_workers')} host workers]")
+    print(f"With iPads (measured):   {with_ipads:.3f} s  [iPads {device_chunks}, host {c_comp.get('host_chunks')}]")
+    print(f"Speedup with iPads:      {speedup:.3f}x")
+    if device_chunks == 0:
+        print("Note: no iPad chunks ran in the second job. Connect an iPad worker and run bench again.")
+    payload = {"host_alone_seconds": round(host_alone, 3), "with_devices_seconds": round(with_ipads, 3),
+               "speedup": round(speedup, 3), "size_bytes": size, "chunks": host_only.get("total"),
+               "host_workers": h_comp.get("host_workers"), "host_chunks": c_comp.get("host_chunks"),
+               "device_chunks": device_chunks, "at": time.time()}
+    try:
+        http_json("POST", f"{base}/compute/api/bench", payload)
+    except CliError:
+        pass
+    return 0
+
+
+def cmd_pair(args) -> int:
+    port = int(args.port or os.environ.get("FLUX_COMPUTE_PORT") or DEFAULT_PORT)
+    code = make_pair_code()
+    url = client_worker_url(port, code, clean_device_name(args.name) if args.name else "")
+    print(f"Pairing code: {code}")
+    print(f"Worker page: {url}")
+    print(f"Host page (on the PC): http://127.0.0.1:{port}/compute")
+    art = qr_ascii(url)
+    if art:
+        print(art)
+    else:
+        print("(Install qrencode to show a QR code: sudo pacman -S qrencode)")
+    print("Open the worker page in Safari on the iPad, press Pair, and keep the page open.")
+    print(f"The code works once and expires in {int(PAIR_CODE_TTL // 60)} minutes.")
+    return 0
+
+
+def cmd_status(args) -> int:
+    base = base_url(args.url)
+    st = http_json("GET", f"{base}/compute/api/status")
+    srv = st.get("server", {})
+    print(f"Flux Compute {st.get('version')}: {'paused' if st.get('paused') else 'running'}; "
+          f"host workers {st.get('host_workers')}; queue {st.get('queue', {}).get('pending', 0)} waiting, "
+          f"{st.get('queue', {}).get('running', 0)} running")
+    print(f"Host page: {srv.get('host_url')}   Worker page: {srv.get('worker_url')}")
+    workers = st.get("workers", [])
+    if not workers:
+        print("No devices paired yet. Run: flux-compute pair iPad1")
+    for w in workers:
+        work = ", ".join(f"{v:g} {u}" for u, v in (w.get("work") or {}).items()) or "0"
+        speed = ", ".join(f"{v:g} {u}/s" for u, v in (w.get("speed") or {}).items()) or "n/a"
+        age = max(0, int(time.time() - float(w.get("last_seen") or 0)))
+        cur = w.get("current_task")
+        print(f"  {w['name']}: {w['status']} tasks={w.get('tasks_done', 0)} work={work} speed={speed} last_seen={age}s ago"
+              + (f" doing {cur['job_type']} #{cur['index']}" if cur else ""))
+    for j in st.get("jobs", [])[:12]:
+        comp = j.get("comparison") or {}
+        extra = ""
+        if comp.get("host_only"):
+            extra = f" host-alone={comp.get('host_alone_seconds')}s"
+        elif comp.get("host_alone_seconds") is not None:
+            extra = f" host-alone~{comp.get('host_alone_seconds')}s with-iPads={comp.get('with_devices_seconds')}s ({comp.get('speedup')}x)"
+        print(f"  job {j['id']} {j['type']} {j.get('name', '')}: {j['status']} {j.get('done', 0)}/{j.get('total', 0)} chunks{extra}")
+    bench = st.get("bench")
+    if bench:
+        print(f"Last speed test: host alone {bench.get('host_alone_seconds')} s, with iPads {bench.get('with_devices_seconds')} s "
+              f"({bench.get('speedup')}x, {bench.get('device_chunks')} iPad chunks)")
+    return 0
+
+
+def cmd_serve(args) -> int:
+    from http.server import ThreadingHTTPServer
+    port = int(args.port or os.environ.get("FLUX_COMPUTE_PORT") or DEFAULT_PORT)
+    workers = default_host_workers() if args.host_workers is None else max(0, int(args.host_workers))
+    app = ComputeServer(port=port, host=args.host, host_workers=workers,
+                        lease_timeout=args.lease_timeout, heartbeat_timeout=args.heartbeat_timeout)
+    try:
+        httpd = ThreadingHTTPServer((args.host, port), make_handler())
+    except OSError as exc:
+        print(f"flux-compute: cannot listen on {args.host}:{port}: {exc}", file=sys.stderr)
+        return 1
+    httpd.daemon_threads = True
+    httpd.compute = app  # type: ignore[attr-defined]
+    app.start()
+    print(f"Flux Compute {VERSION} listening on {args.host}:{port}", flush=True)
+    print(f"Host page on this PC:   http://127.0.0.1:{port}/compute", flush=True)
+    print(f"Host LAN address:       http://{lan_ip()}:{port}/compute", flush=True)
+    print(f"iPad worker page:       http://{lan_ip()}:{port}/compute/worker", flush=True)
+    print(f"Host CPU workers: {workers} (0 = devices only). Pair: flux-compute pair iPad1", flush=True)
+    if not jobops.HOST_IMAGE_OK:
+        print("Note: Pillow is not installed, so the PC will not run image chunks: " + jobops.host_unavailable_reason("image"), flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop()
+        httpd.server_close()
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="flux-compute", description="Flux Link Compute: batch jobs across the PC and iPads.")
+    ap.add_argument("--version", action="version", version=f"flux-compute {VERSION}")
+    sub = ap.add_subparsers(dest="cmd")
+
+    ps = sub.add_parser("serve", help="start the LAN service and web pages")
+    ps.add_argument("--port", type=int, default=0)
+    ps.add_argument("--host", default="0.0.0.0")
+    ps.add_argument("--host-workers", type=int, default=None, help="CPU worker processes on this PC (0 = none; default = half the CPUs, max 8)")
+    ps.add_argument("--lease-timeout", type=float, default=20.0)
+    ps.add_argument("--heartbeat-timeout", type=float, default=15.0)
+    ps.set_defaults(func=cmd_serve)
+
+    pp = sub.add_parser("pair", help="make a one-time pairing code, worker URL and QR")
+    pp.add_argument("name", nargs="?", default="")
+    pp.add_argument("--port", type=int, default=0)
+    pp.set_defaults(func=cmd_pair)
+
+    pt = sub.add_parser("status", help="show devices, queue and jobs")
+    pt.add_argument("--url", default=None)
+    pt.set_defaults(func=cmd_status)
+
+    pr = sub.add_parser("run", help="submit a batch job and wait for the result")
+    pr.add_argument("job_type", choices=list(jobops.JOB_TYPES))
+    pr.add_argument("inputs", nargs="*")
+    pr.add_argument("--out", default=None, help="output file (JSON jobs), file (gzip/deflate) or folder (image)")
+    pr.add_argument("--text", action="append", default=[], help="text value for hash or ai jobs (repeatable)")
+    pr.add_argument("--op", choices=list(jobops.TEXT_OPS), help="text op: wordcount, dedupe, regex, diff")
+    pr.add_argument("--pattern", default="", help="regex pattern for text --op regex")
+    pr.add_argument("--ignore-case", action="store_true")
+    pr.add_argument("--filter", dest="filter_text", default="", help="CSV/JSON filter COLUMN=VALUE")
+    pr.add_argument("--select", default="", help="CSV/JSON columns to keep (comma separated)")
+    pr.add_argument("--transform", default="", help="CSV/JSON transforms COLUMN=upper|lower|trim,...")
+    pr.add_argument("--width", type=int, default=0)
+    pr.add_argument("--height", type=int, default=0)
+    pr.add_argument("--format", default="", help="image output: jpeg, png or webp")
+    pr.add_argument("--quality", type=float, default=None, help="jpeg/webp quality 0.1-1.0")
+    pr.add_argument("--chunk-size", type=int, default=None, help="bytes per task (job dependent; see docs)")
+    pr.add_argument("--host-only", action="store_true", help="run this job on the PC only (speed baseline)")
+    pr.add_argument("--no-wait", action="store_true")
+    pr.add_argument("--url", default=None)
+    pr.set_defaults(func=cmd_run)
+
+    pb = sub.add_parser("bench", help="measure host-only speed and speed with iPads")
+    pb.add_argument("--size", type=float, default=16.0, help="size of the test data in MiB (default 16)")
+    pb.add_argument("--chunk-size", type=int, default=256 * 1024)
+    pb.add_argument("--url", default=None)
+    pb.set_defaults(func=cmd_bench)
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    if not getattr(args, "cmd", None):
+        ap.print_help()
+        return 0
+    try:
+        return int(args.func(args) or 0)
+    except CliError as exc:
+        print(f"flux-compute: {exc}", file=sys.stderr)
+        return 1
+    except BrokenPipeError:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

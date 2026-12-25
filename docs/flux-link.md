@@ -132,3 +132,16 @@ Steps to build and install it on a Mac:
 - The SwiftUI app is a skeleton only; it is not compiled or tested yet.
 - Control loop through Flux AI inputd and desktop streaming are planned, not
   wired.
+
+## Flux Compute (batch work on the iPads)
+
+Flux Compute is the batch-work part of Flux Link: the iPads open a Safari
+worker page, pull small tasks over WebSocket, run them in Web Workers and
+send results back while the PC also works on the job. It runs as a separate
+service on port 8780 (`flux compute serve`), pairs with the same 6-digit code
+and state file (`~/.local/state/flux/link/state.json`), and does not change
+the Flux Link service or app above. Jobs: SHA-256, CSV/JSON parse and
+transform, image resize and convert, text wordcount/dedupe/regex/diff,
+gzip/deflate via WASM and a tiny text classifier with the model cached on
+the device. Commands, limits, and what works on iPadOS 16 Safari are in
+`docs/flux-compute.md`.

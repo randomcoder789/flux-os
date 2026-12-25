@@ -210,7 +210,7 @@ AI control creates virtual mice and keyboards only while Matt turns it on with a
 - **Touch**: three-finger tap opens the radial pie menu; Super+N quick note saves dated markdown and sends to Flux AI.
 - **Panic**: Super+Shift+X stops AI control and shows a decoy essay (locked input, unlocks on the secret word) or a blank screen.
 - **Red**: `flux red report TARGET --ai --pdf` makes an engagement report.
-- **Extras**: `flux ephemeral` (random MAC and hostname), `flux ambient brown|rain|lofi` in the timer, live RAM/zram bar pill, Flux Camera (`flux camera`), Flux Settings panel (`flux settings`) and Flux Link (`flux link`, docs/flux-link.md).
+- **Extras**: `flux ephemeral` (random MAC and hostname), `flux ambient brown|rain|lofi` in the timer, live RAM/zram bar pill, Flux Camera (`flux camera`), Flux Settings panel (`flux settings`), Flux Link (`flux link`, docs/flux-link.md) and Flux Compute (`flux compute`, docs/flux-compute.md).
 - RAM under real loads is measured in the QEMU test; see docs/features.md.
 
 See `docs/features.md` for details.

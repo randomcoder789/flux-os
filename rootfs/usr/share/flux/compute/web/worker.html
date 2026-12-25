@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<title>Flux Compute worker</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b1220; --card:#141d30; --line:#25324d; --text:#e8eefc; --muted:#93a4c4;
+          --accent:#8b7cf6; --accent2:#2dd4bf; --warn:#f5b84d; --bad:#f87171; --ok:#34d399; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 17px; line-height: 1.45; -webkit-text-size-adjust: 100%; }
+  main { max-width: 720px; margin: 0 auto; padding: max(18px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+  h1 { font-size: 1.6rem; margin:0; letter-spacing:.2px; }
+  h2 { font-size: 1.15rem; margin:0 0 4px; }
+  h3 { font-size: 1rem; margin:0 0 8px; color:var(--muted); font-weight:600; }
+  .sub { margin:2px 0 0; color:var(--muted); font-size:.85rem; }
+  .muted { color:var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px 16px 18px; margin:0 0 14px; }
+  .pill { display:inline-block; padding:5px 11px; border-radius:999px; font-size:.8rem; font-weight:600; background:#1c2941; color:var(--muted); white-space:nowrap; }
+  .pill.ok { background:rgba(52,211,153,.15); color:var(--ok); }
+  .pill.warn { background:rgba(245,184,77,.15); color:var(--warn); }
+  .pill.bad { background:rgba(248,113,113,.15); color:var(--bad); }
+  button { font:inherit; border-radius:12px; border:1px solid var(--line); background:#1b2740; color:var(--text);
+           padding:12px 16px; min-height:46px; cursor:pointer; -webkit-tap-highlight-color: transparent; }
+  button.primary { background:linear-gradient(135deg,var(--accent),#6d5ce7); border-color:transparent; font-weight:700; width:100%; margin-top:6px; }
+  button.primary:disabled { opacity:.55; }
+  button.ghost { background:transparent; color:var(--muted); min-height:40px; padding:8px 12px; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin:12px 0 0; }
+  input { width:100%; margin-top:6px; padding:12px 12px; font:inherit; font-size:1.05rem; color:var(--text);
+          background:#0d1526; border:1px solid var(--line); border-radius:12px; min-height:48px; }
+  input:focus { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
+  .err { color:var(--bad); min-height:1.2em; margin:10px 0 0; font-size:.9rem; }
+  .row { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; }
+  .stats { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; margin:14px 0 4px; }
+  .stats > div { background:#0f1829; border:1px solid var(--line); border-radius:12px; padding:10px 12px; }
+  .stats .label { display:block; color:var(--muted); font-size:.78rem; margin-bottom:2px; }
+  .stats strong { font-size:1.05rem; font-weight:650; word-break:break-word; }
+  .note { margin-top:14px; padding:12px 14px; border-radius:12px; background:rgba(139,124,246,.10); border:1px solid rgba(139,124,246,.35); }
+  .note p { margin:6px 0 0; font-size:.9rem; color:var(--muted); }
+  .note strong { color:var(--text); font-size:.95rem; }
+  #wakeNote.on { color:var(--ok); }
+  #wakeNote.off { color:var(--warn); }
+  code { background:#0d1526; border:1px solid var(--line); border-radius:6px; padding:1px 5px; font-size:.9em; }
+  ul#logList { list-style:none; margin:0; padding:0; font-size:.85rem; color:var(--muted); }
+  ul#logList li { padding:3px 0; border-bottom:1px solid rgba(37,50,77,.6); }
+  ul#logList li:last-child { border-bottom:0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Flux Compute</h1>
+      <p class="sub">Flux Link worker · v<span id="version">1.0.0</span> · <span id="deviceSub">not paired</span></p>
+    </div>
+    <span id="connPill" class="pill">Not paired</span>
+  </header>
+
+  <section id="pairCard" class="card" hidden>
+    <h2>Pair with your PC</h2>
+    <p class="muted">Use the 6-digit code from <code>flux-compute pair</code> on the PC, or open this page from the host's QR code.</p>
+    <label for="nameInput">Device name</label>
+    <input id="nameInput" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="40" placeholder="iPad">
+    <label for="codeInput">Pairing code</label>
+    <input id="codeInput" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+    <button id="pairBtn" class="primary" type="button">Pair</button>
+    <p id="pairErr" class="err" role="alert"></p>
+  </section>
+
+  <section id="workCard" class="card" hidden>
+    <div class="row">
+      <div>
+        <h2 id="deviceTitle">iPad</h2>
+        <p class="muted" id="workState" style="margin:2px 0 0">Connecting…</p>
+      </div>
+      <button id="forgetBtn" class="ghost" type="button">Forget</button>
+    </div>
+    <div class="stats">
+      <div><span class="label">Tasks done</span><strong id="statTasks">0</strong></div>
+      <div><span class="label">Work done</span><strong id="statWork">—</strong></div>
+      <div><span class="label">Speed</span><strong id="statSpeed">—</strong></div>
+      <div><span class="label">Last task</span><strong id="statLast">—</strong></div>
+    </div>
+    <div class="note">
+      <strong>Keep this page open. Keep the screen on and the iPad plugged in.</strong>
+      <p>If the screen locks or you switch apps, this page pauses and tells the PC. It resumes when you come back.</p>
+      <p id="wakeNote">Screen wake lock: checking…</p>
+      <p id="modelNote">AI model: waiting for the PC</p>
+    </div>
+  </section>
+
+  <section id="logCard" class="card" hidden>
+    <h3>Recent work</h3>
+    <ul id="logList"></ul>
+  </section>
+</main>
+
+<script src="/compute/jobs.js"></script>
+<script>
+(function () {
+  'use strict';
+  var VERSION = '1.0.0';
+  var params = new URLSearchParams(location.search);
+  var $ = function (id) { return document.getElementById(id); };
+  var forceNoOffscreen = params.get('no_offscreen') === '1';
+
+  var pair = null;
+  var ws = null;
+  var model = null, modelSha = '', modelCached = false, modelFresh = false;
+  var worker = null, workerReady = null, pendingTask = null;
+  var currentTask = null;
+  var paused = false, hostPaused = false;
+  var heartbeatTimer = null, reconnectTimer = null;
+  var connectAttempts = 0, hadOpen = false;
+  var wakeLock = null, wakeState = 'checking';
+  var stats = { tasks: 0, work: {}, recent: [], lastMs: 0 };
+  var logs = [];
+
+  function loadPair() {
+    try { return JSON.parse(localStorage.getItem('flux-compute-pair') || 'null'); } catch (e) { return null; }
+  }
+  function savePair(p) {
+    try { localStorage.setItem('flux-compute-pair', JSON.stringify(p)); } catch (e) {}
+  }
+  function clearPair() {
+    pair = null;
+    try { localStorage.removeItem('flux-compute-pair'); } catch (e) {}
+  }
+
+  function detectIOS() {
+    var m = navigator.userAgent.match(/(?:CPU (?:iPhone )?OS|OS) (\d+)[_.](\d+)/);
+    return m ? m[1] + '.' + m[2] : '';
+  }
+  function supportsOffscreen() {
+    if (forceNoOffscreen) return false;
+    try {
+      return typeof OffscreenCanvas !== 'undefined' && typeof createImageBitmap !== 'undefined' &&
+        typeof OffscreenCanvas.prototype.convertToBlob === 'function';
+    } catch (e) { return false; }
+  }
+  function features() {
+    return {
+      wasm: typeof WebAssembly !== 'undefined',
+      workers: typeof Worker !== 'undefined',
+      offscreen: supportsOffscreen(),
+      wake_lock: !!(navigator.wakeLock && navigator.wakeLock.request),
+      model_cached: modelCached
+    };
+  }
+
+  function fmtAmount(v, unit) {
+    v = Number(v) || 0;
+    if (unit === 'bytes') {
+      if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB';
+      if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+      return Math.round(v) + ' B';
+    }
+    if (unit === 'texts') return Math.round(v).toLocaleString() + ' texts';
+    return Math.round(v).toLocaleString() + ' ' + (unit || 'units');
+  }
+  function fmtWork(work) {
+    var keys = Object.keys(work || {});
+    if (!keys.length) return '—';
+    return keys.map(function (k) { return fmtAmount(work[k], k); }).join(' · ');
+  }
+  function fmtSpeed() {
+    var sums = {}, secs = 0;
+    stats.recent.forEach(function (r) { sums[r[0]] = (sums[r[0]] || 0) + r[1]; secs += r[2]; });
+    var keys = Object.keys(sums);
+    if (!keys.length || secs <= 0) return '—';
+    return keys.map(function (k) { return fmtAmount(sums[k] / secs, k) + '/s'; }).join(' · ');
+  }
+
+  function setPill(text, kind) {
+    var el = $('connPill');
+    el.textContent = text;
+    el.className = 'pill' + (kind ? ' ' + kind : '');
+  }
+  function setState(text) { $('workState').textContent = text; }
+
+  function renderWake() {
+    var el = $('wakeNote');
+    if (!pair) return;
+    var text, cls = '';
+    if (wakeState === 'on') { text = 'Screen wake lock: on'; cls = 'on'; }
+    else if (wakeState === 'checking') { text = 'Screen wake lock: checking…'; }
+    else if (wakeState === 'not supported') { text = 'Screen wake lock: not supported by this browser. Keep the screen on by hand.'; cls = 'off'; }
+    else if (wakeState === 'paused') { text = 'Screen wake lock: paused (page hidden)'; cls = 'off'; }
+    else { text = 'Screen wake lock: ' + wakeState + '. Keep the screen on by hand.'; cls = 'off'; }
+    el.textContent = text;
+    el.className = cls;
+  }
+
+  function renderModel() {
+    var el = $('modelNote');
+    if (!pair) return;
+    if (model && modelFresh) el.textContent = 'AI model: downloaded and cached on this device (' + model.name + ' v' + model.version + ')';
+    else if (model) el.textContent = 'AI model: cached on this device (' + model.name + ' v' + model.version + ')';
+    else el.textContent = 'AI model: waiting for the PC';
+  }
+
+  function render() {
+    if (!pair) return;
+    $('deviceTitle').textContent = pair.device;
+    $('deviceSub').textContent = pair.device;
+    $('statTasks').textContent = String(stats.tasks);
+    $('statWork').textContent = fmtWork(stats.work);
+    $('statSpeed').textContent = fmtSpeed();
+    $('statLast').textContent = stats.lastMs ? Math.round(stats.lastMs) + ' ms' : '—';
+    renderWake();
+    renderModel();
+    var list = $('logList');
+    list.innerHTML = '';
+    logs.slice(-6).reverse().forEach(function (line) {
+      var li = document.createElement('li');
+      li.textContent = line;
+      list.appendChild(li);
+    });
+  }
+
+  function showPair(message) {
+    $('pairCard').hidden = false;
+    $('workCard').hidden = true;
+    $('logCard').hidden = true;
+    $('pairErr').textContent = message || '';
+    if (!params.get('code')) {
+      if (pair && pair.device) $('nameInput').value = pair.device;
+      else if (params.get('name')) $('nameInput').value = params.get('name');
+      else if (!$('nameInput').value) $('nameInput').value = 'iPad';
+    } else {
+      $('codeInput').value = params.get('code');
+      $('nameInput').value = params.get('name') || (pair && pair.device) || 'iPad';
+    }
+    setPill('Not paired', '');
+  }
+
+  function showWork() {
+    $('pairCard').hidden = true;
+    $('workCard').hidden = false;
+    $('logCard').hidden = false;
+    render();
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(obj)); } catch (e) {}
+    }
+  }
+
+  // ── Wake lock ──────────────────────────────────────────────────────────
+  function requestWakeLock() {
+    if (!pair) return;
+    if (!(navigator.wakeLock && navigator.wakeLock.request)) {
+      wakeState = 'not supported';
+      renderWake();
+      return;
+    }
+    if (document.hidden) { wakeState = 'paused'; renderWake(); return; }
+    if (wakeLock) return;
+    try {
+      navigator.wakeLock.request('screen').then(function (lock) {
+        wakeLock = lock;
+        wakeState = 'on';
+        try {
+          lock.addEventListener('release', function () {
+            wakeLock = null;
+            wakeState = document.hidden ? 'paused' : 'off';
+            renderWake();
+          });
+        } catch (e) {}
+        renderWake();
+      }).catch(function (e) {
+        wakeLock = null;
+        wakeState = 'off (' + ((e && e.name) || 'error') + ')';
+        renderWake();
+      });
+    } catch (e) {
+      wakeState = 'off (' + ((e && e.name) || 'error') + ')';
+      renderWake();
+    }
+  }
+
+  // ── Task worker (Web Worker, off the UI thread) ────────────────────────
+  function resetWorker() {
+    if (pendingTask) {
+      var p = pendingTask;
+      pendingTask = null;
+      p.resolve({ ok: false, cancelled: true });
+    }
+    if (worker) { try { worker.terminate(); } catch (e) {} }
+    worker = null;
+    workerReady = null;
+  }
+
+  function ensureWorker() {
+    if (worker && workerReady) return workerReady;
+    if (typeof Worker === 'undefined') return Promise.reject(new Error('Web Workers are not supported by this browser'));
+    var w = new Worker('/compute/task-worker.js');
+    worker = w;
+    var resolveReady, rejectReady;
+    workerReady = new Promise(function (resolve, reject) { resolveReady = resolve; rejectReady = reject; });
+    w.onmessage = function (ev) {
+      var msg = ev.data || {};
+      if (worker !== w) return;
+      if (msg.type === 'ready') {
+        if (msg.error) {
+          var err = new Error(msg.error);
+          worker = null; workerReady = null;
+          rejectReady(err);
+          return;
+        }
+        resolveReady(msg);
+      } else if (msg.type === 'done' || msg.type === 'fail') {
+        if (pendingTask && pendingTask.id === msg.id) {
+          var p = pendingTask;
+          if (msg.type === 'done') p.resolve({ ok: true, result: msg.result, ms: msg.ms || 0 });
+          else p.resolve({ ok: false, error: msg.error || 'worker task failed', ms: 0 });
+        }
+      }
+    };
+    w.onerror = function (ev) {
+      if (worker === w) {
+        var err = new Error('task worker error: ' + ((ev && ev.message) || 'script error'));
+        if (pendingTask) pendingTask.resolve({ ok: false, error: err.message, ms: 0 });
+        if (workerReady) rejectReady(err);
+        worker = null; workerReady = null;
+      }
+    };
+    w.postMessage({
+      type: 'init', model: model,
+      deflate_url: new URL('/compute/wasm/deflate.wasm', location.href).href,
+      infer_url: new URL('/compute/wasm/infer.wasm', location.href).href
+    });
+    return workerReady;
+  }
+
+  async function ensureModel(sha) {
+    if (model && modelSha === sha) return;
+    if (!sha) throw new Error('the PC did not send a model hash');
+    try {
+      var cached = JSON.parse(localStorage.getItem('flux-compute-model') || 'null');
+      if (cached && cached.sha === sha && cached.model && cached.model.weights) {
+        model = cached.model; modelSha = sha; modelCached = true; modelFresh = false;
+        return;
+      }
+    } catch (e) {}
+    var res = await fetch('/compute/model.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error('model download failed (HTTP ' + res.status + ')');
+    var m = await res.json();
+    if (!m || !m.weights || !m.features) throw new Error('model file is not valid');
+    model = m; modelSha = sha; modelCached = true; modelFresh = true;
+    try { localStorage.setItem('flux-compute-model', JSON.stringify({ sha: sha, model: m, savedAt: Date.now() })); } catch (e) {}
+  }
+
+  async function runAssigned(task) {
+    if (currentTask) return;
+    currentTask = task;
+    var t0 = performance.now();
+    setState('Working on ' + task.job_type + ' chunk ' + (task.index + 1));
+    setPill('Working', 'ok');
+    render();
+    var out;
+    try {
+      var payload = task.payload || {};
+      var op = payload.op || task.job_type;
+      if (op === 'image' && !supportsOffscreen()) {
+        // iPadOS 16.0-16.3: no OffscreenCanvas; draw on the main thread instead.
+        var r = await FluxJobs.runImageMain(payload);
+        out = { ok: true, result: r, ms: performance.now() - t0 };
+      } else {
+        await ensureWorker();
+        if (paused || currentTask !== task) return;
+        out = await new Promise(function (resolve) {
+          var entry = {
+            id: task.id,
+            resolve: function (value) {
+              clearTimeout(entry.timer);
+              if (pendingTask === entry) pendingTask = null;
+              resolve(value);
+            }
+          };
+          pendingTask = entry;
+          entry.timer = setTimeout(function () {
+            if (pendingTask === entry) {
+              entry.resolve({ ok: false, error: 'task worker timed out', ms: performance.now() - t0 });
+              resetWorker();
+            }
+          }, 120000);
+          worker.postMessage({ type: 'task', task: task });
+        });
+      }
+    } catch (e) {
+      out = { ok: false, error: String((e && e.message) || e), ms: performance.now() - t0 };
+    }
+    if (currentTask !== task) {
+      // Paused or disconnected while the chunk was running: the host already
+      // put the chunk back in the queue. Drop this late result.
+      return;
+    }
+    currentTask = null;
+    if (paused || document.hidden) return;
+    var ms = Math.max(1, Math.round(out.ms || (performance.now() - t0)));
+    var ok = !!out.ok;
+    if (ok) {
+      stats.tasks++;
+      var unit = task.unit || 'units';
+      var cost = Number(task.cost) || 0;
+      stats.work[unit] = (stats.work[unit] || 0) + cost;
+      stats.recent.push([unit, cost, Math.max(0.001, ms / 1000)]);
+      stats.recent = stats.recent.slice(-20);
+      stats.lastMs = ms;
+      logs.push(new Date().toLocaleTimeString() + '  ' + task.job_type + ' #' + (task.index + 1) + '  ' + ms + ' ms  ' + fmtAmount(cost, unit));
+    } else {
+      logs.push(new Date().toLocaleTimeString() + '  ' + task.job_type + ' #' + (task.index + 1) + '  failed: ' + (out.error || 'error'));
+    }
+    send({ type: 'result', id: task.id, ok: ok, result: out.result, error: ok ? '' : (out.error || 'error'), ms: ms });
+    setPill('Connected', 'ok');
+    setState(hostPaused ? 'Host is paused' : 'Waiting for tasks');
+    render();
+  }
+
+  function cancelCurrent(reason) {
+    if (!currentTask) return;
+    currentTask = null;
+    resetWorker();
+  }
+
+  // ── Pause when hidden / locked, resume when visible ────────────────────
+  function pause(reason) {
+    if (paused) return;
+    paused = true;
+    send({ type: 'paused', reason: reason || 'hidden' });
+    cancelCurrent(reason);
+    setPill('Paused', 'warn');
+    setState('Paused — tab hidden or screen locked');
+    wakeState = 'paused';
+    renderWake();
+  }
+
+  function resume() {
+    if (!pair) return;
+    if (!paused) {
+      if (!ws || ws.readyState > 1) connect();
+      return;
+    }
+    paused = false;
+    if (ws && ws.readyState === 1) {
+      send({ type: 'resumed' });
+      setPill('Connected', 'ok');
+      setState(hostPaused ? 'Host is paused' : 'Waiting for tasks');
+    } else {
+      connect();
+    }
+    wakeState = 'checking';
+    requestWakeLock();
+    render();
+  }
+
+  // ── WebSocket ──────────────────────────────────────────────────────────
+  function startHeartbeat() {
+    stopHeartbeat();
+    heartbeatTimer = setInterval(function () { send({ type: 'heartbeat' }); }, 3000);
+  }
+  function stopHeartbeat() {
+    if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  }
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    if (document.hidden || !pair) return;
+    var delay = Math.min(5000, 800 * Math.pow(1.6, Math.min(connectAttempts, 5)));
+    reconnectTimer = setTimeout(function () {
+      if (pair && !document.hidden) connect();
+    }, delay);
+  }
+
+  async function onWelcome(msg) {
+    hostPaused = !!msg.paused;
+    if (msg.version) $('version').textContent = msg.version;
+    modelSha = msg.model_sha256 || '';
+    try {
+      await ensureModel(modelSha);
+      var ready = await ensureWorker();
+      render();
+      send({ type: 'hello', features: features(), ios: detectIOS(), model_cached: modelCached });
+      if (!currentTask) setState(hostPaused ? 'Host is paused' : 'Waiting for tasks');
+    } catch (e) {
+      setPill('Setup error', 'bad');
+      setState('Worker setup failed: ' + ((e && e.message) || e));
+    }
+  }
+
+  function handleMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'welcome') {
+      onWelcome(msg);
+    } else if (msg.type === 'task') {
+      if (paused || document.hidden) return;
+      runAssigned(msg);
+    } else if (msg.type === 'host_state') {
+      hostPaused = !!msg.paused;
+      if (!currentTask && !paused) setState(hostPaused ? 'Host is paused' : 'Waiting for tasks');
+    }
+  }
+
+  function connect() {
+    if (!pair) return;
+    clearTimeout(reconnectTimer);
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) {
+      try { ws.close(); } catch (e) {}
+    }
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    var url = proto + location.host + '/compute/ws?device=' + encodeURIComponent(pair.device) +
+      '&token=' + encodeURIComponent(pair.token);
+    var sock;
+    try { sock = new WebSocket(url); } catch (e) { connectAttempts++; scheduleReconnect(); return; }
+    ws = sock;
+    setPill('Connecting', 'warn');
+    setState('Connecting…');
+    sock.onopen = function () {
+      if (ws !== sock) return;
+      hadOpen = true;
+      connectAttempts = 0;
+      setPill('Connected', 'ok');
+      send({ type: 'hello', features: features(), ios: detectIOS(), model_cached: modelCached });
+      startHeartbeat();
+      if (paused || document.hidden) send({ type: 'paused', reason: 'hidden' });
+      else send({ type: 'resumed' });
+      requestWakeLock();
+      setState(hostPaused ? 'Host is paused' : 'Waiting for tasks');
+    };
+    sock.onmessage = function (ev) {
+      if (ws !== sock) return;
+      var msg;
+      try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      handleMessage(msg);
+    };
+    sock.onclose = function () {
+      if (ws !== sock) return;
+      ws = null;
+      stopHeartbeat();
+      cancelCurrent('disconnected');
+      if (!pair) return;
+      if (!hadOpen) {
+        connectAttempts++;
+        if (connectAttempts >= 3) {
+          clearPair();
+          showPair('Pairing failed or was revoked. Pair again.');
+          return;
+        }
+      }
+      setPill('Offline', 'warn');
+      if (document.hidden) {
+        setState('Paused — tab hidden or screen locked');
+      } else {
+        setState('PC not reachable. Retrying…');
+        scheduleReconnect();
+      }
+    };
+    sock.onerror = function () {};
+  }
+
+  async function doPair() {
+    var name = ($('nameInput').value || '').trim() || 'iPad';
+    var code = ($('codeInput').value || '').trim();
+    $('pairErr').textContent = '';
+    if (!/^\d{6}$/.test(code)) { $('pairErr').textContent = 'Type the 6-digit code from the PC.'; return; }
+    $('pairBtn').disabled = true;
+    $('pairBtn').textContent = 'Pairing…';
+    try {
+      var res = await fetch('/compute/api/pair', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: code, name: name, ios: detectIOS() })
+      });
+      var data = {};
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) {
+        $('pairErr').textContent = data.error || ('Pairing failed (HTTP ' + res.status + ')');
+        return;
+      }
+      pair = { device: data.device || name, token: data.token };
+      savePair(pair);
+      hadOpen = false;
+      connectAttempts = 0;
+      requestWakeLock();
+      showWork();
+      connect();
+    } catch (e) {
+      $('pairErr').textContent = 'Cannot reach the PC: ' + ((e && e.message) || e);
+    } finally {
+      $('pairBtn').disabled = false;
+      $('pairBtn').textContent = 'Pair';
+    }
+  }
+
+  // ── Wiring ─────────────────────────────────────────────────────────────
+  $('pairBtn').addEventListener('click', doPair);
+  $('codeInput').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') doPair(); });
+  $('forgetBtn').addEventListener('click', function () {
+    if (ws) { try { ws.close(); } catch (e) {} }
+    ws = null;
+    stopHeartbeat();
+    cancelCurrent('forget');
+    clearPair();
+    paused = false;
+    showPair('');
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!pair) return;
+    if (document.hidden) pause('hidden');
+    else resume();
+  });
+  window.addEventListener('pageshow', function () { if (pair && !document.hidden && paused) resume(); });
+  window.addEventListener('focus', function () { if (pair && !document.hidden && paused) resume(); });
+  window.addEventListener('online', function () { if (pair && !document.hidden && (!ws || ws.readyState > 1)) connect(); });
+
+  // Start: reuse a saved pairing if there is one (even when the URL still
+  // carries ?code= from the QR link), otherwise show the pair form.
+  pair = loadPair();
+  if (pair && pair.device && pair.token) {
+    $('deviceTitle').textContent = pair.device;
+    showWork();
+    connect();
+  } else {
+    pair = null;
+    showPair('');
+  }
+})();
+</script>
+</body>
+</html>

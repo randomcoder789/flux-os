@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1220">
+<title>Flux Compute</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b1220; --card:#141d30; --card2:#0f1829; --line:#25324d; --text:#e8eefc;
+          --muted:#93a4c4; --accent:#8b7cf6; --accent2:#2dd4bf; --warn:#f5b84d; --bad:#f87171; --ok:#34d399; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px; line-height: 1.45; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px 18px 40px; }
+  header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
+  h1 { font-size:1.55rem; margin:0; letter-spacing:.2px; }
+  h2 { font-size:1.05rem; margin:0 0 10px; }
+  h3 { font-size:.9rem; margin:14px 0 6px; color:var(--muted); font-weight:600; }
+  .sub { margin:3px 0 0; color:var(--muted); font-size:.85rem; }
+  .muted { color:var(--muted); }
+  .hint { color:var(--muted); font-size:.82rem; margin:10px 0 0; }
+  code { background:#0d1526; border:1px solid var(--line); border-radius:5px; padding:1px 5px; font-size:.88em; }
+  .headActions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .pill { display:inline-block; padding:4px 10px; border-radius:999px; font-size:.78rem; font-weight:650; background:#1c2941; color:var(--muted); white-space:nowrap; }
+  .pill.ok { background:rgba(52,211,153,.15); color:var(--ok); }
+  .pill.warn { background:rgba(245,184,77,.15); color:var(--warn); }
+  .pill.bad { background:rgba(248,113,113,.15); color:var(--bad); }
+  .pill.accent { background:rgba(139,124,246,.18); color:#c4bcff; }
+  button, .btn { font:inherit; border-radius:10px; border:1px solid var(--line); background:#1b2740; color:var(--text);
+           padding:9px 14px; cursor:pointer; display:inline-block; text-decoration:none; line-height:1.3; }
+  button:hover, .btn:hover { border-color:#3b4c70; }
+  button.primary { background:linear-gradient(135deg,var(--accent),#6d5ce7); border-color:transparent; font-weight:700; }
+  button:disabled { opacity:.5; cursor:default; }
+  .grid { display:grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap:16px; align-items:start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .col { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:16px 18px 18px; min-width:0; }
+  .notice { background:rgba(245,184,77,.10); border:1px solid rgba(245,184,77,.4); color:var(--warn);
+            border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+  table { width:100%; border-collapse:collapse; font-size:.9rem; }
+  th { text-align:left; color:var(--muted); font-weight:600; font-size:.76rem; text-transform:uppercase; letter-spacing:.4px; padding:6px 8px 6px 0; white-space:nowrap; }
+  td { padding:9px 8px 9px 0; border-top:1px solid rgba(37,50,77,.75); vertical-align:top; }
+  .devName { font-weight:650; }
+  .devMeta { display:block; color:var(--muted); font-size:.78rem; }
+  .tableWrap { overflow-x:auto; margin:0 -4px; padding:0 4px; }
+  .totals { display:grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap:10px; margin:10px 0 4px; }
+  .totals > div { background:var(--card2); border:1px solid var(--line); border-radius:12px; padding:9px 12px; }
+  .totals .label { display:block; color:var(--muted); font-size:.74rem; margin-bottom:1px; }
+  .totals strong { font-size:1.12rem; font-weight:700; }
+  label { display:block; font-size:.8rem; color:var(--muted); margin:10px 0 0; }
+  input[type=text], input[type=number], select, textarea {
+    width:100%; margin-top:5px; padding:9px 10px; font:inherit; color:var(--text);
+    background:#0d1526; border:1px solid var(--line); border-radius:10px; }
+  textarea { resize:vertical; min-height:64px; font-family:inherit; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--accent); outline-offset:1px; border-color:transparent; }
+  .row2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .row3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  @media (max-width: 520px) { .row3 { grid-template-columns:1fr 1fr; } }
+  .check { display:flex; align-items:center; gap:8px; margin-top:12px; font-size:.86rem; color:var(--text); }
+  .check input { width:auto; margin:0; }
+  #dropZone { margin-top:12px; border:1.5px dashed #394a6b; border-radius:12px; padding:16px; text-align:center;
+              color:var(--muted); cursor:pointer; background:rgba(13,21,38,.5); }
+  #dropZone.over { border-color:var(--accent); color:var(--text); background:rgba(139,124,246,.12); }
+  #dropZone strong { color:var(--text); }
+  #fileList { list-style:none; margin:8px 0 0; padding:0; font-size:.86rem; }
+  #fileList li { display:flex; justify-content:space-between; gap:10px; padding:4px 0; border-bottom:1px solid rgba(37,50,77,.6); }
+  #fileList li button { padding:2px 8px; font-size:.78rem; }
+  .formActions { display:flex; align-items:center; gap:12px; margin-top:14px; flex-wrap:wrap; }
+  .msg { font-size:.86rem; color:var(--muted); }
+  .msg.bad { color:var(--bad); }
+  .msg.ok { color:var(--ok); }
+  .job { background:var(--card2); border:1px solid var(--line); border-radius:12px; padding:12px 13px; margin-top:10px; }
+  .jobHead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .jobName { font-weight:650; overflow-wrap:anywhere; }
+  .jobHead .pill { margin-left:auto; }
+  .bar { height:7px; background:#0a1120; border-radius:999px; overflow:hidden; margin:9px 0 7px; border:1px solid rgba(37,50,77,.7); }
+  .bar > div { height:100%; background:linear-gradient(90deg,var(--accent),var(--accent2)); border-radius:999px; transition:width .3s; }
+  .bar.failed > div { background:var(--bad); }
+  .jobMeta { color:var(--muted); font-size:.8rem; }
+  .jobSpeed { font-size:.86rem; margin-top:5px; }
+  .jobActions { display:flex; gap:8px; flex-wrap:wrap; margin-top:9px; }
+  .jobErr { color:var(--bad); font-size:.84rem; margin-top:6px; overflow-wrap:anywhere; }
+  .pairCode { font-size:2.3rem; font-weight:800; letter-spacing:.28em; font-variant-numeric: tabular-nums; margin:4px 0 8px; }
+  .pairUrl { font-size:.86rem; overflow-wrap:anywhere; color:var(--muted); }
+  .qr { margin-top:10px; background:#fff; padding:8px; border-radius:10px; width:186px; height:186px; }
+  .qr svg { width:100%; height:100%; display:block; }
+  .empty { color:var(--muted); font-size:.9rem; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Flux Compute</h1>
+      <p class="sub">Flux Link Compute · v<span id="ver">1.0.0</span> · <span id="hostAddr">…</span></p>
+    </div>
+    <div class="headActions">
+      <span id="runPill" class="pill">Connecting…</span>
+      <button id="pauseBtn" type="button">Pause</button>
+    </div>
+  </header>
+
+  <div id="readOnly" class="notice" hidden></div>
+  <div id="hostNote" class="notice" hidden></div>
+
+  <div class="grid">
+    <div class="col">
+      <section class="card" id="speedCard">
+        <h2>Speed comparison</h2>
+        <div id="speedBody"><p class="empty">Waiting for the service…</p></div>
+      </section>
+
+      <section class="card" id="devicesCard">
+        <h2>Connected iPads</h2>
+        <div class="tableWrap" id="devicesBody"><p class="empty">Waiting for the service…</p></div>
+      </section>
+
+      <section class="card" id="pairCard" hidden>
+        <h2>Pair an iPad</h2>
+        <div id="pairBody"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" id="submitCard">
+        <h2>Run a job</h2>
+        <label for="jobType">Job type</label>
+        <select id="jobType">
+          <option value="hash">hash — SHA-256 of files or texts</option>
+          <option value="csv-parse">csv-parse — parse, filter and transform CSV to JSON</option>
+          <option value="json-parse">json-parse — parse, filter and transform JSON or JSONL</option>
+          <option value="text">text — word count, dedupe, regex, diff</option>
+          <option value="image">image — resize and convert (JPEG, PNG, WebP)</option>
+          <option value="gzip">gzip — compress to .gz (WASM)</option>
+          <option value="deflate">deflate — compress to .zlib (WASM)</option>
+          <option value="ai">ai — classify text with the tiny built-in model</option>
+        </select>
+
+        <div id="optTextsWrap" hidden>
+          <label for="optTexts" id="optTextsLabel">Texts (one per line)</label>
+          <textarea id="optTexts" rows="3" placeholder="One value per line. Leave empty to use dropped files."></textarea>
+        </div>
+
+        <div id="optParseWrap" hidden>
+          <div class="row3">
+            <div><label for="optFilter">Filter (COLUMN=VALUE)</label><input id="optFilter" type="text" placeholder="e.g. city=Perth"></div>
+            <div><label for="optSelect">Keep columns</label><input id="optSelect" type="text" placeholder="name,score"></div>
+            <div><label for="optTransform">Transform (COL=upper)</label><input id="optTransform" type="text" placeholder="name=trim"></div>
+          </div>
+        </div>
+
+        <div id="optTextWrap" hidden>
+          <div class="row2">
+            <div>
+              <label for="optOp">Text operation</label>
+              <select id="optOp">
+                <option value="wordcount">wordcount</option>
+                <option value="dedupe">dedupe (unique lines)</option>
+                <option value="regex">regex (collect matches)</option>
+                <option value="diff">diff (two files)</option>
+              </select>
+            </div>
+            <div id="optPatternWrap" hidden>
+              <label for="optPattern">Regex pattern</label>
+              <input id="optPattern" type="text" placeholder="e.g. [A-Za-z]+ing\b">
+            </div>
+          </div>
+          <label class="check" id="optIgnoreWrap" hidden><input id="optIgnoreCase" type="checkbox"> Ignore case</label>
+        </div>
+
+        <div id="optImageWrap" hidden>
+          <div class="row2">
+            <div><label for="optWidth">Width in pixels</label><input id="optWidth" type="number" min="1" max="8192" value="1280"></div>
+            <div><label for="optHeight">Height (blank keeps the shape)</label><input id="optHeight" type="number" min="1" max="8192" placeholder="auto"></div>
+            <div>
+              <label for="optFormat">Output format</label>
+              <select id="optFormat"><option value="jpeg">jpeg</option><option value="png">png</option><option value="webp">webp</option></select>
+            </div>
+            <div><label for="optQuality">Quality (0.1–1.0)</label><input id="optQuality" type="number" min="0.1" max="1" step="0.05" value="0.85"></div>
+          </div>
+        </div>
+
+        <div id="optCompressWrap" hidden>
+          <p class="hint">The file is split into 1 MiB chunks. Workers compress chunks with the WASM deflate encoder and the host joins them.</p>
+        </div>
+
+        <div id="dropZone" tabindex="0" role="button" aria-label="Drop files here or click to choose">
+          <strong>Drop files here</strong> or click to choose<br>
+          <span id="dropHint">hash: files or a folder · image: one or more images · text diff: two files</span>
+        </div>
+        <input type="file" id="fileInput" multiple hidden>
+        <ul id="fileList"></ul>
+
+        <div class="formActions">
+          <button id="runBtn" class="primary" type="button">Run job</button>
+          <span id="submitMsg" class="msg"></span>
+        </div>
+      </section>
+
+      <section class="card" id="jobsCard">
+        <h2>Queue and jobs</h2>
+        <div id="queueLine" class="muted" style="margin-bottom:4px">…</div>
+        <div id="jobsBody"><p class="empty">No jobs yet.</p></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var status = null;
+  var pairInfo = null;
+  var pairLoaded = 0;
+  var selectedFiles = [];
+  var refreshing = false;
+  var busy = false;
+  var lastJobsKey = '';
+
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function fmtAmount(v, unit) {
+    v = Number(v) || 0;
+    if (unit === 'bytes') {
+      if (v >= 1048576) return (v / 1048576).toFixed(1) + ' MB';
+      if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+      return Math.round(v) + ' B';
+    }
+    if (unit === 'texts') return Math.round(v).toLocaleString() + ' texts';
+    return Math.round(v).toLocaleString() + ' ' + (unit || 'units');
+  }
+  function fmtWork(work) {
+    var keys = Object.keys(work || {});
+    if (!keys.length) return '—';
+    return keys.map(function (k) { return fmtAmount(work[k], k); }).join(' · ');
+  }
+  function fmtSpeed(speed) {
+    var keys = Object.keys(speed || {});
+    if (!keys.length) return '—';
+    return keys.map(function (k) { return fmtAmount(speed[k], k) + '/s'; }).join(' · ');
+  }
+  function timeAgo(ts) {
+    if (!ts) return '—';
+    var age = Math.max(0, Date.now() / 1000 - Number(ts));
+    if (age < 2) return 'just now';
+    if (age < 60) return Math.round(age) + ' s ago';
+    if (age < 3600) return Math.round(age / 60) + ' min ago';
+    return Math.round(age / 3600) + ' h ago';
+  }
+  function fmtSec(v) { return v == null ? 'n/a' : Number(v).toFixed(2) + ' s'; }
+  function fmtSpeedup(v) { return v == null ? '' : Number(v).toFixed(2) + '×'; }
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+
+  function statusKind(w) {
+    if (w.status === 'working') return 'ok';
+    if (w.status === 'paused') return 'warn';
+    if (w.status === 'offline') return '';
+    return 'accent';
+  }
+  function statusLabel(w) {
+    if (w.status === 'working') return 'Working';
+    if (w.status === 'paused') return 'Paused';
+    if (w.status === 'offline') return 'Offline';
+    return 'Idle';
+  }
+
+  function renderDevices(st) {
+    var el = $('devicesBody');
+    var workers = st.workers || [];
+    if (!workers.length) {
+      el.innerHTML = '<p class="empty">No devices paired yet. Make a pairing code below, or run <code>flux-compute pair iPad1</code> on the PC.</p>';
+      return;
+    }
+    var rows = workers.map(function (w) {
+      var meta = [];
+      if (w.meta && w.meta.ios) meta.push('iPadOS/iOS ' + w.meta.ios);
+      if (w.paired === false) meta.push('not paired');
+      if (w.current_task) meta.push(w.current_task.job_type + ' chunk ' + (w.current_task.index + 1));
+      if (w.status_reason && w.status !== 'working') meta.push(w.status_reason);
+      if (w.duplicates) meta.push(w.duplicates + ' duplicate results ignored');
+      return '<tr>' +
+        '<td><span class="devName">' + esc(w.name) + '</span><span class="devMeta">' + esc(meta.join(' · ')) + '</span></td>' +
+        '<td><span class="pill ' + statusKind(w) + '">' + statusLabel(w) + '</span></td>' +
+        '<td>' + fmtWork(w.work) + '<span class="devMeta">' + (w.tasks_done || 0) + ' tasks</span></td>' +
+        '<td>' + fmtSpeed(w.speed) + '</td>' +
+        '<td>' + timeAgo(w.last_seen) + '</td>' +
+        '</tr>';
+    }).join('');
+    el.innerHTML = '<table><thead><tr><th>Device</th><th>Status</th><th>Work done</th><th>Speed</th><th>Last seen</th></tr></thead><tbody>' + rows + '</tbody></table>';
+  }
+
+  function jobStatus(j, st) {
+    if (j.status === 'running') return st.paused ? ['Paused', 'warn'] : ['Running', 'accent'];
+    if (j.status === 'merging') return ['Merging', 'accent'];
+    if (j.status === 'done') return ['Done', 'ok'];
+    if (j.status === 'failed') return ['Failed', 'bad'];
+    return [j.status || 'unknown', ''];
+  }
+
+  function comparisonLine(comp) {
+    if (!comp) return '';
+    if (comp.host_only) return 'Host alone (measured): <strong>' + fmtSec(comp.host_alone_seconds) + '</strong> · ' + comp.host_chunks + ' chunks';
+    if (comp.host_alone_seconds != null) {
+      return 'Host alone ≈ <strong>' + fmtSec(comp.host_alone_seconds) + '</strong> → with iPads <strong>' + fmtSec(comp.with_devices_seconds) + '</strong> (' + fmtSpeedup(comp.speedup) + ' faster)';
+    }
+    return 'With iPads: <strong>' + fmtSec(comp.with_devices_seconds) + '</strong> (no host estimate yet)';
+  }
+
+  function renderJobs(st) {
+    var jobs = st.jobs || [];
+    var key = JSON.stringify([st.paused, jobs.map(function (j) {
+      return [j.id, j.status, j.done, j.failed, j.device_chunks, j.host_chunks, j.retries, j.duplicates_ignored, j.result_ready];
+    })]);
+    $('queueLine').textContent = 'Queue: ' + ((st.queue && st.queue.pending) || 0) + ' chunks waiting, ' +
+      ((st.queue && st.queue.running) || 0) + ' running · host CPU workers: ' + (st.host_workers || 0) +
+      ' · retries: ' + ((st.totals && st.totals.retries) || 0) + ' · duplicate results ignored: ' + ((st.totals && st.totals.duplicates_ignored) || 0);
+    if (key === lastJobsKey) return;
+    lastJobsKey = key;
+    if (!jobs.length) {
+      $('jobsBody').innerHTML = '<p class="empty">No jobs yet. Drop a file above, or run <code>flux-compute run hash ./files</code> on the PC.</p>';
+      return;
+    }
+    $('jobsBody').innerHTML = jobs.slice(0, 30).map(function (j) {
+      var stt = jobStatus(j, st);
+      var pct = Math.max(0, Math.min(100, Math.round((j.progress != null ? j.progress : (j.total ? (j.done + j.failed) / j.total : 0)) * 100)));
+      var comp = j.comparison;
+      var actions = '';
+      if (j.result_ready) {
+        actions += '<a class="btn" href="/compute/api/jobs/' + encodeURIComponent(j.id) + '/result" target="_blank" rel="noopener">Open result JSON</a>';
+        if (j.out_files && j.out_files.length) {
+          actions += '<a class="btn" href="/compute/api/jobs/' + encodeURIComponent(j.id) + '/download">Download files (.zip)</a>';
+        }
+      }
+      return '<article class="job">' +
+        '<div class="jobHead"><span class="pill">' + esc(j.type) + '</span><span class="jobName">' + esc(j.name || j.id) + '</span>' +
+        '<span class="pill ' + stt[1] + '">' + stt[0] + '</span></div>' +
+        '<div class="bar' + (j.status === 'failed' ? ' failed' : '') + '"><div style="width:' + pct + '%"></div></div>' +
+        '<div class="jobMeta">' + (j.done + j.failed) + '/' + j.total + ' chunks · iPads ' + j.device_chunks + ' · host ' + j.host_chunks +
+        ' · retries ' + j.retries + ' · duplicates ignored ' + j.duplicates_ignored +
+        (j.out_files && j.out_files.length ? ' · files: ' + esc(j.out_files.join(', ')) : '') + '</div>' +
+        (comp ? '<div class="jobSpeed">' + comparisonLine(comp) + '</div>' : '') +
+        (j.error ? '<div class="jobErr">' + esc(j.error) + '</div>' : '') +
+        (actions ? '<div class="jobActions">' + actions + '</div>' : '') +
+        '</article>';
+    }).join('');
+  }
+
+  function renderSpeed(st) {
+    var html = '';
+    var bench = st.bench;
+    if (bench && bench.host_alone_seconds != null) {
+      html += '<div class="totals">' +
+        '<div><span class="label">Host alone (measured)</span><strong>' + fmtSec(bench.host_alone_seconds) + '</strong></div>' +
+        '<div><span class="label">With iPads</span><strong>' + fmtSec(bench.with_devices_seconds) + '</strong></div>' +
+        '<div><span class="label">Speedup</span><strong>' + fmtSpeedup(bench.speedup) + '</strong></div>' +
+        '</div>' +
+        '<p class="hint">Speed test: SHA-256 on ' + fmtSize(bench.size_bytes) + ', ' + (bench.chunks || '?') + ' chunks; iPads did ' +
+        (bench.device_chunks || 0) + ', host did ' + (bench.host_chunks || 0) + ' with ' + (bench.host_workers || 0) + ' host workers · ' +
+        (bench.at ? new Date(bench.at * 1000).toLocaleString() : '') + '</p>';
+    }
+    var jobs = st.jobs || [];
+    var withComp = jobs.filter(function (j) { return j.comparison; });
+    var live = withComp.find(function (j) { return j.status === 'running' || j.status === 'merging'; });
+    var latest = live || withComp[0];
+    if (latest) {
+      var c = latest.comparison;
+      html += '<h3>' + (live ? 'Current job' : 'Latest job') + ': ' + esc(latest.type) + ' — ' + esc(latest.name || latest.id) + '</h3>';
+      if (c.host_only) {
+        html += '<div class="totals">' +
+          '<div><span class="label">Host alone (measured)</span><strong>' + fmtSec(c.host_alone_seconds) + '</strong></div>' +
+          '<div><span class="label">Chunks (host)</span><strong>' + c.host_chunks + '/' + latest.total + '</strong></div>' +
+          '<div><span class="label">Host workers</span><strong>' + c.host_workers + '</strong></div></div>';
+      } else if (c.host_alone_seconds != null) {
+        html += '<div class="totals">' +
+          '<div><span class="label">Host alone (estimate)</span><strong>' + fmtSec(c.host_alone_seconds) + '</strong></div>' +
+          '<div><span class="label">With iPads (actual)</span><strong>' + fmtSec(c.with_devices_seconds) + '</strong></div>' +
+          '<div><span class="label">Speedup</span><strong>' + fmtSpeedup(c.speedup) + '</strong></div></div>' +
+          '<p class="hint">iPads did ' + c.device_chunks + ' of ' + latest.total + ' chunks; host did ' + c.host_chunks +
+          ' with ' + c.host_workers + ' workers. Host-alone is estimated from the PC chunk speed (' + fmtAmount(c.host_rate, c.unit) + '/s per worker).</p>';
+      } else {
+        html += '<div class="totals">' +
+          '<div><span class="label">With iPads (actual)</span><strong>' + fmtSec(c.with_devices_seconds) + '</strong></div>' +
+          '<div><span class="label">iPads chunks</span><strong>' + c.device_chunks + '/' + latest.total + '</strong></div>' +
+          '<div><span class="label">Host chunks</span><strong>' + c.host_chunks + '</strong></div></div>' +
+          '<p class="hint">The PC has not finished a host chunk yet, so there is no host-alone estimate for this job.</p>';
+      }
+    }
+    if (!html) html = '<p class="empty">No jobs yet. Run a job or <code>flux-compute bench</code> to compare host alone with iPads.</p>';
+    html += '<p class="hint">For a measured host-only baseline run <code>flux-compute bench</code> on the PC, or <code>flux-compute run … --host-only</code>.</p>';
+    $('speedBody').innerHTML = html;
+  }
+
+  function renderPair() {
+    var el = $('pairBody');
+    if (!pairInfo || !pairInfo.code) {
+      el.innerHTML = '<p class="muted">Make a one-time code on this PC. Open the worker page in Safari on the iPad, type the code and press Pair.</p>' +
+        '<div class="formActions"><button class="primary pairNew" type="button">Make pairing code</button></div>';
+      return;
+    }
+    var qr = pairInfo.qr_svg ? '<div class="qr" aria-label="QR code for the worker page">' + pairInfo.qr_svg + '</div>'
+      : '<p class="hint">No QR code: install <code>qrencode</code> on the PC, or open the worker URL on the iPad by hand.</p>';
+    el.innerHTML = '<div class="pairCode">' + esc(pairInfo.code) + '</div>' +
+      '<div class="pairUrl">Worker page: <code>' + esc(pairInfo.worker_url) + '</code></div>' +
+      qr +
+      '<p class="hint">On the iPad open the worker page in Safari (scan the QR with the Camera app), check the device name, press Pair, then keep the page open and the iPad plugged in. The code works once and expires in ' +
+      Math.round((pairInfo.expires_in || 600) / 60) + ' minutes.</p>' +
+      '<div class="formActions"><button class="pairNew" type="button">New code</button></div>';
+  }
+
+  function loadPairInfo(force) {
+    if (!status || !status.can_manage) return;
+    if (!force && Date.now() - pairLoaded < 2000) return;
+    pairLoaded = Date.now();
+    fetch('/compute/api/pair-code', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (info) {
+      if (!info) return;
+      var changed = !pairInfo || info.code !== pairInfo.code || info.worker_url !== pairInfo.worker_url;
+      pairInfo = info;
+      if (changed) renderPair();
+    }).catch(function () {});
+  }
+
+  function updateUI() {
+    var st = status;
+    if (!st) return;
+    var srv = st.server || {};
+    $('ver').textContent = st.version || '1.0.0';
+    $('hostAddr').textContent = (srv.host_url || '') + (srv.worker_url ? ' · worker: ' + srv.worker_url : '');
+    var pill = $('runPill');
+    pill.textContent = st.paused ? 'Paused' : 'Running';
+    pill.className = 'pill ' + (st.paused ? 'warn' : 'ok');
+    $('pauseBtn').textContent = st.paused ? 'Start' : 'Pause';
+    $('pauseBtn').disabled = !st.can_manage;
+    $('readOnly').hidden = !!st.can_manage;
+    if (!st.can_manage) {
+      $('readOnly').textContent = 'Read-only view. Open http://127.0.0.1:' + (srv.port || 8780) + '/compute on the PC to pair iPads, submit jobs or pause the queue.';
+    }
+    var notes = [];
+    if (srv.host_image_ok === false) notes.push('Pillow is not installed on this PC (' + (srv.host_image_reason || '') + '). Image chunks will run on the iPads only.');
+    $('hostNote').hidden = !notes.length;
+    if (notes.length) $('hostNote').textContent = notes.join(' ');
+    $('submitCard').hidden = !st.can_manage;
+    $('pairCard').hidden = !st.can_manage;
+    renderDevices(st);
+    renderJobs(st);
+    renderSpeed(st);
+  }
+
+  function refreshStatus() {
+    if (refreshing) return;
+    refreshing = true;
+    fetch('/compute/api/status', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (st) {
+      status = st;
+      updateUI();
+      loadPairInfo(false);
+    }).catch(function (e) {
+      $('runPill').textContent = 'Offline';
+      $('runPill').className = 'pill bad';
+    }).then(function () { refreshing = false; });
+  }
+
+  function postJson(url, body) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+          return data;
+        });
+      });
+  }
+
+  // ── Submit form ────────────────────────────────────────────────────────
+  function syncOptions() {
+    var t = $('jobType').value;
+    $('optTextsWrap').hidden = !(t === 'hash' || t === 'ai');
+    $('optParseWrap').hidden = !(t === 'csv-parse' || t === 'json-parse');
+    $('optTextWrap').hidden = (t !== 'text');
+    $('optImageWrap').hidden = (t !== 'image');
+    $('optCompressWrap').hidden = !(t === 'gzip' || t === 'deflate');
+    if (t === 'hash') $('optTextsLabel').textContent = 'Texts to hash (one per line, optional if you drop files)';
+    if (t === 'ai') $('optTextsLabel').textContent = 'Texts to classify (one per line, optional if you drop a file)';
+    syncTextOp();
+    var hints = {
+      hash: 'hash: drop files or a folder (all files are hashed)',
+      'csv-parse': 'csv-parse: drop one CSV file (first row is the header)',
+      'json-parse': 'json-parse: drop one .json array or .jsonl file',
+      text: 'text: drop one text file (or two files for diff)',
+      image: 'image: drop one or more JPEG, PNG or WebP images',
+      gzip: 'gzip: drop one file to compress',
+      deflate: 'deflate: drop one file to compress',
+      ai: 'ai: drop a text file (one item per line) or type texts above'
+    };
+    $('dropHint').textContent = hints[t] || '';
+  }
+  function syncTextOp() {
+    var op = $('optOp').value;
+    $('optPatternWrap').hidden = (op !== 'regex');
+    $('optIgnoreWrap').hidden = (op !== 'regex');
+  }
+  $('jobType').addEventListener('change', syncOptions);
+  $('optOp').addEventListener('change', syncTextOp);
+
+  function addFiles(fileList) {
+    for (var i = 0; i < fileList.length; i++) {
+      var f = fileList[i];
+      var dup = selectedFiles.some(function (x) { return x.name === f.name && x.size === f.size; });
+      if (!dup) selectedFiles.push(f);
+    }
+    renderFileList();
+  }
+  function renderFileList() {
+    var el = $('fileList');
+    if (!selectedFiles.length) { el.innerHTML = ''; return; }
+    el.innerHTML = selectedFiles.map(function (f, i) {
+      return '<li><span>' + esc(f.name) + ' <span class="muted">(' + fmtSize(f.size) + ')</span></span>' +
+        '<button type="button" data-remove="' + i + '">Remove</button></li>';
+    }).join('');
+  }
+  $('fileList').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('[data-remove]');
+    if (!btn) return;
+    selectedFiles.splice(Number(btn.getAttribute('data-remove')), 1);
+    renderFileList();
+  });
+  var dropZone = $('dropZone');
+  dropZone.addEventListener('click', function () { $('fileInput').click(); });
+  dropZone.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); $('fileInput').click(); } });
+  dropZone.addEventListener('dragover', function (ev) { ev.preventDefault(); dropZone.classList.add('over'); });
+  dropZone.addEventListener('dragleave', function () { dropZone.classList.remove('over'); });
+  dropZone.addEventListener('drop', function (ev) {
+    ev.preventDefault();
+    dropZone.classList.remove('over');
+    if (ev.dataTransfer && ev.dataTransfer.files) addFiles(ev.dataTransfer.files);
+  });
+  $('fileInput').addEventListener('change', function () {
+    addFiles($('fileInput').files);
+    $('fileInput').value = '';
+  });
+
+  function setMsg(text, kind) {
+    var el = $('submitMsg');
+    el.textContent = text || '';
+    el.className = 'msg' + (kind ? ' ' + kind : '');
+  }
+
+  async function submitJob() {
+    if (busy) return;
+    var type = $('jobType').value;
+    var opts = {};
+    var files = selectedFiles.slice();
+    var texts = ($('optTexts').value || '').split('\n').map(function (s) { return s.trim(); }).filter(function (s) { return s.length; });
+    var needOne = ['csv-parse', 'json-parse', 'image', 'gzip', 'deflate'];
+    if (type === 'hash' || type === 'ai') {
+      if (texts.length) opts.texts = texts;
+      if (!files.length && !texts.length) { setMsg(type === 'hash' ? 'Drop a file or type at least one text.' : 'Drop a text file or type at least one text.', 'bad'); return; }
+    }
+    if (needOne.indexOf(type) >= 0 && !files.length) { setMsg('Drop a file first.', 'bad'); return; }
+    if (type === 'text') {
+      opts.op = $('optOp').value;
+      if (opts.op === 'diff') {
+        if (files.length !== 2) { setMsg('Text diff needs exactly two dropped text files.', 'bad'); return; }
+      } else if (!files.length) { setMsg('Drop a text file first.', 'bad'); return; }
+      if (opts.op === 'regex') {
+        if (!$('optPattern').value) { setMsg('Type a regex pattern.', 'bad'); return; }
+        opts.pattern = $('optPattern').value;
+        if ($('optIgnoreCase').checked) opts.ignore_case = true;
+      }
+    }
+    if (type === 'csv-parse' || type === 'json-parse') {
+      if ($('optFilter').value.trim()) opts.filter = $('optFilter').value.trim();
+      if ($('optSelect').value.trim()) opts.select = $('optSelect').value.trim();
+      if ($('optTransform').value.trim()) opts.transform = $('optTransform').value.trim();
+    }
+    if (type === 'image') {
+      var w = parseInt($('optWidth').value, 10);
+      var h = parseInt($('optHeight').value, 10);
+      opts.width = w > 0 ? w : 1280;
+      if (h > 0) opts.height = h;
+      opts.format = $('optFormat').value;
+      var q = parseFloat($('optQuality').value);
+      opts.quality = (q >= 0.1 && q <= 1) ? q : 0.85;
+    }
+    if (texts.length && type !== 'hash' && type !== 'ai') texts = [];
+    var name = files.length ? files[0].name : (type + ' (' + texts.length + ' texts)');
+    if (type === 'image' && files.length > 1) name = files[0].name + ' + ' + (files.length - 1) + ' more';
+    busy = true;
+    $('runBtn').disabled = true;
+    setMsg('Uploading and queueing…', '');
+    try {
+      var created = await postJson('/compute/api/jobs', { type: type, name: name, opts: opts });
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        var res = await fetch('/compute/api/jobs/' + encodeURIComponent(created.id) + '/input?name=' + encodeURIComponent(f.name), {
+          method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f
+        });
+        if (!res.ok) {
+          var err = {};
+          try { err = await res.json(); } catch (e) {}
+          throw new Error(err.error || ('upload failed (HTTP ' + res.status + ')'));
+        }
+      }
+      await postJson('/compute/api/jobs/' + encodeURIComponent(created.id) + '/start', {});
+      setMsg('Queued job ' + created.id + ': ' + name, 'ok');
+      selectedFiles = [];
+      renderFileList();
+      $('optTexts').value = '';
+      lastJobsKey = '';
+      refreshStatus();
+    } catch (e) {
+      setMsg(String((e && e.message) || e), 'bad');
+    } finally {
+      busy = false;
+      $('runBtn').disabled = false;
+    }
+  }
+
+  // ── Wiring ─────────────────────────────────────────────────────────────
+  $('runBtn').addEventListener('click', submitJob);
+  $('pauseBtn').addEventListener('click', function () {
+    if (!status || !status.can_manage) return;
+    postJson('/compute/api/control', { action: status.paused ? 'start' : 'pause' }).then(refreshStatus).catch(function (e) {
+      setMsg(String(e.message || e), 'bad');
+    });
+  });
+  $('pairBody').addEventListener('click', function (ev) {
+    if (!ev.target.closest('.pairNew')) return;
+    postJson('/compute/api/pair-code', {}).then(function (info) {
+      pairInfo = info;
+      pairLoaded = Date.now();
+      renderPair();
+    }).catch(function (e) { $('pairBody').insertAdjacentHTML('beforeend', '<p class="msg bad">' + esc(e.message || e) + '</p>'); });
+  });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshStatus(); });
+
+  syncOptions();
+  renderFileList();
+  refreshStatus();
+  setInterval(refreshStatus, 1000);
+})();
+</script>
+</body>
+</html>
