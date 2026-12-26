@@ -38,6 +38,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Make build helpers executable
         run: chmod +x rootfs/usr/local/bin/* tests/*.sh tools/*.sh shell/patches/apply.sh 2>/dev/null || true
+      - name: Check Calamares branding (Calamares 3.4 keys and slideshow)
+        run: python3 tests/check-branding.py installer/calamares/branding/flux
       - name: Install podman and QEMU tools
         run: |
           sudo apt-get update

@@ -63,6 +63,10 @@ cp -a "$FLUX_ROOT/profiles/flux/." "$STAGE/"
 # Calamares configuration is copied only into the live image.
 mkdir -p "$STAGE/airootfs/etc/calamares"
 cp -a "$FLUX_ROOT/installer/calamares/." "$STAGE/airootfs/etc/calamares/"
+# Calamares 3.4 stops at once if a branding key (for example the top-level
+# slideshow) or the slideshow file is missing. Check the staged live copy here.
+python3 "$FLUX_ROOT/tests/check-branding.py" "$STAGE/airootfs/etc/calamares/branding/flux"
+[ -f "$STAGE/airootfs/etc/calamares/branding/flux/show.qml" ] || die "Calamares slideshow show.qml was not copied into the live image"
 mkdir -p "$STAGE/airootfs/usr/local/bin"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-install-boot" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-boot-install" "$STAGE/airootfs/usr/local/bin/"

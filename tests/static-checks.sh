@@ -37,7 +37,7 @@ done
 
 # ── 2. Python syntax ────────────────────────────────────────────────────────
 py_ok=0
-for f in tests/check-packages.py tests/check-ooxml.py tools/check-aur.py installer/calamares/flux-calamares-safety.py rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools rootfs/usr/local/bin/flux-code-tools rootfs/usr/local/bin/flux-link rootfs/usr/local/bin/flux-compute rootfs/usr/share/flux/compute/scheduler.py rootfs/usr/share/flux/compute/jobops.py tools/train-compute-model.py tests/test-flux-compute.py; do
+for f in tests/check-packages.py tests/check-ooxml.py tests/check-branding.py tools/check-aur.py installer/calamares/flux-calamares-safety.py rootfs/usr/local/bin/flux-red-tools rootfs/usr/local/bin/flux-office-tools rootfs/usr/local/bin/flux-files-tools rootfs/usr/local/bin/flux-ai-tools rootfs/usr/local/bin/flux-code-tools rootfs/usr/local/bin/flux-link rootfs/usr/local/bin/flux-compute rootfs/usr/share/flux/compute/scheduler.py rootfs/usr/share/flux/compute/jobops.py tools/train-compute-model.py tests/test-flux-compute.py; do
   if python -m py_compile "$f" 2>"$TMP/pyerr"; then py_ok=$((py_ok + 1)); else bad "python syntax: $f: $(cat "$TMP/pyerr")"; fi
 done
 [ "$py_ok" -gt 0 ] && pass "python syntax"
@@ -96,6 +96,14 @@ for p in files:
 raise SystemExit(1 if bad else 0)
 PY
 [ $? -eq 0 ] || fail=1
+
+# ── 4b. Calamares 3.4 branding: keys, images and slideshow QML ─────────────
+# Calamares stops at once if the top-level slideshow key or file is missing.
+if python tests/check-branding.py installer/calamares/branding/flux >"$TMP/branding.log" 2>"$TMP/branding.err"; then
+  pass "Calamares branding matches Calamares 3.4 ($(cat "$TMP/branding.log"))"
+else
+  bad "Calamares branding (branding.desc / show.qml):"; cat "$TMP/branding.err" >&2
+fi
 
 # ── 5. KDL: braces balance and required keys ───────────────────────────────
 python - "$ROOT" <<'PY'
@@ -421,7 +429,8 @@ required=(
   installer/calamares/settings.conf installer/calamares/modules/partition.conf
   installer/calamares/modules/unpackfs.conf installer/calamares/modules/users.conf
   installer/calamares/modules/shellprocess.conf installer/calamares/modules/shellprocess-boot.conf
-  installer/calamares/branding/flux/branding.desc
+  installer/calamares/branding/flux/branding.desc installer/calamares/branding/flux/show.qml
+  tests/check-branding.py
   tools/build-iso.sh tools/build-aur.sh tools/build-rootfs.sh tools/lib.sh
   tests/check-packages.py tests/test-boot-entries.sh tests/test-flux-cli.sh tests/test-wifi.sh tests/measure-idle.sh
   tests/test-features.sh tests/measure-load-ram.sh tests/test-ui-v2.sh
