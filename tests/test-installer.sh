@@ -27,6 +27,7 @@ ISO="${FLUX_ISO:-$(ls "$ROOT"/out/flux-os-*.iso 2>/dev/null | head -1 || true)}"
 fail() { echo "test-installer: FAIL: $*" >&2; exit 1; }
 log()  { echo "test-installer: $*"; }
 ok()   { echo "test-installer: ok: $*"; }
+trap 'rc=$?; echo "test-installer: stopped at line $LINENO (exit $rc): $BASH_COMMAND" >&2' ERR
 
 [ "$(id -u)" -eq 0 ] || { echo "test-installer: run as root" >&2; exit 1; }
 for c in unsquashfs rsync mount losetup findmnt mkfs.vfat mkfs.btrfs btrfs sfdisk chroot python3; do
@@ -39,7 +40,8 @@ LIVE="$TMP/live"
 MNT="$TMP/mnt"
 DISK_IMG="$TMP/disk.img"
 DISK_LOOP=""
-mkdir -p "$TARGET" "$LIVE/iso" "$LIVE/merged" "$MNT/iso" "$MNT/old" "$MNT/unpack"
+mkdir -p "$TARGET" "$LIVE/iso" "$LIVE/merged" "$LIVE/run/archiso/airootfs" "$LIVE/vol" \
+  "$MNT/iso" "$MNT/old" "$MNT/unpack"
 
 cleanup() {
   set +e
@@ -47,7 +49,8 @@ cleanup() {
            "$TARGET/sys/firmware/efi/efivars" "$TARGET/sys" "$TARGET/proc" \
            "$TARGET/home" "$TARGET/.snapshots" "$TARGET" \
            "$LIVE/merged/run/archiso/airootfs" "$LIVE/merged/run" "$LIVE/merged" \
-           "$MNT/unpack" "$MNT/old" "$LIVE/run/archiso/airootfs" "$MNT/iso" "$LIVE/vol"; do
+           "$MNT/unpack" "$MNT/old" "$LIVE/run/archiso/airootfs" "$MNT/iso" \
+           "$TMP/root-top" "$LIVE/vol"; do
     umount "$m" 2>/dev/null
   done
   [ -n "$DISK_LOOP" ] && losetup -d "$DISK_LOOP" 2>/dev/null
@@ -94,7 +97,6 @@ case "$CONF_SOURCE" in
   /run/archiso/airootfs/*) ;;
   *) fail "live unpackfs source is $CONF_SOURCE; it must be under /run/archiso/airootfs" ;;
 esac
-LIVE_REL="${CONF_SOURCE#/run/archiso/airootfs}"
 [ -f "$LIVE/merged$CONF_SOURCE" ] || fail "live source path $CONF_SOURCE does not exist"
 ok "live unpackfs.conf reads $CONF_SOURCE (squashfs)"
 
@@ -112,7 +114,9 @@ echo "$EXTRA_POINTS" | grep -qx /proc || fail "live mount.conf extraMounts has n
 echo "$EXTRA_POINTS" | grep -qx /dev || fail "live mount.conf extraMounts has no /dev"
 echo "$EXTRA_POINTS" | grep -qx /run || fail "live mount.conf extraMounts has no /run"
 EXCLUDES=()
-while IFS= read -r p; do [ -n "$p" ] && EXCLUDES+=(--exclude "$p/"); done <<< "$EXTRA_POINTS"
+while IFS= read -r p; do
+  if [ -n "$p" ]; then EXCLUDES+=(--exclude "$p/"); fi
+done <<< "$EXTRA_POINTS"
 ok "live mount.conf extraMounts: $(echo "$EXTRA_POINTS" | tr '\n' ' ')"
 
 # ── 2. Reproduce the old failure with the old path ──────────────────────────
@@ -164,7 +168,10 @@ if [ -d /run/udev ]; then
   mount --bind /run/udev "$TARGET/run/udev"
 fi
 if [ -d /sys/firmware/efi/efivars ]; then
-  mount --bind /sys/firmware/efi/efivars "$TARGET/sys/firmware/efi/efivars"
+  mkdir -p "$TARGET/sys/firmware/efi/efivars" 2>/dev/null || true
+  if [ -d "$TARGET/sys/firmware/efi/efivars" ]; then
+    mount --bind /sys/firmware/efi/efivars "$TARGET/sys/firmware/efi/efivars"
+  fi
 fi
 ok "target ready: subvolumes, empty ESP and chroot mounts"
 
