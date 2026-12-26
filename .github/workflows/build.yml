@@ -43,7 +43,7 @@ jobs:
       - name: Install podman and QEMU tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs squashfs-tools systemd-boot-efi libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
+          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs squashfs-tools systemd-boot-tools systemd-boot-efi libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
           # vkms gives a headless host a DRM device for QEMU virgl (egl-headless).
           before="$(ls /dev/dri/card* 2>/dev/null | sort | tr '\n' ' ')"
           sudo modprobe vkms || true
