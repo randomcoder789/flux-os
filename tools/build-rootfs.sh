@@ -131,8 +131,9 @@ rm -rf /usr/include /usr/share/aclocal /var/cache/pacman/pkg/* /var/lib/pacman/s
 find /usr/lib /usr/lib64 -name '*.a' -type f -delete 2>/dev/null || true
 find /usr -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
 find /usr -name '*.pyc' -type f -delete 2>/dev/null || true
-# Locale source tables are only needed when locale-gen runs (done above).
-rm -rf /usr/share/i18n/charmaps /usr/share/i18n/locales 2>/dev/null || true
+# Keep /usr/share/i18n/charmaps and /usr/share/i18n/locales: Calamares runs
+# locale-gen in the target (localecfg) to generate the language that the user
+# picks on the locale page.
 # Keep Surface Pro 9 firmware only (Intel Wi-Fi/Bluetooth/GPU/IPU camera + regulatory DB).
 # Trim the very large GPU/SoC firmware sets for hardware this image does not target.
 if [ -d /usr/lib/firmware ]; then

@@ -90,6 +90,12 @@ list_packages "$FLUX_ROOT/packages/live-base.list" \
               "$FLUX_ROOT/packages/live.list" \
   | awk '!seen[$0]++' > "$STAGE/packages.x86_64"
 [ -s "$STAGE/packages.x86_64" ] || die "live package list is empty"
+# The installer needs these in the live image: the image unpack step
+# (unsquashfs, rsync), Calamares Python modules (python) and Calamares.
+for pkg in calamares python rsync squashfs-tools; do
+  grep -qx "$pkg" "$STAGE/packages.x86_64" || die "live package list is missing $pkg"
+done
+[ -s "$STAGE/airootfs/usr/share/flux/rootfs.squashfs" ] || die "live image is missing usr/share/flux/rootfs.squashfs"
 
 write_build_pacman_conf
 cp -f "$PACMAN_CONF" "$STAGE/pacman.conf"

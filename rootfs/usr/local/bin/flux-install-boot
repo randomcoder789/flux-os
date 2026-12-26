@@ -4,6 +4,10 @@
 set -euo pipefail
 ROOT="${1:?usage: flux-install-boot <target-root>}"
 ROOT="${ROOT%/}"
-[ -d "$ROOT/boot/efi/EFI" ] || { printf 'flux-install-boot: %s/boot/efi is not the mounted EFI partition\n' "$ROOT" >&2; exit 1; }
+[ -d "$ROOT/boot/efi" ] || { printf 'flux-install-boot: %s/boot/efi is missing\n' "$ROOT" >&2; exit 1; }
+if ! mountpoint -q "$ROOT/boot/efi" 2>/dev/null; then
+  printf 'flux-install-boot: %s/boot/efi is not the mounted EFI System Partition\n' "$ROOT" >&2
+  exit 1
+fi
 [ -x "$ROOT/usr/local/bin/flux-boot-install" ] || { printf 'flux-install-boot: target is missing flux-boot-install\n' >&2; exit 1; }
 exec "$ROOT/usr/local/bin/flux-boot-install" --root "$ROOT"

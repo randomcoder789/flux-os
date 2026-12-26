@@ -30,7 +30,9 @@ warn() { printf 'flux-boot: warning: %s\n' "$*" >&2; }
 die()  { printf 'flux-boot: error: %s\n' "$*" >&2; exit 1; }
 
 [ -d "$ESP" ] || die "EFI partition is not mounted at ${ESP:-/boot/efi}"
-[ -d "$ESP/EFI" ] || die "${ESP}/EFI does not exist; mount the existing EFI System Partition at /boot/efi"
+# A new, freshly formatted ESP is empty: it has no EFI directory yet.
+# Check that the partition is really mounted, not that EFI/ exists.
+mountpoint -q "$ESP" 2>/dev/null || die "${ESP} is not a mount point; mount the EFI System Partition at /boot/efi"
 [ -r "$CFG" ] || die "missing $CFG"
 
 cfg() {
@@ -64,10 +66,17 @@ ROOT_LINE="root=UUID=$ROOT_UUID $ROOT_OPTS"
 # ── Free-space check ────────────────────────────────────────────────────────
 if [ "$SYNC_ONLY" -eq 0 ]; then
   avail_kb="$(df -Pk "$ESP" | awk 'NR==2 {print $4}')"
+  total_kb="$(df -Pk "$ESP" | awk 'NR==2 {print $2}')"
   need_kb="$(du -k "$BOOTDIR/$KERNEL" "$BOOTDIR/$INITRD" | awk '{s+=$1} END {print s + 8192}')"
-  # Keep at least 100 MiB free on the ESP after Flux files.
-  if [ "$avail_kb" -lt $(( need_kb + 102400 )) ]; then
-    die "not enough free space on the EFI partition: ${avail_kb} KiB free, need about $(( need_kb + 102400 )) KiB. Free space in Windows or use a larger EFI partition. Nothing was changed."
+  # Keep 100 MiB free on a large ESP (new installs get 512 MiB).
+  # A small ESP, such as the 100 MiB ESP that Windows makes, only keeps
+  # 8 MiB spare after the Flux files so dual boot can use it.
+  reserve_kb=8192
+  if [ "${total_kb:-0}" -ge 262144 ]; then
+    reserve_kb=102400
+  fi
+  if [ "$avail_kb" -lt $(( need_kb + reserve_kb )) ]; then
+    die "not enough free space on the EFI partition: ${avail_kb} KiB free, need about $(( need_kb + reserve_kb )) KiB. Free space in Windows or use a larger EFI partition. Nothing was changed."
   fi
 fi
 

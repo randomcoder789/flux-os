@@ -43,7 +43,7 @@ jobs:
       - name: Install podman and QEMU tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
+          sudo apt-get install -y podman qemu-system-x86 qemu-utils ovmf dosfstools btrfs-progs squashfs-tools libegl1 libegl-mesa0 libgbm1 libgl1-mesa-dri
           # vkms gives a headless host a DRM device for QEMU virgl (egl-headless).
           before="$(ls /dev/dri/card* 2>/dev/null | sort | tr '\n' ' ')"
           sudo modprobe vkms || true
@@ -75,6 +75,10 @@ jobs:
           retention-days: 7
       - name: Show ISO checksum
         run: cat out/flux-os-*.iso.sha256
+      - name: Test installer target path (unpack, chroot finalize, ESP boot)
+        run: |
+          set -o pipefail
+          sudo bash tests/test-installer.sh 2>&1 | tee out/installer-test.log
       - name: Measure idle RAM in QEMU (UEFI, 8 GiB, no network)
         run: sudo bash tests/qemu-idle.sh build/rootfs
       - name: Upload ISO, checksum, and idle RAM result
@@ -89,6 +93,7 @@ jobs:
             out/idle-ram.txt
             out/app-ram.txt
             out/idle-serial.log
+            out/installer-test.log
           if-no-files-found: error
           retention-days: 14
       - name: Print ISO artifact link
