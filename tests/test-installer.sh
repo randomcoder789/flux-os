@@ -158,7 +158,7 @@ mount "$ESP_DEV" "$TARGET/boot/efi"
 [ ! -e "$TARGET/boot/efi/EFI" ] || fail "new ESP is not empty"
 
 # What Calamares' mount module mounts before unpackfs (mount.conf extraMounts).
-mkdir -p "$TARGET/proc" "$TARGET/sys" "$TARGET/dev"
+mkdir -p "$TARGET/proc" "$TARGET/sys" "$TARGET/dev" "$TARGET/run"
 mount -t proc proc "$TARGET/proc"
 mount -t sysfs sysfs "$TARGET/sys"
 mount --bind /dev "$TARGET/dev"
