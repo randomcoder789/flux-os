@@ -187,10 +187,11 @@ if [ -n "$(find "$LIVE/vol/upper" -name 'rootfs.squashfs*' -print -quit)" ]; the
   fail "mounting $CONF_SOURCE copied the image into the 256 MiB cowspace"
 fi
 ok "configured source mounts read-only with mount -t squashfs -o loop; cowspace stays empty"
+# Same rsync arguments as Calamares unpackfs (FileCopy.run).
 
 log "rsync the image to the target (this takes a few minutes)"
 set +e
-rsync -aHAXSr --filter=-x trusted.overlay.* "${EXCLUDES[@]}" "$MNT/unpack/" "$TARGET/" >"$TMP/rsync.log" 2>&1
+rsync -aHAXSr --filter='-x trusted.overlay.*' "${EXCLUDES[@]}" "$MNT/unpack/" "$TARGET/" >"$TMP/rsync.log" 2>&1
 RSYNC_RC=$?
 set -e
 umount -l "$MNT/unpack" 2>/dev/null || true
