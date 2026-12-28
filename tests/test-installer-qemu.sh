@@ -244,15 +244,51 @@ ROOT_DEV="${LOOP_T}p2"
 
 PART_COUNT="$(lsblk -lno TYPE "$LOOP_T" | grep -c '^part$' || true)"
 [ "$PART_COUNT" = "2" ] || fail "the target disk has $PART_COUNT partitions, expected 2 (ESP and root)"
-PTTYPE="$(lsblk -dno PTTYPE "$LOOP_T" | tr -d ' ')"
-[ "$PTTYPE" = "gpt" ] || fail "the target partition table is '${PTTYPE}', expected gpt"
-ESP_TYPE="$(lsblk -no PARTTYPE "$ESP_DEV" | tr -d ' ' | tr 'A-Z' 'a-z')"
-[ "$ESP_TYPE" = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ] || fail "partition 1 is not an EFI System Partition (PARTTYPE=${ESP_TYPE})"
-ESP_FS="$(blkid -o value -s TYPE "$ESP_DEV" || true)"
+# Read the GPT partition types straight from the image. lsblk PARTTYPE needs
+# the udev database, which is not filled for partitions of a loop device on
+# the CI runner (it printed an empty PARTTYPE for the ESP).
+read -r GPT_PARTS GPT_P1 GPT_P2 < <(python3 - "$TARGET_IMG" <<'PY'
+import struct
+import sys
+
+with open(sys.argv[1], "rb") as img:
+    img.seek(512)
+    hdr = img.read(92)
+    if hdr[:8] != b"EFI PART":
+        print("0 none none")
+        raise SystemExit
+    entries_lba, = struct.unpack_from("<Q", hdr, 72)
+    num_entries, entry_size = struct.unpack_from("<II", hdr, 80)
+
+    def guid(raw):
+        return "%08x-%04x-%04x-%s-%s" % (
+            struct.unpack_from("<I", raw, 0)[0],
+            struct.unpack_from("<H", raw, 4)[0],
+            struct.unpack_from("<H", raw, 6)[0],
+            raw[8:10].hex(),
+            raw[10:16].hex(),
+        )
+
+    types = []
+    img.seek(entries_lba * 512)
+    for _ in range(min(num_entries, 128)):
+        entry = img.read(entry_size)
+        if len(entry) < entry_size:
+            break
+        ptype = guid(entry[:16])
+        if ptype != "00000000-0000-0000-0000-000000000000":
+            types.append(ptype)
+print(len(types), types[0] if types else "none", types[1] if len(types) > 1 else "none")
+PY
+)
+[ "$GPT_PARTS" = "2" ] || fail "the target GPT has $GPT_PARTS partitions, expected 2 (ESP and root)"
+[ "$GPT_P1" = "c12a7328-f81f-11d2-ba4b-00a0c93ec93b" ] || fail "partition 1 is not an EFI System Partition (GPT type ${GPT_P1})"
+[ "$GPT_P2" = "0fc63daf-8483-4772-8e79-3d69d8477de4" ] || fail "partition 2 is not a Linux filesystem (GPT type ${GPT_P2})"
+ESP_FS="$(blkid -p -o value -s TYPE "$ESP_DEV" || true)"
 [ "$ESP_FS" = "vfat" ] || fail "the ESP filesystem is '${ESP_FS}', expected vfat"
-ROOT_FS="$(blkid -o value -s TYPE "$ROOT_DEV" || true)"
+ROOT_FS="$(blkid -p -o value -s TYPE "$ROOT_DEV" || true)"
 [ "$ROOT_FS" = "btrfs" ] || fail "the root filesystem is '${ROOT_FS}', expected btrfs"
-ROOT_UUID="$(blkid -o value -s UUID "$ROOT_DEV")"
+ROOT_UUID="$(blkid -p -o value -s UUID "$ROOT_DEV" || true)"
 [ -n "$ROOT_UUID" ] || fail "cannot read the root filesystem UUID"
 ok "target layout: GPT, vfat ESP (partition 1) and btrfs root (partition 2)"
 

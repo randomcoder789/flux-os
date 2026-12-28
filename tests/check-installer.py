@@ -576,11 +576,15 @@ for needle in [
     "message + fluxLogNote",
     "src/modules/partition/PartitionViewStep.cpp",
     "Q_EMIT nextStatusChanged( isNextEnabled() );",
+    "src/libcalamares/partition/FileSystem.cpp",
+    "FileSystem::untranslatedNameForType( t );",
+    "src/modules/partition/core/PartUtils.cpp",
+    "const QString wanted = fsName.trimmed();",
 ]:
     if needle not in safety:
-        fail(f"flux-calamares-safety.py is missing {needle!r} (installer failure log / autoProceed patch)")
+        fail(f"flux-calamares-safety.py is missing {needle!r} (installer failure log / autoProceed / filesystem name patch)")
 if not any("flux-calamares-safety.py" in e for e in errors):
-    ok("flux-calamares-safety.py saves the log to /var/log/flux/calamares-failed.log and shows the path")
+    ok("flux-calamares-safety.py saves the log to /var/log/flux/calamares-failed.log, shows the path and keeps btrfs names lowercase")
 
 # 8b. Live launcher: normal boot runs Calamares; flux.installer_test=1 runs the test.
 launch = text("profiles/flux/airootfs/usr/local/bin/flux-installer-launch")
@@ -748,6 +752,7 @@ for needle in [
     "VM_MEM=\"${FLUX_VM_MEM:-8192}\"", "-machine q35", "-drive if=pflash", "-vga virtio",
     "-kernel", "-initrd", "-serial \"file:$SERIAL\"", "FLUX_INSTALL_TEST: RESULT=PASS",
     "FLUX_INSTALL_TEST: FAIL-LOG-CHECK=PASS", "FLUXCALLOG64-BEGIN", "losetup --find --show --partscan",
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0fc63daf-8483-4772-8e79-3d69d8477de4", "blkid -p -o value -s TYPE",
     "systemd-bootx64.efi", "loader/entries/flux.conf", "rootflags=subvol=", "subvol=/@home",
     "subvol=/@snapshots", "compress=zstd:3", "btrfs subvolume list", "machine-id",
     "/etc/systemd/system/display-manager.service", "/usr/lib/systemd/system/greetd.service",

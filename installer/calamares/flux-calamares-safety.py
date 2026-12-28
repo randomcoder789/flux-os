@@ -16,6 +16,11 @@ does this). It makes the installer refuse to touch Windows or EFI partitions:
    dialog says where the log is, so it can be copied from the live system.
 6. The partition page emits its next-button state after the first choice is
    applied, so autoProceed (the unattended CI install) can leave that page.
+7. Machine-readable filesystem names stay lowercase and case-insensitive to
+   look up. KPMcore 26.12 names the filesystem "Btrfs" (it was "btrfs"),
+   and Calamares 3.4.2 compares names exactly, so "defaultFileSystemType:
+   btrfs" was reported as bad and the install silently used ext4. The Flux
+   btrfs layout (subvolumes, compress=zstd:3, async discard) needs btrfs.
 
 "Erase disk" still works: it is an explicit choice to wipe the whole disk.
 Free-space installs work: a new partition in unallocated space is not an
@@ -302,6 +307,136 @@ def main() -> int:
             ),
         ],
         ["Q_EMIT nextStatusChanged( isNextEnabled() );"],
+    )
+
+    # 7a: machine-readable filesystem names must not change case with KPMcore.
+    # KPMcore 26.12 displays Btrfs as "Btrfs" and FileSystem::typeForName()
+    # compares exactly. The mount, fstab and bootloader modules compare
+    # partition["fs"] with "btrfs", "zfs", "linuxswap" and so on, so use the
+    # untranslated (lowercase) KPMcore names for global storage.
+    patch(
+        "src/libcalamares/partition/FileSystem.cpp",
+        [
+            (
+                '    case FileSystem::Type::ReiserFS:\n'
+                '        return QStringLiteral( "reiserfs" );\n'
+                '    default:\n'
+                '        return FileSystem::nameForType( t, { QStringLiteral( "C" ) } );\n',
+                '    case FileSystem::Type::ReiserFS:\n'
+                '        return QStringLiteral( "reiserfs" );\n'
+                '    default:\n'
+                '        // Flux: keep the lowercase machine names that the mount, fstab and\n'
+                '        // bootloader modules compare with (for example "btrfs").\n'
+                '        return FileSystem::untranslatedNameForType( t );\n',
+            ),
+        ],
+        ["FileSystem::untranslatedNameForType( t )"],
+    )
+
+    # 7b: canonicalFilesystemName() must find "btrfs" again and return the
+    # lowercase machine name. Calamares 3.4.2 tried FileSystem::typeForName(
+    # "btrfs") first, which fails against KPMcore's "Btrfs"; the case-insensitive
+    # fallback then set *fsType directly, but the function's cScopedAssignment
+    # wrote back the earlier Unknown on return, so callers (Config,
+    # PartitionActions) saw Unknown and fell back to ext4.
+    patch(
+        "src/modules/partition/core/PartUtils.cpp",
+        [
+            (
+                'QString\n'
+                'canonicalFilesystemName( const QString& fsName, FileSystem::Type* fsType )\n'
+                '{\n'
+                '    cScopedAssignment type( fsType );\n'
+                '    if ( fsName.isEmpty() )\n'
+                '    {\n'
+                '        type = FileSystem::Ext4;\n'
+                '        return QStringLiteral( "ext4" );\n'
+                '    }\n'
+                '\n'
+                '    QStringList fsLanguage { QLatin1String( "C" ) };  // Required language list to turn off localization\n'
+                '\n'
+                '    if ( ( type = FileSystem::typeForName( fsName, fsLanguage ) ) != FileSystem::Unknown )\n'
+                '    {\n'
+                '        return fsName;\n'
+                '    }\n'
+                '\n'
+                '    // Second pass: try case-insensitive\n'
+                '    const auto fstypes = FileSystem::types();\n'
+                '    for ( FileSystem::Type t : fstypes )\n'
+                '    {\n'
+                '        if ( 0 == QString::compare( fsName, FileSystem::nameForType( t, fsLanguage ), Qt::CaseInsensitive ) )\n'
+                '        {\n'
+                '            QString fsRealName = FileSystem::nameForType( t, fsLanguage );\n'
+                '            if ( fsType )\n'
+                '            {\n'
+                '                *fsType = t;\n'
+                '            }\n'
+                '            return fsRealName;\n'
+                '        }\n'
+                '    }\n'
+                '\n'
+                '    cWarning() << "Filesystem" << fsName << "not found, using ext4";\n'
+                '    // fsType can be used to check whether fsName was a valid filesystem.\n'
+                '    if ( fsType )\n'
+                '    {\n'
+                '        *fsType = FileSystem::Unknown;\n'
+                '    }\n'
+                '#ifdef DEBUG_FILESYSTEMS\n'
+                '    // This bit is for distros who are debugging their settings, and shows\n'
+                '    // all the strings that KPMCore is matching against for FS type.\n'
+                '    {\n'
+                '        Logger::CDebug d;\n'
+                '        using TR = Logger::DebugRow< int, QString >;\n'
+                '        const auto fstypes = FileSystem::types();\n'
+                '        d << "Available types (" << fstypes.count() << \')\';\n'
+                '        for ( FileSystem::Type t : fstypes )\n'
+                '        {\n'
+                '            d << TR( static_cast< int >( t ), FileSystem::nameForType( t, fsLanguage ) );\n'
+                '        }\n'
+                '    }\n'
+                '#endif\n'
+                '    type = FileSystem::Unknown;\n'
+                '    return QStringLiteral( "ext4" );\n'
+                '}\n',
+                'QString\n'
+                'canonicalFilesystemName( const QString& fsName, FileSystem::Type* fsType )\n'
+                '{\n'
+                '    // Flux: match the untranslated (lowercase) KPMcore names and its display\n'
+                '    // names, ignoring case, and always return the lowercase machine name.\n'
+                '    // KPMcore 26.12 displays Btrfs as "Btrfs", so the exact lookup in\n'
+                '    // Calamares 3.4.2 missed "btrfs" and the install fell back to ext4.\n'
+                '    const QString wanted = fsName.trimmed();\n'
+                '    if ( wanted.isEmpty() )\n'
+                '    {\n'
+                '        if ( fsType )\n'
+                '        {\n'
+                '            *fsType = FileSystem::Ext4;\n'
+                '        }\n'
+                '        return QStringLiteral( "ext4" );\n'
+                '    }\n'
+                '    for ( FileSystem::Type t : FileSystem::types() )\n'
+                '    {\n'
+                '        const QString name = FileSystem::untranslatedNameForType( t );\n'
+                '        if ( 0 == QString::compare( wanted, name, Qt::CaseInsensitive )\n'
+                '             || 0 == QString::compare( wanted, FileSystem::nameForType( t ), Qt::CaseInsensitive ) )\n'
+                '        {\n'
+                '            if ( fsType )\n'
+                '            {\n'
+                '                *fsType = t;\n'
+                '            }\n'
+                '            return name;\n'
+                '        }\n'
+                '    }\n'
+                '    cWarning() << "Filesystem" << fsName << "not found, using ext4";\n'
+                '    if ( fsType )\n'
+                '    {\n'
+                '        *fsType = FileSystem::Unknown;\n'
+                '    }\n'
+                '    return QStringLiteral( "ext4" );\n'
+                '}\n',
+            ),
+        ],
+        ["FileSystem::untranslatedNameForType( t )", "const QString wanted = fsName.trimmed();"],
     )
 
     print("flux-calamares-safety: all safety patches applied")
