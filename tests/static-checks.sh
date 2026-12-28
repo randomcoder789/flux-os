@@ -22,7 +22,7 @@ while IFS= read -r -d '' f; do
   if head -n 1 "$f" 2>/dev/null | grep -qE '^#!.*(bash|/sh)$' || [[ "$f" == *.sh ]]; then
     bash_files+=("$f")
   fi
-done < <(find . -type f \( -name '*.sh' -o -path './rootfs/usr/local/bin/*' -o -path './profiles/flux/airootfs/etc/flux/live/*' -o -name '.bash_profile' \) \
+done < <(find . -type f \( -name '*.sh' -o -path './rootfs/usr/local/bin/*' -o -path './profiles/flux/airootfs/usr/local/bin/*' -o -path './profiles/flux/airootfs/etc/flux/live/*' -o -name '.bash_profile' \) \
   -not -path './shell/upstream/*' -not -path './build/*' -not -path './out/*' -print0)
 
 bash_ok=0
@@ -74,7 +74,7 @@ python - "$ROOT" <<'PY'
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
-files = sorted((root / "installer/calamares").rglob("*.conf")) + sorted((root / "installer/calamares").rglob("branding.desc"))
+files = sorted((root / "installer/calamares").rglob("*.conf")) + sorted((root / "installer/calamares").rglob("branding.desc")) + sorted((root / "installer/calamares-test").rglob("*.conf"))
 try:
     import yaml  # type: ignore
 except Exception:
@@ -433,7 +433,11 @@ required=(
   profiles/flux/airootfs/root/customize_airootfs.sh
   profiles/flux/airootfs/etc/mkinitcpio.conf.d/archiso.conf
   profiles/flux/airootfs/etc/xdg/openbox/autostart profiles/flux/airootfs/etc/flux/live/xinitrc
+  profiles/flux/airootfs/usr/local/bin/flux-installer-launch
   installer/calamares/settings.conf installer/calamares/modules/partition.conf
+  installer/calamares-test/settings.conf installer/calamares-test/users.conf installer/calamares-test/partition.conf
+  installer/calamares-test/run-test.sh installer/calamares-test/fail/settings.conf installer/calamares-test/fail/shellprocess.conf
+  tests/test-installer-qemu.sh
   installer/calamares/modules/unpackfs.conf installer/calamares/modules/users.conf
   installer/calamares/modules/shellprocess.conf installer/calamares/modules/shellprocess-boot.conf
   installer/calamares/branding/flux/branding.desc installer/calamares/branding/flux/show.qml

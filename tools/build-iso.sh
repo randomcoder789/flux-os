@@ -67,7 +67,14 @@ cp -a "$FLUX_ROOT/installer/calamares/." "$STAGE/airootfs/etc/calamares/"
 # slideshow) or the slideshow file is missing. Check the staged live copy here.
 python3 "$FLUX_ROOT/tests/check-branding.py" "$STAGE/airootfs/etc/calamares/branding/flux"
 [ -f "$STAGE/airootfs/etc/calamares/branding/flux/show.qml" ] || die "Calamares slideshow show.qml was not copied into the live image"
+# CI-only installer test config: real configs with the unattended overrides.
+# Used only when the kernel command line has flux.installer_test=1 (see
+# profiles/flux/airootfs/usr/local/bin/flux-installer-launch).
+mkdir -p "$STAGE/airootfs/etc/calamares-test"
+cp -a "$FLUX_ROOT/installer/calamares-test/." "$STAGE/airootfs/etc/calamares-test/"
+[ -x "$STAGE/airootfs/etc/calamares-test/run-test.sh" ] || chmod 0755 "$STAGE/airootfs/etc/calamares-test/run-test.sh"
 mkdir -p "$STAGE/airootfs/usr/local/bin"
+[ -f "$STAGE/airootfs/usr/local/bin/flux-installer-launch" ] || die "live image is missing usr/local/bin/flux-installer-launch"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-install-boot" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-boot-install" "$STAGE/airootfs/usr/local/bin/"
 cp -f "$FLUX_ROOT/rootfs/usr/local/bin/flux-wifi" "$STAGE/airootfs/usr/local/bin/"
@@ -91,8 +98,9 @@ list_packages "$FLUX_ROOT/packages/live-base.list" \
   | awk '!seen[$0]++' > "$STAGE/packages.x86_64"
 [ -s "$STAGE/packages.x86_64" ] || die "live package list is empty"
 # The installer needs these in the live image: the image unpack step
-# (unsquashfs, rsync), Calamares Python modules (python) and Calamares.
-for pkg in calamares python rsync squashfs-tools; do
+# (unsquashfs, rsync), Calamares Python modules (python), Calamares, and
+# efibootmgr for flux-boot-install (adds the UEFI boot entry on the live system).
+for pkg in calamares python rsync squashfs-tools efibootmgr; do
   grep -qx "$pkg" "$STAGE/packages.x86_64" || die "live package list is missing $pkg"
 done
 [ -s "$STAGE/airootfs/usr/share/flux/rootfs.squashfs" ] || die "live image is missing usr/share/flux/rootfs.squashfs"

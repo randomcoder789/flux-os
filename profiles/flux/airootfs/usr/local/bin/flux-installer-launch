@@ -1,0 +1,13 @@
+#!/bin/sh
+# Flux live installer launcher.
+#
+# Normal boot: start the Calamares installer GUI as root.
+# CI test boot: when the kernel command line has flux.installer_test=1, start
+# the unattended installer test runner from /etc/calamares-test instead. The
+# runner uses the same real Calamares and the real /etc/calamares configs with
+# the test-only overrides (see installer/calamares-test/).
+if [ -r /proc/cmdline ] && tr ' ' '\n' < /proc/cmdline | grep -qx 'flux.installer_test=1' \
+   && [ -x /etc/calamares-test/run-test.sh ]; then
+    exec sudo -E /etc/calamares-test/run-test.sh
+fi
+exec sudo -E calamares -d

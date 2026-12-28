@@ -36,3 +36,6 @@ iio-sensor-proxy
 # Small helpers used by the live autostart and installer scripts.
 python
 qrencode
+# flux-boot-install (run on the live system) adds the Flux boot entry with
+# efibootmgr. It must be in the live image, not only in the installed system.
+efibootmgr

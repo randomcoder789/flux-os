@@ -11,6 +11,11 @@ does this). It makes the installer refuse to touch Windows or EFI partitions:
 3. The Delete, Format and Resize jobs refuse NTFS, BitLocker, FAT/EFI,
    exFAT and unknown existing partitions before they run a disk command.
 4. The partition page shows a clear warning when no Windows install is found.
+5. When an install fails, the Calamares session log is copied to
+   /var/log/flux/calamares-failed.log (world-readable) and the failure
+   dialog says where the log is, so it can be copied from the live system.
+6. The partition page emits its next-button state after the first choice is
+   applied, so autoProceed (the unattended CI install) can leave that page.
 
 "Erase disk" still works: it is an explicit choice to wipe the whole disk.
 Free-space installs work: a new partition in unallocated space is not an
@@ -225,6 +230,79 @@ def main() -> int:
             ],
             ["flux_protected_partition( m_partition )"],
         )
+
+    # 5: keep the installer log when an install fails, and say where it is.
+    patch(
+        "src/libcalamaresui/ViewManager.cpp",
+        [
+            (
+                '#include <QDialogButtonBox>\n',
+                '#include <QDialogButtonBox>\n#include <QDir>\n',
+            ),
+            (
+                '    ErrorDialog* errorDialog = new ErrorDialog();\n'
+                '    errorDialog->setWindowTitle( tr( "Error", "@title" ) );\n'
+                '    errorDialog->setHeading( "<strong>" + heading + "</strong>" );\n'
+                '    errorDialog->setInformativeText( message );\n',
+                '    // Flux: keep the installer log when an install fails, so it can be copied\n'
+                '    // from the live system after the failure.\n'
+                '    const QString fluxFailedLogPath = QStringLiteral( "/var/log/flux/calamares-failed.log" );\n'
+                '    bool fluxLogSaved = false;\n'
+                '    const QString fluxSessionLog = Logger::logFile();\n'
+                '    if ( !fluxSessionLog.isEmpty() && QFile::exists( fluxSessionLog ) )\n'
+                '    {\n'
+                '        QDir().mkpath( QStringLiteral( "/var/log/flux" ) );\n'
+                '        QFile::remove( fluxFailedLogPath );\n'
+                '        fluxLogSaved = QFile::copy( fluxSessionLog, fluxFailedLogPath );\n'
+                '        if ( fluxLogSaved )\n'
+                '        {\n'
+                '            QFile::setPermissions( fluxFailedLogPath,\n'
+                '                                   QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup\n'
+                '                                       | QFileDevice::ReadOther );\n'
+                '        }\n'
+                '    }\n'
+                '    const QString fluxLogNote\n'
+                '        = fluxLogSaved\n'
+                '        ? tr( "\\n\\nThe installer log was saved to %1.\\nCopy this file to a USB stick before you restart "\n'
+                '              "the PC." )\n'
+                '              .arg( fluxFailedLogPath )\n'
+                '        : tr( "\\n\\nThe installer log is in %1." )\n'
+                '              .arg( fluxSessionLog.isEmpty() ? QStringLiteral( "~/.cache/calamares/session.log" ) : fluxSessionLog );\n'
+                '\n'
+                '    ErrorDialog* errorDialog = new ErrorDialog();\n'
+                '    errorDialog->setWindowTitle( tr( "Error", "@title" ) );\n'
+                '    errorDialog->setHeading( "<strong>" + heading + "</strong>" );\n'
+                '    errorDialog->setInformativeText( message + fluxLogNote );\n',
+            ),
+        ],
+        [
+            "/var/log/flux/calamares-failed.log",
+            "QFile::copy( fluxSessionLog, fluxFailedLogPath )",
+            "message + fluxLogNote",
+            "Copy this file to a USB stick before you restart",
+        ],
+    )
+
+    # 6: the partition page must report its state after the first choice is applied.
+    patch(
+        "src/modules/partition/PartitionViewStep.cpp",
+        [
+            (
+                '    connect( m_core, &PartitionCoreModule::hasRootMountPointChanged, this, &PartitionViewStep::nextPossiblyChanged );\n'
+                '    connect( m_choicePage, &ChoicePage::nextStatusChanged, this, &PartitionViewStep::nextPossiblyChanged );\n'
+                '}\n',
+                '    connect( m_core, &PartitionCoreModule::hasRootMountPointChanged, this, &PartitionViewStep::nextPossiblyChanged );\n'
+                '    connect( m_choicePage, &ChoicePage::nextStatusChanged, this, &PartitionViewStep::nextPossiblyChanged );\n'
+                '\n'
+                '    // Flux: the first choice (for example initialPartitioningChoice: erase) is applied\n'
+                '    // inside ChoicePage::init() before the connect above, so report the state now.\n'
+                '    // Without this the Next button never enables and autoProceed stalls here.\n'
+                '    Q_EMIT nextStatusChanged( isNextEnabled() );\n'
+                '}\n',
+            ),
+        ],
+        ["Q_EMIT nextStatusChanged( isNextEnabled() );"],
+    )
 
     print("flux-calamares-safety: all safety patches applied")
     return 0

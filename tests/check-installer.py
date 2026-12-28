@@ -531,18 +531,21 @@ def pkgs(rel: str) -> list[str]:
 
 
 live_pkgs = set(pkgs("packages/live-base.list")) | set(pkgs("packages/live.list"))
-for pkg in ["calamares", "python", "rsync", "squashfs-tools"]:
+for pkg in ["calamares", "python", "rsync", "squashfs-tools", "efibootmgr"]:
     if pkg not in live_pkgs:
-        fail(f"live package lists are missing {pkg} (needed by the unpack step or Calamares Python modules)")
+        fail(f"live package lists are missing {pkg} (needed by the unpack step, Calamares Python modules or flux-boot-install)")
 if not any("live package" in e for e in errors):
-    ok("live package lists include calamares, python, rsync and squashfs-tools")
+    ok("live package lists include calamares, python, rsync, squashfs-tools and efibootmgr")
 
 biso = text("tools/build-iso.sh")
 broot = text("tools/build-rootfs.sh")
 for needle in [
     "flux-install-boot", "flux-boot-install",
     'cp -f "$BUILD_DIR/rootfs.squashfs" "$STAGE/airootfs/usr/share/flux/rootfs.squashfs"',
-    'for pkg in calamares python rsync squashfs-tools; do',
+    'for pkg in calamares python rsync squashfs-tools efibootmgr; do',
+    '"$STAGE/airootfs/etc/calamares-test"',
+    '"$STAGE/airootfs/etc/calamares-test/run-test.sh"',
+    'usr/local/bin/flux-installer-launch',
 ]:
     if needle not in biso:
         fail(f"tools/build-iso.sh is missing {needle!r}")
@@ -558,6 +561,165 @@ if "unpackfsc" in text("installer/calamares/settings.conf"):
     fail("settings.conf uses unpackfsc; Flux uses unpackfs with the read-only archiso source")
 if "unpackfs" not in exec_seq:
     fail("settings.conf does not run unpackfs")
+
+# ── 8. Failure log, live launcher, unattended test config and QEMU CI job ───
+# 8a. The Calamares safety patch keeps the log on an install failure.
+safety = text("installer/calamares/flux-calamares-safety.py")
+for needle in [
+    "src/libcalamaresui/ViewManager.cpp",
+    'const QString fluxFailedLogPath = QStringLiteral( "/var/log/flux/calamares-failed.log" );',
+    "QFile::copy( fluxSessionLog, fluxFailedLogPath )",
+    "QFile::setPermissions( fluxFailedLogPath",
+    "QFileDevice::ReadOther",
+    "Copy this file to a USB stick before you restart",
+    "message + fluxLogNote",
+    "src/modules/partition/PartitionViewStep.cpp",
+    "Q_EMIT nextStatusChanged( isNextEnabled() );",
+]:
+    if needle not in safety:
+        fail(f"flux-calamares-safety.py is missing {needle!r} (installer failure log / autoProceed patch)")
+if not any("flux-calamares-safety.py" in e for e in errors):
+    ok("flux-calamares-safety.py saves the log to /var/log/flux/calamares-failed.log and shows the path")
+
+# 8b. Live launcher: normal boot runs Calamares; flux.installer_test=1 runs the test.
+launch = text("profiles/flux/airootfs/usr/local/bin/flux-installer-launch")
+for needle in [
+    "flux.installer_test=1",
+    "/proc/cmdline",
+    "[ -x /etc/calamares-test/run-test.sh ]",
+    "exec sudo -E /etc/calamares-test/run-test.sh",
+    "exec sudo -E calamares -d",
+]:
+    if needle not in launch:
+        fail(f"flux-installer-launch is missing {needle!r}")
+autostart = text("profiles/flux/airootfs/etc/xdg/openbox/autostart")
+if "/usr/local/bin/flux-installer-launch" not in autostart:
+    fail("openbox autostart does not start /usr/local/bin/flux-installer-launch")
+if "sudo -E calamares" in autostart:
+    fail("openbox autostart still starts calamares directly instead of flux-installer-launch")
+if not any("flux-installer-launch" in e for e in errors):
+    ok("live autostart uses flux-installer-launch (Calamares GUI, or the test runner with flux.installer_test=1)")
+
+# 8c. Test settings = the real settings plus autoProceed and quit-at-end only.
+test_settings = load_yaml("installer/calamares-test/settings.conf")
+test_settings_keys = set(test_settings)
+real_settings_keys = set(settings)
+if test_settings.get("quit-at-end") is not True:
+    fail("installer/calamares-test/settings.conf: quit-at-end must be true for the unattended install")
+for key in (test_settings_keys | real_settings_keys) - {"instances", "quit-at-end"}:
+    if test_settings.get(key) != settings.get(key):
+        fail(f"installer/calamares-test/settings.conf differs from settings.conf in {key!r}; keep it identical except autoProceed and quit-at-end")
+
+
+def instance_key(inst: dict) -> tuple:
+    module = inst.get("module")
+    return (module, inst.get("id") or module, inst.get("config") or "")
+
+
+real_inst = {instance_key(i): i for i in (settings.get("instances") or []) if isinstance(i, dict)}
+test_inst = {instance_key(i): i for i in (test_settings.get("instances") or []) if isinstance(i, dict)}
+for key, inst in real_inst.items():
+    if key not in test_inst:
+        fail(f"installer/calamares-test/settings.conf is missing the real instance {key}")
+    elif test_inst[key] != inst:
+        fail(f"installer/calamares-test/settings.conf instance {key} differs from the real settings.conf")
+for view in ["welcome", "locale", "keyboard", "partition", "users", "summary"]:
+    inst = test_inst.get((view, view, ""))
+    if not inst or inst.get("autoProceed") is not True:
+        fail(f"installer/calamares-test/settings.conf: instance {view} needs autoProceed: true")
+for key, inst in test_inst.items():
+    if key not in real_inst and inst.get("autoProceed") is not True:
+        fail(f"installer/calamares-test/settings.conf: extra instance {key} is not an autoProceed page")
+if not any("calamares-test/settings.conf" in e for e in errors):
+    ok("calamares-test/settings.conf = real settings + autoProceed on every page + quit-at-end")
+
+# 8d. Test users.conf and partition.conf differ from the real ones only where intended.
+test_users = load_yaml("installer/calamares-test/users.conf")
+for key in set(test_users) | set(users):
+    if key in {"allowWeakPasswords", "allowWeakPasswordsDefault"}:
+        continue
+    if test_users.get(key) != users.get(key):
+        fail(f"installer/calamares-test/users.conf differs from the real users.conf in {key!r}")
+if test_users.get("allowWeakPasswords") is not True or test_users.get("allowWeakPasswordsDefault") is not True:
+    fail("installer/calamares-test/users.conf: allowWeakPasswords and allowWeakPasswordsDefault must be true (empty test password)")
+test_partition = load_yaml("installer/calamares-test/partition.conf")
+for key in set(test_partition) | set(partition):
+    if key == "initialPartitioningChoice":
+        continue
+    if test_partition.get(key) != partition.get(key):
+        fail(f"installer/calamares-test/partition.conf differs from the real partition.conf in {key!r}")
+if test_partition.get("initialPartitioningChoice") != "erase":
+    fail("installer/calamares-test/partition.conf: initialPartitioningChoice must be erase for the unattended install")
+if not any("calamares-test/" in e and ("users.conf" in e or "partition.conf" in e) for e in errors):
+    ok("calamares-test users.conf/partition.conf are the real configs with the intended test-only overrides")
+
+# 8e. Fail run config: Welcome auto-proceeds, then one shellprocess job fails.
+fail_settings = load_yaml("installer/calamares-test/fail/settings.conf")
+check_keys("calamares-test/fail/settings.conf", fail_settings, {"modules-search", "instances", "branding", "prompt-install", "dont-chroot", "sequence"})
+fail_exec = []
+fail_show = []
+for phase in fail_settings.get("sequence", []):
+    if isinstance(phase, dict):
+        fail_exec.extend(phase.get("exec") or [])
+        fail_show.extend(phase.get("show") or [])
+if fail_settings.get("branding") != settings.get("branding"):
+    fail("installer/calamares-test/fail/settings.conf: branding must match the real branding")
+if fail_exec != ["shellprocess"] or "welcome" not in fail_show or "finished" not in fail_show:
+    fail(f"installer/calamares-test/fail/settings.conf: expected show welcome/finished and exec shellprocess, got show={fail_show} exec={fail_exec}")
+fail_inst = {instance_key(i): i for i in (fail_settings.get("instances") or []) if isinstance(i, dict)}
+if not (fail_inst.get(("welcome", "welcome", "")) or {}).get("autoProceed"):
+    fail("installer/calamares-test/fail/settings.conf: welcome needs autoProceed: true")
+fail_shell = load_yaml("installer/calamares-test/fail/shellprocess.conf")
+check_keys("calamares-test/fail/shellprocess.conf", fail_shell, {"dontChroot", "timeout", "script"})
+if fail_shell.get("dontChroot") is not True:
+    fail("installer/calamares-test/fail/shellprocess.conf: dontChroot must be true (runs /bin/false on the live system)")
+fail_script = fail_shell.get("script") or []
+fail_cmd = fail_script[0].get("command") if fail_script and isinstance(fail_script[0], dict) else None
+if fail_cmd != "/bin/false":
+    fail(f"installer/calamares-test/fail/shellprocess.conf: first command is {fail_cmd!r}, expected /bin/false")
+if not any("calamares-test/fail/" in e for e in errors):
+    ok("calamares-test/fail runs the real Calamares into ViewManager::onInstallationFailed with /bin/false")
+
+# 8f. Test runner script.
+run_test = text("installer/calamares-test/run-test.sh")
+for needle in [
+    "/etc/calamares-test/settings.conf", "/etc/calamares-test/users.conf", "/etc/calamares-test/partition.conf",
+    "/etc/calamares/settings.conf", "/etc/calamares/modules/users.conf", "/etc/calamares/modules/partition.conf",
+    "calamares -d", "/var/log/flux/calamares-failed.log", "/dev/ttyS0",
+    "FLUX_INSTALL_TEST: %s", "RESULT=PASS", "RESULT=FAIL", "FAIL-LOG-CHECK=",
+    "FLUXCALLOG64-BEGIN", "FLUXCALLOG64: ", "/etc/calamares-test/fail/settings.conf",
+    "/etc/calamares-test/fail/shellprocess.conf", "poweroff -f",
+]:
+    if needle not in run_test:
+        fail(f"installer/calamares-test/run-test.sh is missing {needle!r}")
+if "calamares-test" not in text("tests/test-installer-qemu.sh"):
+    fail("tests/test-installer-qemu.sh does not mention the calamares-test runner")
+if not any("run-test.sh" in e for e in errors):
+    ok("calamares-test/run-test.sh overlays the test config, runs real Calamares and reports to the serial port")
+
+# 8g. QEMU test script and the installer-qemu CI job.
+qtest = text("tests/test-installer-qemu.sh")
+for needle in [
+    "qemu-system-x86_64", "flux.installer_test=1", "archisosearchuuid", "archisobasedir=flux", "copytoram=n",
+    "VM_MEM=\"${FLUX_VM_MEM:-8192}\"", "-machine q35", "-drive if=pflash", "-vga virtio",
+    "-kernel", "-initrd", "-serial \"file:$SERIAL\"", "FLUX_INSTALL_TEST: RESULT=PASS",
+    "FLUX_INSTALL_TEST: FAIL-LOG-CHECK=PASS", "FLUXCALLOG64-BEGIN", "losetup --find --show --partscan",
+    "systemd-bootx64.efi", "loader/entries/flux.conf", "rootflags=subvol=", "subvol=/@home",
+    "subvol=/@snapshots", "compress=zstd:3", "btrfs subvolume list", "machine-id",
+]:
+    if needle not in qtest:
+        fail(f"tests/test-installer-qemu.sh is missing {needle!r}")
+workflow = text(".github/workflows/build.yml")
+for needle in [
+    "installer-qemu:", "needs: iso", "qemu-system-x86", "ovmf", "btrfs-progs", "dosfstools",
+    "name: flux-iso", "tests/test-installer-qemu.sh", "name: installer-qemu-log",
+    "out/installer-qemu.log", "out/installer-qemu-serial.log", "out/installer-qemu-install-session.log",
+    "3000000000",
+]:
+    if needle not in workflow:
+        fail(f".github/workflows/build.yml is missing {needle!r} for the installer-qemu job")
+if not any("installer-qemu" in e for e in errors):
+    ok("tests/test-installer-qemu.sh and the installer-qemu CI job boot the ISO, install unattended and check the target")
 
 print(f"check-installer: {len(passes)} checks passed, {len(errors)} failed")
 for e in errors:

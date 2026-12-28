@@ -110,3 +110,61 @@ jobs:
           url="${{ steps.upload-iso.outputs.artifact-url }}"
           echo "Flux ISO artifact: ${url:-not uploaded (check earlier steps)}"
           echo "### Flux ISO artifact: ${url:-not uploaded}" >> "$GITHUB_STEP_SUMMARY"
+
+  installer-qemu:
+    name: Unattended Calamares install in QEMU (UEFI, 8 GiB)
+    runs-on: ubuntu-latest
+    needs: iso
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make test scripts executable
+        run: chmod +x tests/*.sh
+      - name: Install QEMU and disk tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf dosfstools btrfs-progs util-linux python3
+          sudo modprobe kvm || true
+          sudo modprobe kvm_intel || sudo modprobe kvm_amd || true
+          if [ ! -w /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm || true
+          fi
+          ls -l /dev/kvm || true
+          if [ ! -e /dev/kvm ]; then
+            echo "::warning::/dev/kvm is not available; the QEMU install test runs without KVM and can time out"
+          fi
+      - name: Download Flux ISO artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: flux-iso
+          path: out
+      - name: Check ISO checksum and 3 GB size cap
+        run: |
+          ls -lh out/
+          (cd out && sha256sum -c flux-os-*.iso.sha256)
+          size="$(stat -c %s out/flux-os-*.iso)"
+          echo "Flux ISO size: $size bytes"
+          if [ "$size" -ge 3000000000 ]; then
+            echo "::error::Flux ISO is $size bytes, over the 3 GB cap"
+            exit 1
+          fi
+      - name: Boot ISO in QEMU and run the unattended Calamares install
+        run: |
+          set -o pipefail
+          sudo bash tests/test-installer-qemu.sh 2>&1 | tee out/installer-qemu.log
+      - name: Upload QEMU installer logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-qemu-log
+          path: |
+            out/installer-qemu.log
+            out/installer-qemu-serial.log
+            out/installer-qemu-install-session.log
+            out/installer-qemu-install-stdout.log
+            out/installer-qemu-failed-log.log
+            out/installer-qemu-qemu-stderr.log
+          if-no-files-found: ignore
+          retention-days: 14
