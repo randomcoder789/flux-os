@@ -12,6 +12,7 @@ scripts, and the live/rootfs build steps that the installer depends on.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from pathlib import Path
@@ -597,8 +598,18 @@ if "/usr/local/bin/flux-installer-launch" not in autostart:
     fail("openbox autostart does not start /usr/local/bin/flux-installer-launch")
 if "sudo -E calamares" in autostart:
     fail("openbox autostart still starts calamares directly instead of flux-installer-launch")
-if not any("flux-installer-launch" in e for e in errors):
-    ok("live autostart uses flux-installer-launch (Calamares GUI, or the test runner with flux.installer_test=1)")
+# mkarchiso writes "uninitialized" to /etc/machine-id after customize_airootfs.sh
+# runs, so systemd starts the interactive first-boot wizard on the console
+# (it waits for a timezone answer and blocks the live desktop). The live
+# profile masks it.
+firstboot_mask = ROOT / "profiles/flux/airootfs/etc/systemd/system/systemd-firstboot.service"
+if not (firstboot_mask.is_symlink() and os.readlink(firstboot_mask) == "/dev/null"):
+    fail(
+        "live profile must mask systemd-firstboot.service (symlink to /dev/null): "
+        "otherwise the first-boot wizard blocks the live boot on the console"
+    )
+if not any("flux-installer-launch" in e or "systemd-firstboot" in e for e in errors):
+    ok("live autostart uses flux-installer-launch and the first-boot wizard is masked")
 
 # 8c. Test settings = the real settings plus autoProceed and quit-at-end only.
 test_settings = load_yaml("installer/calamares-test/settings.conf")
@@ -689,6 +700,7 @@ for needle in [
     "FLUX_INSTALL_TEST: %s", "RESULT=PASS", "RESULT=FAIL", "FAIL-LOG-CHECK=",
     "FLUXCALLOG64-BEGIN", "FLUXCALLOG64: ", "/etc/calamares-test/fail/settings.conf",
     "/etc/calamares-test/fail/shellprocess.conf", "poweroff -f",
+    "FLUX_INSTALL_TEST: heartbeat %ss (Calamares running)", "heartbeat_start", "heartbeat_stop",
 ]:
     if needle not in run_test:
         fail(f"installer/calamares-test/run-test.sh is missing {needle!r}")
@@ -706,6 +718,7 @@ for needle in [
     "FLUX_INSTALL_TEST: FAIL-LOG-CHECK=PASS", "FLUXCALLOG64-BEGIN", "losetup --find --show --partscan",
     "systemd-bootx64.efi", "loader/entries/flux.conf", "rootflags=subvol=", "subvol=/@home",
     "subvol=/@snapshots", "compress=zstd:3", "btrfs subvolume list", "machine-id",
+    "QEMU_STALL_TIMEOUT", "no serial output for ${STALL_TIMEOUT}s",
 ]:
     if needle not in qtest:
         fail(f"tests/test-installer-qemu.sh is missing {needle!r}")

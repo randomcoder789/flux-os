@@ -70,6 +70,10 @@ if ! grep -q 'bin/memdiskfind$' /tmp/flux-initrd-list; then
 fi
 rm -f /tmp/flux-initrd-list
 
-# Keep live state fresh.
+# Keep live state fresh. mkarchiso writes "uninitialized" to /etc/machine-id
+# after this script, which systemd treats as a first boot. The live profile
+# masks systemd-firstboot.service (etc/systemd/system/systemd-firstboot.service
+# -> /dev/null) so the interactive first-boot wizard never blocks the live
+# desktop on the console.
 : > /etc/machine-id
 rm -f /root/flux-live-done

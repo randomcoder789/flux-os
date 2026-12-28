@@ -13,6 +13,7 @@
 #   FLUX_INSTALL_TEST: INSTALL RESULT=PASS|FAIL|TIMEOUT
 #   FLUX_INSTALL_TEST: FAIL-LOG-CHECK=PASS|FAIL|SKIP
 #   FLUX_INSTALL_TEST: RESULT=PASS|FAIL
+#   FLUX_INSTALL_TEST: heartbeat <seconds> (Calamares running)  (every 20 s)
 #   FLUXCALLOG64-BEGIN <name> ... FLUXCALLOG64-END <name>   (gzip+base64 log)
 #
 # Pass means: Calamares exited 0, the install log has no failure, no failure
@@ -30,10 +31,37 @@ FAIL_TIMEOUT=300
 PASS=1
 INSTALL_RESULT=""
 FAIL_LOG_CHECK=SKIP
+HB_STOP=/run/flux-hb.stop
+HB_JOB=""
 
 say() {
     printf 'FLUX_INSTALL_TEST: %s\n' "$*"
     printf 'FLUX_INSTALL_TEST: %s\n' "$*" > "$SERIAL" 2>/dev/null || true
+}
+
+# Write a serial heartbeat every 20 s while Calamares runs. This lets the host
+# test tell a slow install from a stopped VM or a console prompt that waits for
+# a key press (the host gives up when the serial log stops growing).
+heartbeat_start() {
+    local pid="$1"
+    rm -f "$HB_STOP"
+    (
+        while kill -0 "$pid" 2>/dev/null; do
+            sleep 20
+            [ -e "$HB_STOP" ] && break
+            kill -0 "$pid" 2>/dev/null || break
+            printf 'FLUX_INSTALL_TEST: heartbeat %ss (Calamares running)\n' "$SECONDS" > "$SERIAL" 2>/dev/null || break
+        done
+    ) &
+    HB_JOB=$!
+}
+
+heartbeat_stop() {
+    : > "$HB_STOP"
+    if [ -n "$HB_JOB" ]; then
+        kill "$HB_JOB" 2>/dev/null || true
+        HB_JOB=""
+    fi
 }
 
 # Send a whole file to the serial port, gzip+base64, one prefixed line per
@@ -68,6 +96,7 @@ rm -f "$FAILED_LOG" "$SESSION_LOG" "$STDOUT_LOG"
 say "starting Calamares unattended install (real branding, pages and configs)"
 env HOME=/root XDG_CACHE_HOME=/root/.cache calamares -d >"$STDOUT_LOG" 2>&1 &
 CAL_PID=$!
+heartbeat_start "$CAL_PID"
 
 DEADLINE=$((SECONDS + INSTALL_TIMEOUT))
 while kill -0 "$CAL_PID" 2>/dev/null; do
@@ -83,6 +112,7 @@ while kill -0 "$CAL_PID" 2>/dev/null; do
     fi
     sleep 2
 done
+heartbeat_stop
 
 CAL_RC=""
 if [ -z "$INSTALL_RESULT" ]; then
@@ -130,6 +160,7 @@ if [ "$INSTALL_RESULT" = PASS ]; then
     rm -f "$FAILED_LOG" "$SESSION_LOG" "$STDOUT_LOG"
     env HOME=/root XDG_CACHE_HOME=/root/.cache calamares -d >"$STDOUT_LOG" 2>&1 &
     CAL_PID=$!
+    heartbeat_start "$CAL_PID"
     LOG_SEEN=0
     DEADLINE=$((SECONDS + FAIL_TIMEOUT))
     while kill -0 "$CAL_PID" 2>/dev/null; do
@@ -142,6 +173,7 @@ if [ "$INSTALL_RESULT" = PASS ]; then
         fi
         sleep 1
     done
+    heartbeat_stop
     sleep 1
     if [ "$LOG_SEEN" -eq 1 ] \
        && grep -q 'Installation failed:' "$FAILED_LOG" \

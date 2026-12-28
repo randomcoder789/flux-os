@@ -41,6 +41,7 @@ VM_MEM="${FLUX_VM_MEM:-8192}"
 VM_CPUS="${FLUX_VM_CPUS:-4}"
 TARGET_SIZE="${FLUX_TARGET_SIZE:-24G}"
 TIMEOUT="${QEMU_INSTALL_TIMEOUT:-3600}"
+STALL_TIMEOUT="${QEMU_STALL_TIMEOUT:-240}"
 
 fail() { echo "test-installer-qemu: FAIL: $*" >&2; exit 1; }
 log()  { echo "test-installer-qemu: $*"; }
@@ -118,7 +119,7 @@ cp -f "$OVMF_VARS" "$TMP/OVMF_VARS.fd"
 # ── 3. Boot the live ISO and wait for the unattended install result ─────────
 ACCEL=(-accel tcg -cpu max)
 if [ -w /dev/kvm ]; then ACCEL=(-enable-kvm -cpu host); fi
-log "booting live ISO in QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s)"
+log "booting live ISO in QEMU (${VM_MEM} MiB RAM, ${VM_CPUS} CPUs, KVM: $([ -w /dev/kvm ] && echo yes || echo no), timeout ${TIMEOUT}s, stall ${STALL_TIMEOUT}s)"
 rm -f "$SERIAL" "$QEMU_ERR"
 qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" -machine q35 \
   -drive if=pflash,format=raw,readonly=on,file="$OVMF_CODE" \
@@ -133,6 +134,8 @@ qemu-system-x86_64 "${ACCEL[@]}" -m "$VM_MEM" -smp "$VM_CPUS" -machine q35 \
   -serial "file:$SERIAL" -no-reboot >/dev/null 2>"$QEMU_ERR" &
 QPID=$!
 START="$SECONDS"
+LAST_SIZE=-1
+LAST_CHANGE="$SECONDS"
 while kill -0 "$QPID" 2>/dev/null; do
   if grep -q 'FLUX_INSTALL_TEST: RESULT=' "$SERIAL" 2>/dev/null; then
     # Give the guest a moment to power off, then stop QEMU.
@@ -140,6 +143,19 @@ while kill -0 "$QPID" 2>/dev/null; do
       kill -0 "$QPID" 2>/dev/null || break
       sleep 1
     done
+    kill "$QPID" 2>/dev/null || true
+    break
+  fi
+  # The guest prints boot messages, then the runner prints a heartbeat every
+  # 20 s while Calamares runs. If the serial log does not grow for
+  # STALL_TIMEOUT seconds, the VM has stopped, panicked, or a console prompt
+  # (for example a first-boot wizard) is waiting for a key. Stop early.
+  SERIAL_SIZE="$(stat -c %s "$SERIAL" 2>/dev/null || echo 0)"
+  if [ "$SERIAL_SIZE" != "$LAST_SIZE" ]; then
+    LAST_SIZE="$SERIAL_SIZE"
+    LAST_CHANGE="$SECONDS"
+  elif [ "$((SECONDS - LAST_CHANGE))" -ge "$STALL_TIMEOUT" ]; then
+    log "no serial output for ${STALL_TIMEOUT}s: the live system stopped, panicked, or waits at a console prompt; stopping QEMU"
     kill "$QPID" 2>/dev/null || true
     break
   fi
