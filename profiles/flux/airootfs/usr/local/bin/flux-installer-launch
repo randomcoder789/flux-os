@@ -6,8 +6,12 @@
 # the unattended installer test runner from /etc/calamares-test instead. The
 # runner uses the same real Calamares and the real /etc/calamares configs with
 # the test-only overrides (see installer/calamares-test/).
-if [ -r /proc/cmdline ] && tr ' ' '\n' < /proc/cmdline | grep -qx 'flux.installer_test=1' \
-   && [ -x /etc/calamares-test/run-test.sh ]; then
-    exec sudo -E /etc/calamares-test/run-test.sh
+if [ -r /proc/cmdline ] && tr ' ' '\n' < /proc/cmdline | grep -qx 'flux.installer_test=1'; then
+    if [ -x /etc/calamares-test/run-test.sh ]; then
+        exec sudo -E /etc/calamares-test/run-test.sh
+    fi
+    # Test boot but the runner is missing or not executable: say so on the
+    # serial console (CI only) and fall back to the normal GUI installer.
+    sudo -n sh -c 'printf "FLUX_INSTALL_TEST: test boot but /etc/calamares-test/run-test.sh is not executable\n" > /dev/ttyS0' 2>/dev/null || true
 fi
 exec sudo -E calamares -d

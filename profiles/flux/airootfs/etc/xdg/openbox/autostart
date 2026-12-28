@@ -16,4 +16,8 @@ onboard --hidden &
 # flux.installer_test=1 on the kernel command line (CI) it runs the unattended
 # installer test from /etc/calamares-test instead.
 sleep 2
+# CI test boot: report that the desktop autostart reached the installer launcher.
+if grep -qw 'flux.installer_test=1' /proc/cmdline 2>/dev/null; then
+  sudo -n sh -c 'printf "FLUX_INSTALL_TEST: openbox autostart reached flux-installer-launch\n" > /dev/ttyS0' 2>/dev/null || true
+fi
 /usr/local/bin/flux-installer-launch >/tmp/flux-calamares.log 2>&1 &

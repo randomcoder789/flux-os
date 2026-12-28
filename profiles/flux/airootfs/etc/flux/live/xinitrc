@@ -2,4 +2,9 @@
 # X11 session for the Flux live installer. The installed system is Wayland.
 xset s off -dpms 2>/dev/null || true
 xsetroot -solid "#0b1014" 2>/dev/null || true
+# CI test boot (flux.installer_test=1): report the X session start on the
+# serial console so the QEMU installer test can see where the boot stopped.
+if grep -qw 'flux.installer_test=1' /proc/cmdline 2>/dev/null; then
+  sudo -n sh -c 'printf "FLUX_INSTALL_TEST: X session started (xinitrc)\n" > /dev/ttyS0' 2>/dev/null || true
+fi
 exec openbox-session

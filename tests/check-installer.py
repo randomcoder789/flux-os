@@ -611,6 +611,38 @@ if not (firstboot_mask.is_symlink() and os.readlink(firstboot_mask) == "/dev/nul
 if not any("flux-installer-launch" in e or "systemd-firstboot" in e for e in errors):
     ok("live autostart uses flux-installer-launch and the first-boot wizard is masked")
 
+# archiso copies the profile airootfs with --no-preserve=mode (mkarchiso
+# _make_custom_airootfs), so executable files only stay executable in the ISO
+# when profiledef.sh lists them in file_permissions. Without these entries the
+# live launcher and the test runner were 0644 in the ISO, and the desktop
+# autostart could not start the installer.
+profiledef = text("profiles/flux/profiledef.sh")
+for path in [
+    "/usr/local/bin/flux-installer-launch",
+    "/usr/local/bin/flux-kbd-detect",
+    "/usr/local/bin/flux-keyboard",
+    "/usr/local/bin/flux-battery-check",
+    "/usr/local/bin/flux-wifi",
+    "/usr/local/bin/flux-wifi-menu",
+    "/etc/flux/live/xinitrc",
+    "/etc/xdg/openbox/autostart",
+    "/etc/calamares-test/run-test.sh",
+]:
+    if f'["{path}"]="0:0:755"' not in profiledef:
+        fail(f"profiles/flux/profiledef.sh file_permissions must list {path} as 0:0:755 (archiso does not keep profile file modes)")
+# Test-mode stage markers on the serial console, so the QEMU test shows the
+# stage where the live boot stopped (X session, autostart or the test runner).
+for path, needle in [
+    ("profiles/flux/airootfs/etc/flux/live/xinitrc", "FLUX_INSTALL_TEST: X session started (xinitrc)"),
+    ("profiles/flux/airootfs/etc/xdg/openbox/autostart", "FLUX_INSTALL_TEST: openbox autostart reached flux-installer-launch"),
+    ("profiles/flux/airootfs/etc/skel/.bash_profile", "FLUX_INSTALL_TEST: X session ended"),
+    ("profiles/flux/airootfs/usr/local/bin/flux-installer-launch", "FLUX_INSTALL_TEST: test boot but /etc/calamares-test/run-test.sh is not executable"),
+]:
+    if needle not in text(path):
+        fail(f"{path} is missing the test-mode serial marker {needle!r}")
+if not any("profiledef.sh file_permissions" in e or "serial marker" in e for e in errors):
+    ok("profiledef.sh keeps the live launcher and test runner executable, with test-mode serial markers on the live start path")
+
 # 8c. Test settings = the real settings plus autoProceed and quit-at-end only.
 test_settings = load_yaml("installer/calamares-test/settings.conf")
 test_settings_keys = set(test_settings)
