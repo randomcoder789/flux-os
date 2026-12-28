@@ -199,6 +199,29 @@ open(path, "w", encoding="utf-8", newline="\n").write(text)
 PY
   fi
 
+  # Codeberg's release download endpoint often answers with HTTP 504. Build
+  # from the Codeberg archive of the same tag instead: it has the same files,
+  # but a different checksum and the top directory has no version suffix.
+  if [ "$pkg" = "calamares" ]; then
+    python - "$TMP/$pkg/PKGBUILD" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+for old, new in (
+    ('"$_pkgname-$pkgver.$_pkgext"::"$url/releases/download/v$pkgver/$_pkgname-$pkgver.$_pkgext"',
+     '"$_pkgname-$pkgver.$_pkgext"::"$url/archive/v$pkgver.tar.gz"'),
+    ("733bbbb00dc9f84874bd5c22960952f317ea2537565431179fa2152b2fbfdccc",
+     "4e9bfa5e6fe50cb302d665bca98f9bdae71ff354ec8841f115773b386734fdc1"),
+    ('local _pkgsrc_dir="$srcdir/$_pkgname-$pkgver"', 'local _pkgsrc_dir="$srcdir/$_pkgname"'),
+):
+    if old not in text:
+        raise SystemExit("calamares PKGBUILD changed; update the Flux archive source patch")
+    text = text.replace(old, new, 1)
+open(path, "w", encoding="utf-8", newline="\n").write(text)
+PY
+  fi
+
   # Flux safety patch: Calamares must never touch Windows or EFI partitions.
   if [ "$pkg" = "calamares" ]; then
     if grep -qE '^prepare\(\)' "$TMP/$pkg/PKGBUILD"; then
@@ -207,7 +230,7 @@ PY
     cat >> "$TMP/$pkg/PKGBUILD" <<EOF
 
 prepare() {
-  cd "\$srcdir/\${_pkgname}-\${pkgver}"
+  cd "\$srcdir/\${_pkgname}"
   python3 "$FLUX_ROOT/installer/calamares/flux-calamares-safety.py"
 }
 EOF
