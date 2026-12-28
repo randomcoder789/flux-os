@@ -312,7 +312,9 @@ grep -qE "[[:space:]]/home[[:space:]]+btrfs[[:space:]]+.*subvol=/@home" "$ROOT_M
 grep -qE "[[:space:]]/\.snapshots[[:space:]]+btrfs[[:space:]]+.*subvol=/@snapshots" "$ROOT_MNT/etc/fstab" || fail "/etc/fstab has no @snapshots entry"
 grep -qE "[[:space:]]/boot/efi[[:space:]]+vfat" "$ROOT_MNT/etc/fstab" || fail "/etc/fstab has no vfat /boot/efi entry"
 compgen -G "$ROOT_MNT/var/backups/flux-esp/esp-*.tar" >/dev/null || fail "flux-boot-install did not back up the ESP"
-find "$ROOT_MNT/etc/systemd/system" -name 'greetd.service' -type l 2>/dev/null | grep -q . || fail "greetd.service is not enabled by flux-install-finalize"
+# The greetd package has no WantedBy; 'systemctl enable greetd.service' only
+# creates the display-manager.service alias.
+[ "$(readlink "$ROOT_MNT/etc/systemd/system/display-manager.service" 2>/dev/null || true)" = "/usr/lib/systemd/system/greetd.service" ] || fail "greetd.service is not enabled (display-manager.service must point to /usr/lib/systemd/system/greetd.service)"
 ok "installed root: passwd/group, hostname, locale, timezone, machine-id, fstab, ESP backup and enabled units are right"
 
 # /home subvolume: the user's home directory.

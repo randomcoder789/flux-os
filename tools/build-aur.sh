@@ -217,8 +217,17 @@ EOF
     import_aur_pgp_keys "$TMP/$pkg/PKGBUILD"
   fi
 
-  runuser -u builder -- env HOME=/home/builder bash -lc \
-    "cd '$TMP/$pkg' && makepkg --syncdeps --noconfirm --needed --cleanbuild --nocolor --sign --key '$BUILD_FPR'"
+  # Retry makepkg up to 3 times: source downloads (for example from
+  # Codeberg) sometimes fail with a transient HTTP error. Sources that
+  # were already downloaded are reused on the next attempt.
+  attempt=1
+  until runuser -u builder -- env HOME=/home/builder bash -lc \
+    "cd '$TMP/$pkg' && makepkg --syncdeps --noconfirm --needed --cleanbuild --nocolor --sign --key '$BUILD_FPR'"; do
+    [ "$attempt" -lt 3 ] || die "makepkg failed for $pkg after $attempt attempts"
+    warn "makepkg failed for $pkg (attempt $attempt), retrying in 10s"
+    attempt=$((attempt + 1))
+    sleep 10
+  done
   shopt -s nullglob
   built=("$TMP/$pkg"/*.pkg.tar.*)
   shopt -u nullglob

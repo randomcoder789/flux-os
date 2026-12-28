@@ -718,6 +718,7 @@ for needle in [
     "FLUX_INSTALL_TEST: FAIL-LOG-CHECK=PASS", "FLUXCALLOG64-BEGIN", "losetup --find --show --partscan",
     "systemd-bootx64.efi", "loader/entries/flux.conf", "rootflags=subvol=", "subvol=/@home",
     "subvol=/@snapshots", "compress=zstd:3", "btrfs subvolume list", "machine-id",
+    "/etc/systemd/system/display-manager.service", "/usr/lib/systemd/system/greetd.service",
     "QEMU_STALL_TIMEOUT", "no serial output for ${STALL_TIMEOUT}s",
 ]:
     if needle not in qtest:
